@@ -345,7 +345,7 @@ h1 {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: #f8fafc;
+  background: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   max-width: 425px;
@@ -354,15 +354,22 @@ h1 {
   height: 38px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.search-box input {
-  border: 0;
-  background: transparent;
-  padding: 5px 0;
+.search-box:focus-within {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.12);
+}
+.search-box input,
+.search-box input:focus,
+.search-box input:focus-visible {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 5px 0 !important;
   width: 100%;
   font-size: 13px;
   min-width: 0;
 }
-.search-box input:focus, .search-box input:focus-visible { outline: none; box-shadow: none; border: 0; }
 .search-box svg { flex: none; color: var(--muted); }
 kbd {
   font-family: var(--mono);
