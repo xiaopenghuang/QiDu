@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { clampPage, fitScale, normalizeSelectionRects } from './geometry';
+
+const page = { left: 100, top: 200, width: 600, height: 800 };
+test('selection rectangles are clipped to the unrotated viewport and duplicates removed', () => {
+  const rect = { left: 160, top: 280, right: 400, bottom: 304 };
+  assert.deepEqual(normalizeSelectionRects([rect, rect, { left: 0, top: 0, right: 10, bottom: 10 }], page), [{ x: .1, y: .1, width: .4, height: .03 }]);
+  assert.deepEqual(normalizeSelectionRects([{ left: 50, top: 150, right: 800, bottom: 1100 }], page), [{ x: 0, y: 0, width: 1, height: 1 }]);
+});
+test('zero area and nonfinite DOM rectangles cannot produce saved annotations', () => {
+  assert.deepEqual(normalizeSelectionRects([{ left: 160, top: 280, right: 160, bottom: 304 }, { left: NaN, top: 280, right: 400, bottom: 304 }], page), []);
+  assert.deepEqual(normalizeSelectionRects([{ left: 160, top: 280, right: 400, bottom: 304 }], { ...page, width: 0 }), []);
+});
+test('selection coordinates do not change across scale or scroll offsets', () => {
+  const first = normalizeSelectionRects([{ left: 160, top: 280, right: 400, bottom: 304 }], page);
+  const second = normalizeSelectionRects([{ left: 20, top: -40, right: 500, bottom: 8 }], { left: -100, top: -200, width: 1200, height: 1600 });
+  assert.deepEqual(second, first);
+});
+test('page navigation restores and clamps valid integer pages', () => {
+  assert.equal(clampPage(9.8, 4), 4); assert.equal(clampPage(-5, 4), 1);
+  assert.equal(clampPage(NaN, 4), 1); assert.equal(clampPage(3, 4), 3);
+});
+test('fit width and fit page account for reading gutter and zoom bounds', () => {
+  assert.equal(fitScale({ width: 600, height: 800 }, { width: 648, height: 448 }, 'width'), 1);
+  assert.equal(fitScale({ width: 600, height: 800 }, { width: 648, height: 448 }, 'page'), .5);
+  assert.equal(fitScale({ width: 600, height: 800 }, { width: 10000, height: 10000 }, 'page'), 4);
+});

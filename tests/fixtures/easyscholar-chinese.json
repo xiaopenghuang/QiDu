@@ -1,0 +1,24 @@
+{
+  "钻采工艺": {
+    "code": 200,
+    "msg": "SUCCESS",
+    "data": {
+      "customRank": { "rankInfo": [], "rank": [] },
+      "officialRank": {
+        "all": { "xju": "四区", "pku": "1", "cju": "T3石油、天然气工业类" },
+        "select": { "xju": "四区", "pku": "1", "cju": "T3石油、天然气工业类" }
+      }
+    }
+  },
+  "石油科学通报": {
+    "code": 200,
+    "msg": "SUCCESS",
+    "data": {
+      "customRank": { "rankInfo": [], "rank": [] },
+      "officialRank": {
+        "all": { "zhongguokejihexin": "中国科技核心期刊" },
+        "select": { "zhongguokejihexin": "中国科技核心期刊" }
+      }
+    }
+  }
+}

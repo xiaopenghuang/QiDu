@@ -1,0 +1,21 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+*.log
+.env*
+!.env.example
+*.sqlite*
+.DS_Store
+
+# Local acceptance artifacts and accidental runtime output (keep source scripts).
+/reports/
+/undefined/
+
+# Local library backups and credentials.
+/backups/
+/qidu-backup-*/
+*.pem
+*.key
+Thumbs.db

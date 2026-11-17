@@ -1,0 +1,325 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type {
+  EmbeddedBrowserState, AcademicSearchRequest, ResearchSettings, ResearchResource, JournalRanking, JournalRankingResult, ImportProgress, Annotation, AnnotationInput, Collection, ImportReport, LegacyImportReport,
+  LibrarySnapshot, Note, PaperPatch, QiduAPI, TextPage, TextSearchHit, TopicNote, ImportOptions, MetadataLookup, PaperBatchAction,
+} from '../src/shared/contracts';
+import type { AcademicSearchQuery, AcademicSearchPage, SavedReference, SearchPdfImportResult } from '../src/shared/academic-search';
+import { createDesktopAPI } from '../src/renderer/services/desktop-api';
+
+const snapshot: LibrarySnapshot = {
+  papers: [], collections: [], notes: [], annotations: [], topicNotes: [], trash: [], textIndexes: [],
+};
+const importReport: ImportReport = { imported: 2, duplicates: 1, errors: ['Unreadable PDF'] };
+const legacyReport: LegacyImportReport = { imported: 1, duplicates: 2, warnings: ['Text-only legacy note'] };
+const collection: Collection = { id: 'collection-1', name: '专题研究' };
+const bytes = new Uint8Array([37, 80, 68, 70]);
+const lookup: MetadataLookup = { candidates: [], query: '10.1000/test', source: 'crossref' };
+const settings: ResearchSettings = { easyScholarConfigured: false, secureStorageAvailable: true };
+const ranking: JournalRankingResult = { state: 'not-queried', ranking: null, message: '未查询' };
+const search: AcademicSearchRequest = { engine: 'arxiv', query: 'attention' };
+const browserState: EmbeddedBrowserState = { open: false, engine: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, downloads: [] };
+const browserBounds = { x: 200, y: 240, width: 800, height: 400 };
+const academicQuery: AcademicSearchQuery = { query: 'fracturing', page: 2 };
+const academicPage: AcademicSearchPage = { query: 'fracturing', page: 2, pageSize: 20, total: 0, items: [] };
+const reference: SavedReference = { id: 'reference-1', savedAt: '2026-11-16T00:00:00.000Z', result: { id: '10.1000/test', source: 'crossref', metadata: { title: 'Title', authors: '', year: null, venue: '', doi: '10.1000/test' }, abstract: '', url: 'https://doi.org/10.1000/test', retrievedAt: '2026-11-16T00:00:00.000Z' } };
+const references: SavedReference[] = [reference];
+const pdfImport: SearchPdfImportResult = { paperId: 'paper-1', duplicate: false };
+const dropped: File[] = [];
+const selectedIds = ['paper-1'];
+const lookupQuery = { doi: '10.1000/test', titleConfirmed: true };
+const note: Note = {
+  id: 'note-1', paperId: 'paper-1', text: '论文笔记', createdAt: '2026-11-13', updatedAt: '2026-11-13',
+};
+const topicNote: TopicNote = {
+  id: 'topic-note-1', collectionId: collection.id, title: '综述提纲', text: '研究问题',
+  createdAt: '2026-11-13', updatedAt: '2026-11-13',
+};
+const annotationInput: AnnotationInput = {
+  paperId: 'paper-1', page: 3, kind: 'comment', quote: 'Evidence', comment: '待复核', color: 'green',
+  rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.04 }],
+};
+const annotation: Annotation = {
+  ...annotationInput, id: 'annotation-1', sha256: 'a'.repeat(64), createdAt: '2026-11-13',
+};
+const patch: PaperPatch = { title: 'Updated paper', tags: ['中文', 'reader'], collectionId: collection.id };
+const pages: TextPage[] = [{ page: 1, text: '跨页检索 Evidence' }, { page: 2, text: 'Text index' }];
+const hits: TextSearchHit[] = [{ paperId: 'paper-1', page: 3, snippet: 'Evidence for the hypothesis' }];
+
+test('desktop adapter forwards import options and selected export ids without alteration', async () => {
+  const bridge = new FakeBridge(); const api = createDesktopAPI(bridge);
+  const options: ImportOptions = { online: true, collectionId: collection.id };
+  await api.importPdfs(options); assert.strictEqual(bridge.calls[0].args[0], options);
+  await api.exportLibrary('ris', selectedIds); assert.strictEqual(bridge.calls[1].args[1], selectedIds);
+});
+type BridgeCall = { method: keyof QiduAPI; args: unknown[] };
+
+/** Every method uses instance state, so an unbound forwarding call fails. */
+class FakeBridge implements QiduAPI {
+  rankingListener: ((ranking: JournalRanking) => void) | null = null;
+  unsubscribeRanking = () => { this.rankingListener = null; };
+  onJournalRankingUpdated(listener: (ranking: JournalRanking) => void): () => void {
+    this.calls.push({ method: 'onJournalRankingUpdated', args: [listener] });
+    this.rankingListener = listener; return this.unsubscribeRanking;
+  }
+  readonly calls: BridgeCall[] = [];
+  failure: Error | null = null;
+  lastPromise: Promise<unknown> | null = null;
+  cancelled = false;
+  browserListener: ((state: EmbeddedBrowserState) => void) | null = null;
+  readonly unsubscribeBrowser = () => { this.browserListener = null; };
+  onEmbeddedBrowserState(listener: (state: EmbeddedBrowserState) => void): () => void {
+    this.calls.push({ method: 'onEmbeddedBrowserState', args: [listener] });
+    this.browserListener = listener;
+    return this.unsubscribeBrowser;
+  }
+  embeddedBrowserOpen(request: AcademicSearchRequest): Promise<EmbeddedBrowserState> { return this.result('embeddedBrowserOpen', [request], browserState); }
+  embeddedBrowserNavigate(url: string): Promise<EmbeddedBrowserState> { return this.result('embeddedBrowserNavigate', [url], browserState); }
+  embeddedBrowserBack(): Promise<EmbeddedBrowserState> { return this.result('embeddedBrowserBack', [], browserState); }
+  embeddedBrowserForward(): Promise<EmbeddedBrowserState> { return this.result('embeddedBrowserForward', [], browserState); }
+  embeddedBrowserReload(): Promise<EmbeddedBrowserState> { return this.result('embeddedBrowserReload', [], browserState); }
+  embeddedBrowserClose(): Promise<EmbeddedBrowserState> { return this.result('embeddedBrowserClose', [], browserState); }
+  embeddedBrowserState(): Promise<EmbeddedBrowserState> { return this.result('embeddedBrowserState', [], browserState); }
+  embeddedBrowserSetBounds(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void> { return this.result('embeddedBrowserSetBounds', [bounds], undefined); }
+  embeddedBrowserDownloadPdf(url: string, saveAs?: boolean): Promise<void> { return this.result('embeddedBrowserDownloadPdf', [url, saveAs], undefined); }
+  embeddedBrowserImportDownload(id: string, options?: ImportOptions): Promise<ImportReport> { return this.result('embeddedBrowserImportDownload', [id, options], importReport); }
+
+  private result<T>(method: keyof QiduAPI, args: unknown[], value: T): Promise<T> {
+    this.calls.push({ method, args });
+    const promise = this.failure === null ? Promise.resolve(value) : Promise.reject<T>(this.failure);
+    this.lastPromise = promise;
+    return promise;
+  }
+
+  snapshot(): Promise<LibrarySnapshot> { return this.result('snapshot', [], snapshot); }
+  importPdfs(options?: ImportOptions): Promise<ImportReport | null> {
+    return this.result('importPdfs', options === undefined ? [] : [options], this.cancelled ? null : importReport);
+  }
+  importDroppedPdfs(files: File[], options?: ImportOptions): Promise<ImportReport> { return this.result('importDroppedPdfs', [files, options], importReport); }
+  importProgress(): Promise<ImportProgress | null> { return this.result('importProgress', [], null); }
+  cancelImport(batchId: string): Promise<void> { return this.result('cancelImport', [batchId], undefined); }
+  openAcademicSearch(request: AcademicSearchRequest): Promise<void> { return this.result('openAcademicSearch', [request], undefined); }
+  searchAcademic(request: AcademicSearchQuery): Promise<AcademicSearchPage> { return this.result('searchAcademic', [request], academicPage); }
+  savedReferences(): Promise<SavedReference[]> { return this.result('savedReferences', [], references); }
+  saveSearchResult(resultId: string, expectedRetrievedAt: string): Promise<SavedReference> { return this.result('saveSearchResult', [resultId, expectedRetrievedAt], reference); }
+  removeSavedReference(referenceId: string): Promise<void> { return this.result('removeSavedReference', [referenceId], undefined); }
+  openSearchResult(resultId: string, expectedRetrievedAt: string): Promise<void> { return this.result('openSearchResult', [resultId, expectedRetrievedAt], undefined); }
+  importSearchResultPdf(resultId: string, expectedRetrievedAt: string): Promise<SearchPdfImportResult | null> { return this.result('importSearchResultPdf', [resultId, expectedRetrievedAt], this.cancelled ? null : pdfImport); }
+  applySearchResult(paperId: string, resultId: string, expectedUpdatedAt: string, expectedRetrievedAt: string): Promise<void> { return this.result('applySearchResult', [paperId, resultId, expectedUpdatedAt, expectedRetrievedAt], undefined); }
+  researchSettings(): Promise<ResearchSettings> { return this.result('researchSettings', [], settings); }
+  setEasyScholarKey(key: string): Promise<ResearchSettings> { return this.result('setEasyScholarKey', [key], settings); }
+  journalRanking(id: string, refresh?: boolean): Promise<JournalRankingResult> { return this.result('journalRanking', [id, refresh], ranking); }
+  openResearchResource(resource: ResearchResource, id?: string): Promise<void> { return this.result('openResearchResource', [resource, id], undefined); }
+  lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
+  reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
+  refreshMetadata(id: string, useSavedCitation?: boolean): Promise<void> { return this.result('refreshMetadata', useSavedCitation === undefined ? [id] : [id, useSavedCitation], undefined); }
+  updatePapers(ids: string[], patch: PaperPatch): Promise<void> { return this.result('updatePapers', [ids, patch], undefined); }
+  actOnPapers(ids: string[], action: PaperBatchAction): Promise<void> { return this.result('actOnPapers', [ids, action], undefined); }
+  renameCollection(id: string, name: string): Promise<void> { return this.result('renameCollection', [id, name], undefined); }
+  deleteCollection(id: string): Promise<void> { return this.result('deleteCollection', [id], undefined); }
+  updatePaper(id: string, value: PaperPatch): Promise<void> {
+    return this.result('updatePaper', [id, value], undefined);
+  }
+  trashPaper(id: string): Promise<void> { return this.result('trashPaper', [id], undefined); }
+  createCollection(name: string): Promise<Collection> { return this.result('createCollection', [name], collection); }
+  readPdf(id: string): Promise<Uint8Array> { return this.result('readPdf', [id], bytes); }
+  savePosition(id: string, page: number, pageCount: number): Promise<void> {
+    return this.result('savePosition', [id, page, pageCount], undefined);
+  }
+  saveNote(paperId: string, text: string, noteId?: string): Promise<Note> {
+    return this.result('saveNote', [paperId, text, noteId], note);
+  }
+  deleteNote(id: string): Promise<void> { return this.result('deleteNote', [id], undefined); }
+  addAnnotation(input: AnnotationInput): Promise<Annotation> { return this.result('addAnnotation', [input], annotation); }
+  deleteAnnotation(id: string): Promise<void> { return this.result('deleteAnnotation', [id], undefined); }
+  exportLibrary(format: 'bibtex' | 'ris' | 'markdown', ids?: string[]): Promise<boolean> {
+    return this.result('exportLibrary', ids === undefined ? [format] : [format, ids], !this.cancelled);
+  }
+  backup(): Promise<boolean> { return this.result('backup', [], !this.cancelled); }
+  restore(): Promise<boolean> { return this.result('restore', [], !this.cancelled); }
+  restorePaper(id: string): Promise<void> { return this.result('restorePaper', [id], undefined); }
+  saveTopicNote(collectionId: string, title: string, text: string, noteId?: string): Promise<TopicNote> {
+    return this.result('saveTopicNote', [collectionId, title, text, noteId], topicNote);
+  }
+  deleteTopicNote(id: string): Promise<void> { return this.result('deleteTopicNote', [id], undefined); }
+  replaceTextIndex(paperId: string, sha256: string, value: TextPage[]): Promise<void> {
+    return this.result('replaceTextIndex', [paperId, sha256, value], undefined);
+  }
+  searchFullText(query: string): Promise<TextSearchHit[]> { return this.result('searchFullText', [query], hits); }
+  importLegacy(): Promise<LegacyImportReport | null> {
+    return this.result('importLegacy', [], this.cancelled ? null : legacyReport);
+  }
+}
+
+type ForwardingCase = { args: unknown[]; value: unknown; invoke(api: QiduAPI): Promise<unknown> };
+// Adding a contract method requires adding its fake implementation and forwarding case.
+const cases = {
+  embeddedBrowserOpen: { args: [search], value: browserState, invoke: api => api.embeddedBrowserOpen(search) },
+  embeddedBrowserNavigate: { args: ['https://arxiv.org'], value: browserState, invoke: api => api.embeddedBrowserNavigate('https://arxiv.org') },
+  embeddedBrowserBack: { args: [], value: browserState, invoke: api => api.embeddedBrowserBack() },
+  embeddedBrowserForward: { args: [], value: browserState, invoke: api => api.embeddedBrowserForward() },
+  embeddedBrowserReload: { args: [], value: browserState, invoke: api => api.embeddedBrowserReload() },
+  embeddedBrowserClose: { args: [], value: browserState, invoke: api => api.embeddedBrowserClose() },
+  embeddedBrowserState: { args: [], value: browserState, invoke: api => api.embeddedBrowserState() },
+  embeddedBrowserSetBounds: { args: [browserBounds], value: undefined, invoke: api => api.embeddedBrowserSetBounds(browserBounds) },
+  embeddedBrowserDownloadPdf: { args: ['https://arxiv.org/pdf/1706.03762', true], value: undefined, invoke: api => api.embeddedBrowserDownloadPdf('https://arxiv.org/pdf/1706.03762', true) },
+  embeddedBrowserImportDownload: { args: ['download-1', undefined], value: importReport, invoke: api => api.embeddedBrowserImportDownload('download-1') },
+  snapshot: { args: [], value: snapshot, invoke: api => api.snapshot() },
+  importPdfs: { args: [], value: importReport, invoke: api => api.importPdfs() },
+  importDroppedPdfs: { args: [dropped, undefined], value: importReport, invoke: api => api.importDroppedPdfs(dropped) },
+  importProgress: { args: [], value: null, invoke: api => api.importProgress() },
+  cancelImport: { args: ['batch-1'], value: undefined, invoke: api => api.cancelImport('batch-1') },
+  openAcademicSearch: { args: [search], value: undefined, invoke: api => api.openAcademicSearch(search) },
+  searchAcademic: { args: [academicQuery], value: academicPage, invoke: api => api.searchAcademic(academicQuery) },
+  savedReferences: { args: [], value: references, invoke: api => api.savedReferences() },
+  saveSearchResult: { args: ['10.1000/test', reference.result.retrievedAt], value: reference, invoke: api => api.saveSearchResult('10.1000/test', reference.result.retrievedAt) },
+  removeSavedReference: { args: ['reference-1'], value: undefined, invoke: api => api.removeSavedReference('reference-1') },
+  openSearchResult: { args: ['10.1000/test', reference.result.retrievedAt], value: undefined, invoke: api => api.openSearchResult('10.1000/test', reference.result.retrievedAt) },
+  importSearchResultPdf: { args: ['10.1000/test', reference.result.retrievedAt], value: pdfImport, invoke: api => api.importSearchResultPdf('10.1000/test', reference.result.retrievedAt) },
+  applySearchResult: { args: ['paper-1', '10.1000/test', 'time', reference.result.retrievedAt], value: undefined, invoke: api => api.applySearchResult('paper-1', '10.1000/test', 'time', reference.result.retrievedAt) },
+  researchSettings: { args: [], value: settings, invoke: api => api.researchSettings() },
+  setEasyScholarKey: { args: ['key'], value: settings, invoke: api => api.setEasyScholarKey('key') },
+  journalRanking: { args: ['paper-1', true], value: ranking, invoke: api => api.journalRanking('paper-1', true) },
+  openResearchResource: { args: ['letpub', 'paper-1'], value: undefined, invoke: api => api.openResearchResource('letpub', 'paper-1') },
+  lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
+  reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },
+  refreshMetadata: { args: ['paper-1'], value: undefined, invoke: api => api.refreshMetadata('paper-1') },
+  updatePapers: { args: [selectedIds, patch], value: undefined, invoke: api => api.updatePapers(selectedIds, patch) },
+  actOnPapers: { args: [selectedIds, 'trash'], value: undefined, invoke: api => api.actOnPapers(selectedIds, 'trash') },
+  renameCollection: { args: ['collection-1', 'New topic'], value: undefined, invoke: api => api.renameCollection('collection-1', 'New topic') },
+  deleteCollection: { args: ['collection-1'], value: undefined, invoke: api => api.deleteCollection('collection-1') },
+  updatePaper: { args: ['paper-1', patch], value: undefined, invoke: api => api.updatePaper('paper-1', patch) },
+  trashPaper: { args: ['paper-1'], value: undefined, invoke: api => api.trashPaper('paper-1') },
+  createCollection: { args: ['专题研究'], value: collection, invoke: api => api.createCollection('专题研究') },
+  readPdf: { args: ['paper-1'], value: bytes, invoke: api => api.readPdf('paper-1') },
+  savePosition: { args: ['paper-1', 3, 12], value: undefined, invoke: api => api.savePosition('paper-1', 3, 12) },
+  saveNote: { args: ['paper-1', '论文笔记', 'note-1'], value: note, invoke: api => api.saveNote('paper-1', '论文笔记', 'note-1') },
+  deleteNote: { args: ['note-1'], value: undefined, invoke: api => api.deleteNote('note-1') },
+  addAnnotation: { args: [annotationInput], value: annotation, invoke: api => api.addAnnotation(annotationInput) },
+  deleteAnnotation: { args: ['annotation-1'], value: undefined, invoke: api => api.deleteAnnotation('annotation-1') },
+  exportLibrary: { args: ['bibtex'], value: true, invoke: api => api.exportLibrary('bibtex') },
+  backup: { args: [], value: true, invoke: api => api.backup() },
+  restore: { args: [], value: true, invoke: api => api.restore() },
+  restorePaper: { args: ['paper-1'], value: undefined, invoke: api => api.restorePaper('paper-1') },
+  saveTopicNote: {
+    args: ['collection-1', '综述提纲', '研究问题', 'topic-note-1'], value: topicNote,
+    invoke: api => api.saveTopicNote('collection-1', '综述提纲', '研究问题', 'topic-note-1'),
+  },
+  deleteTopicNote: { args: ['topic-note-1'], value: undefined, invoke: api => api.deleteTopicNote('topic-note-1') },
+  replaceTextIndex: {
+    args: ['paper-1', annotation.sha256, pages], value: undefined,
+    invoke: api => api.replaceTextIndex('paper-1', annotation.sha256, pages),
+  },
+  searchFullText: { args: ['中文 Evidence'], value: hits, invoke: api => api.searchFullText('中文 Evidence') },
+  importLegacy: { args: [], value: legacyReport, invoke: api => api.importLegacy() },
+} satisfies Record<Exclude<keyof QiduAPI, 'onEmbeddedBrowserState' | 'onJournalRankingUpdated'>, ForwardingCase>;
+
+function assertSingleCall(bridge: FakeBridge, method: string, expectedArgs: unknown[]): void {
+  assert.equal(bridge.calls.length, 1);
+  const call = bridge.calls[0];
+  assert.equal(call.method, method);
+  assert.equal(call.args.length, expectedArgs.length);
+  expectedArgs.forEach((argument, index) => assert.strictEqual(call.args[index], argument));
+}
+
+for (const [method, entry] of Object.entries(cases)) {
+  test(`desktop adapter forwards ${method} arguments, Promise and result unchanged`, async () => {
+    const bridge = new FakeBridge();
+    const promise = entry.invoke(createDesktopAPI(bridge));
+    assert.strictEqual(promise, bridge.lastPromise);
+    assert.strictEqual(await promise, entry.value);
+    assertSingleCall(bridge, method, entry.args);
+  });
+
+  test(`desktop adapter forwards ${method} rejection unchanged`, async () => {
+    const bridge = new FakeBridge();
+    const failure = new Error(`${method}: bridge rejected`);
+    bridge.failure = failure;
+    const promise = entry.invoke(createDesktopAPI(bridge));
+    assert.strictEqual(promise, bridge.lastPromise);
+    await assert.rejects(promise, (reason: unknown) => reason === failure);
+    assertSingleCall(bridge, method, entry.args);
+  });
+}
+
+test('desktop adapter forwards browser subscription and cleanup without changing the receiver', () => {
+  const bridge = new FakeBridge(), api = createDesktopAPI(bridge);
+  let observed: EmbeddedBrowserState | null = null;
+  const listener = (state: EmbeddedBrowserState) => { observed = state; };
+  const { onEmbeddedBrowserState } = api;
+  const unsubscribe = onEmbeddedBrowserState(listener);
+  assert.strictEqual(unsubscribe, bridge.unsubscribeBrowser);
+  assertSingleCall(bridge, 'onEmbeddedBrowserState', [listener]);
+  bridge.browserListener?.(browserState);
+  assert.strictEqual(observed, browserState);
+  unsubscribe(); assert.equal(bridge.browserListener, null);
+});
+
+test('desktop adapter exposes only the contract methods, not bridge instance details', () => {
+  const bridge = new FakeBridge();
+  const api = createDesktopAPI(bridge);
+  assert.notStrictEqual(api, bridge);
+  assert.deepEqual(Object.keys(api).sort(), [...Object.keys(cases), 'onEmbeddedBrowserState', 'onJournalRankingUpdated'].sort());
+});
+
+test('desktop adapter forwards background journal updates and removes the listener', () => {
+  const bridge = new FakeBridge(), api = createDesktopAPI(bridge);
+  const value: JournalRanking = { venue: 'Journal', source: 'easyscholar', sourceUrl: '', retrievedAt: '', metrics: [], identity: 'name-query-unverified', warnings: [] };
+  let observed: JournalRanking | null = null;
+  const listener = (next: JournalRanking) => { observed = next; };
+  const unsubscribe = api.onJournalRankingUpdated(listener);
+  assertSingleCall(bridge, 'onJournalRankingUpdated', [listener]);
+  bridge.rankingListener?.(value); assert.equal(observed, value);
+  assert.equal(unsubscribe, bridge.unsubscribeRanking); unsubscribe(); assert.equal(bridge.rankingListener, null);
+});
+
+test('desktop adapter retains bridge receiver for detached methods and foreign callers', async () => {
+  const bridge = new FakeBridge();
+  const foreignBridge = new FakeBridge();
+  const { saveNote } = createDesktopAPI(bridge);
+  assert.strictEqual(await saveNote('paper-1', '论文笔记'), note);
+  assert.strictEqual(await saveNote.call(foreignBridge, 'paper-1', '修改笔记', 'note-1'), note);
+  assert.deepEqual(bridge.calls, [
+    { method: 'saveNote', args: ['paper-1', '论文笔记', undefined] },
+    { method: 'saveNote', args: ['paper-1', '修改笔记', 'note-1'] },
+  ]);
+  assert.deepEqual(foreignBridge.calls, []);
+});
+test('desktop adapter forwards explicit saved-citation updates without changing ordinary retries', async () => {
+  const bridge = new FakeBridge(); const api = createDesktopAPI(bridge);
+  await api.refreshMetadata('paper-1', true); await api.refreshMetadata('paper-1');
+  assert.deepEqual(bridge.calls, [{ method: 'refreshMetadata', args: ['paper-1', true] }, { method: 'refreshMetadata', args: ['paper-1'] }]);
+});
+
+test('desktop adapter preserves omitted note IDs', async () => {
+  const bridge = new FakeBridge();
+  const api = createDesktopAPI(bridge);
+  await api.saveNote('paper-1', '新笔记');
+  await api.saveTopicNote('collection-1', '新专题', '草稿');
+  assert.deepEqual(bridge.calls, [
+    { method: 'saveNote', args: ['paper-1', '新笔记', undefined] },
+    { method: 'saveTopicNote', args: ['collection-1', '新专题', '草稿', undefined] },
+  ]);
+});
+
+test('desktop adapter preserves dialog cancellation null and false results', async () => {
+  const bridge = new FakeBridge();
+  bridge.cancelled = true;
+  const api = createDesktopAPI(bridge);
+  assert.strictEqual(await api.importPdfs(), null);
+  assert.strictEqual(await api.importLegacy(), null);
+  assert.strictEqual(await api.exportLibrary('markdown'), false);
+  assert.strictEqual(await api.backup(), false);
+  assert.strictEqual(await api.restore(), false);
+});
+
+test('desktop adapter forwards every export format unchanged', async () => {
+  const bridge = new FakeBridge();
+  const api = createDesktopAPI(bridge);
+  for (const format of ['bibtex', 'ris', 'markdown'] as const) await api.exportLibrary(format);
+  assert.deepEqual(bridge.calls, [
+    { method: 'exportLibrary', args: ['bibtex'] },
+    { method: 'exportLibrary', args: ['ris'] },
+    { method: 'exportLibrary', args: ['markdown'] },
+  ]);
+});

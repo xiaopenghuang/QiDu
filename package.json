@@ -1,0 +1,42 @@
+{
+  "name": "qidu",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "栖读：面向科研工作者的本地文献阅读器",
+  "main": "dist/main/index.cjs",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts src/renderer/features/reader/*.test.ts src/renderer/features/search/*.test.ts",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/start.mjs",
+    "dev": "npm run build && node scripts/start.mjs",
+    "test:desktop": "node scripts/smoke-desktop.mjs",
+    "test:library": "node scripts/smoke-library.mjs",
+    "test:metadata": "node scripts/smoke-metadata.mjs",
+    "test:automatic-metadata": "node scripts/smoke-automatic-metadata.mjs",
+    "test:preprint-metadata": "node scripts/smoke-preprint-metadata.mjs",
+    "test:arxiv-metadata": "node scripts/smoke-arxiv-metadata.mjs",
+    "test:p1-research": "node scripts/smoke-p1-research.mjs",
+    "test:p1-daily": "node scripts/smoke-p1-daily.mjs"
+  },
+  "dependencies": {
+    "electron": "45.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.3",
+    "vite": "7.3.5",
+    "esbuild": "^0.27.0",
+    "tsx": "^4.21.0",
+    "@playwright/test": "^1.58.0"
+  }
+}

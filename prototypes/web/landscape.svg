@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="600" viewBox="0 0 1100 600" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="550" y1="0" x2="550" y2="600" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e5eeea"/><stop offset=".66" stop-color="#e5eeea"/><stop offset="1" stop-color="#d6e4de"/>
+    </linearGradient>
+    <linearGradient id="distant" x1="763" y1="224" x2="763" y2="493" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b8cec5"/><stop offset="1" stop-color="#d8e5de"/>
+    </linearGradient>
+    <linearGradient id="middle" x1="850" y1="312" x2="740" y2="588" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9cbeb0"/><stop offset="1" stop-color="#c8dcd0"/>
+    </linearGradient>
+    <linearGradient id="near" x1="887" y1="390" x2="976" y2="600" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#719888"/><stop offset="1" stop-color="#507c6c"/>
+    </linearGradient>
+    <linearGradient id="bank" x1="420" y1="459" x2="590" y2="650" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b8d0bd"/><stop offset="1" stop-color="#8caf99"/>
+    </linearGradient>
+    <linearGradient id="water" x1="859" y1="358" x2="648" y2="600" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#eff4e9"/><stop offset=".48" stop-color="#e6f0e9"/><stop offset="1" stop-color="#c9e1d7"/>
+    </linearGradient>
+    <radialGradient id="sunwash">
+      <stop stop-color="#fff8df" stop-opacity=".68"/><stop offset="1" stop-color="#fff8df" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mist" x1="600" y1="339" x2="600" y2="455" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f4f8f1" stop-opacity="0"/><stop offset=".48" stop-color="#f4f8f1" stop-opacity=".8"/><stop offset="1" stop-color="#f4f8f1" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="paper" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".72" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".075"/></feComponentTransfer>
+      <feBlend in="SourceGraphic" mode="multiply"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="13"/></filter>
+    <path id="pine" d="M0 0 C-3 13-8 25-15 37 L-7 35 C-12 48-20 58-28 67 L-16 64 C-23 78-34 90-42 97 C-24 98-12 94 0 90 C12 96 27 99 43 96 C33 86 24 75 18 63 L29 66 C19 55 12 44 8 34 L16 37 C9 24 4 11 0 0Z"/>
+    <path id="pineTall" d="M0 0 C-4 18-9 30-17 43 L-8 40 C-14 57-22 70-32 82 L-18 78 C-25 95-37 109-47 119 L-30 116 C-37 130-49 141-57 147 C-38 151-15 147 0 141 C17 148 38 151 58 147 C48 137 37 126 31 115 L46 119 C33 105 24 91 20 77 L33 82 C22 68 15 55 10 40 L18 44 C10 29 5 16 0 0Z"/>
+  </defs>
+  <g filter="url(#paper)">
+    <path fill="url(#sky)" d="M0 0H1100V600H0Z"/>
+    <circle cx="856" cy="142" r="105" fill="url(#sunwash)"/>
+    <circle cx="856" cy="142" r="37" fill="#fff8df" opacity=".9"/>
+
+    <path d="M0 382 C132 366 204 378 329 351 C426 329 487 343 566 315 C635 291 669 276 722 267 C775 258 788 230 833 226 C882 222 913 271 949 280 C1003 292 1036 257 1100 274 V600H0Z" fill="url(#distant)"/>
+    <path d="M647 289 C675 279 695 272 722 267 C775 258 788 230 833 226 C863 224 886 244 906 259 C886 255 875 254 860 249 C849 254 845 258 834 259 C819 254 811 252 804 257 C784 273 767 278 745 277 C711 278 687 294 647 289Z" fill="#f3f6ef" opacity=".76"/>
+    <path d="M410 394 C491 380 514 367 569 363 C650 357 694 384 750 368 C804 352 833 316 885 312 C943 308 962 340 1011 347 C1046 352 1070 342 1100 333 V600H410Z" fill="url(#middle)"/>
+    <path d="M684 383 C746 393 781 359 834 346 C879 335 914 349 951 358 C987 367 1040 370 1100 354 V406 C1023 420 969 403 917 399 C852 394 791 427 735 420Z" fill="#dceae1" opacity=".65"/>
+
+    <path d="M0 402 C168 386 296 415 434 398 C562 382 626 373 754 393 C867 411 976 372 1100 387 V459 C979 441 867 454 754 438 C617 418 527 436 403 438 C247 440 125 428 0 448Z" fill="url(#mist)" filter="url(#soft)"/>
+    <path d="M0 492 C141 480 249 501 375 486 C475 474 544 443 622 444 C699 445 715 466 763 463 C827 459 878 407 941 404 C1005 401 1050 427 1100 416 V600H0Z" fill="url(#bank)"/>
+    <path d="M1100 370 C1047 365 1008 388 959 393 C916 398 896 381 863 391 C825 403 830 440 788 454 C754 465 741 480 744 495 C749 519 795 532 807 553 C815 567 806 584 787 600 H1100Z" fill="url(#near)"/>
+
+    <path d="M859 369 C849 386 818 392 814 410 C809 429 845 434 843 451 C840 475 772 479 750 496 C718 521 770 536 772 555 C774 576 722 587 708 600 H578 C599 568 710 569 713 547 C716 529 675 516 703 491 C724 472 802 469 810 451 C815 437 786 428 794 408 C802 389 843 381 859 369Z" fill="url(#water)"/>
+    <path d="M855 375 C838 388 810 394 805 411 C800 427 831 438 827 451 C821 471 750 478 727 495" stroke="#f6f8ee" stroke-width="3" stroke-linecap="round" opacity=".64"/>
+    <path d="M726 510 C712 527 750 537 742 552 C733 569 654 577 627 591" stroke="#f5f8ef" stroke-width="2" stroke-linecap="round" opacity=".49"/>
+
+    <g fill="#6c9281" opacity=".42">
+      <use href="#pine" transform="translate(758 360) scale(.34)"/>
+      <use href="#pine" transform="translate(785 348) scale(.46)"/>
+      <use href="#pineTall" transform="translate(1003 329) scale(.42)"/>
+      <use href="#pine" transform="translate(1035 339) scale(.48)"/>
+    </g>
+    <g fill="#31594f">
+      <path d="M911 387 L914 481 H908 L909 388Z" fill="#466e5d"/>
+      <use href="#pineTall" transform="translate(911 310) scale(.83)"/>
+      <path d="M974 341 L979 530 H972 L972 341Z" fill="#446956"/>
+      <use href="#pineTall" transform="translate(975 287) scale(1.35)"/>
+      <path d="M1048 369 L1052 558 H1045 L1046 369Z" fill="#446956"/>
+      <use href="#pineTall" transform="translate(1048 338) scale(1.19)"/>
+      <path d="M861 455 L864 529 H859 L860 455Z" fill="#496e5b"/>
+      <use href="#pine" transform="translate(861 412) scale(.93)"/>
+    </g>
+    <g fill="#527d68" opacity=".82">
+      <use href="#pine" transform="translate(1092 437) scale(.83)"/>
+      <use href="#pine" transform="translate(927 464) scale(.53)"/>
+    </g>
+    <path d="M779 572 C833 552 879 560 933 547 C985 535 1035 555 1100 542 V600H746 C764 590 774 582 779 572Z" fill="#527c68" opacity=".55"/>
+    <path d="M0 566 C147 556 237 578 354 572 C451 567 499 554 549 563 C574 568 597 582 610 600 H0Z" fill="#a8c4ad" opacity=".52"/>
+    <g stroke="#87a996" stroke-width="2" stroke-linecap="round" opacity=".72">
+      <path d="M832 550 Q833 539 829 533 M833 547 Q838 539 843 536"/>
+      <path d="M883 574 Q884 562 879 557 M885 571 Q891 564 895 563"/>
+      <path d="M1021 567 Q1023 555 1018 548"/>
+    </g>
+    <path d="M0 401 C126 395 219 410 318 399 C372 393 422 391 474 394" stroke="#eef5ed" stroke-width="17" opacity=".16" filter="url(#soft)"/>
+  </g>
+</svg>
