@@ -7,6 +7,10 @@
   - 主基调采用 Oxford Navy（`#1e40af` 藏青 / `#1e3a8a` 深度深蓝 / `#eff6ff` 冰蓝柔和底色），搭配清爽 Slate 冷灰白背景（`#f4f6f9` 底布、`#f8fafc` 画布、`#ffffff` 纸张卡片）。
   - 文字字阶采用深邃岩板墨色（`#0f172a` 主文字、`#334155` 次级信息、`#64748b` 弱化标注），对比度高、阅读清晰舒适、无视觉疲劳。
   - 阅读器背景切换为抗反光冷灰雾面（`#f1f5f9`），多层纸张投影，专注纯粹阅读；学术期刊级别徽章重置为规范的学术色彩（北大核心蓝紫、CSCD绯红、中科院蓝墨、预印本暖琥珀）。
+- **输入控件与全文检索交互体验修复**：
+  - 修复全文检索与文本输入框聚焦时出现“外层悬浮蓝框 + 内层灰框”的双层框视觉异常（原因为全局 `focus-visible` 对文本输入框错误设置了 `outline-offset: 3px`）。
+  - 建立规范的控件焦点系统：交互性按钮/标签页/复选框保留清晰键盘无障碍焦点轮廓；文本输入框（`input`、`textarea`、`select`）改用紧密贴合的平滑微光环（`outline: none; border-color: var(--green); box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.12)`）。
+  - 全文检索栏排版升级：输入框与搜索按钮统一度量衡为 38px 高度、6px 圆角，搜索按钮设为主题色主操作按钮，与顶部文献搜索栏及学术搜索输入框风格保持严格一致。
 - **视觉系统与排版标准升级**：
   - 引入更具学术厚重感与耐看性的双字体排版系统：UI 无衬线系统栈与正文标题学术人文衬线栈（`"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, Georgia, "Times New Roman", serif`）；等宽数字（`font-variant-numeric: tabular-nums`）全面应用于年份、页码、DOI 与计数徽标。
   - 规范 Design Tokens：增补 `--bg-canvas`、`--bg-subtle`、`--ink-secondary`、`--line-subtle`、`--line-strong` 与多层柔和阴影（`--shadow-xs` 至 `--shadow-dropdown`），提高层级对比度并减轻视觉疲劳。
