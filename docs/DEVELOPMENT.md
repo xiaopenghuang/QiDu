@@ -1,5 +1,35 @@
 # 开发记录
 
+## 2026-11-17 · 学术文献工作台前端设计与色彩重塑（Oxford Navy）
+
+- **全新现代学术色彩体系（Oxford Navy & Clean Slate）**：
+  - 彻底摒弃原有发闷的沼泽黄绿色底色（`#eef2ed`、`#355e4c`），重构为权威严谨的现代学术蓝调（类似 Nature / Zotero 7 / 顶刊数字出版物视觉体验）。
+  - 主基调采用 Oxford Navy（`#1e40af` 藏青 / `#1e3a8a` 深度深蓝 / `#eff6ff` 冰蓝柔和底色），搭配清爽 Slate 冷灰白背景（`#f4f6f9` 底布、`#f8fafc` 画布、`#ffffff` 纸张卡片）。
+  - 文字字阶采用深邃岩板墨色（`#0f172a` 主文字、`#334155` 次级信息、`#64748b` 弱化标注），对比度高、阅读清晰舒适、无视觉疲劳。
+  - 阅读器背景切换为抗反光冷灰雾面（`#f1f5f9`），多层纸张投影，专注纯粹阅读；学术期刊级别徽章重置为规范的学术色彩（北大核心蓝紫、CSCD绯红、中科院蓝墨、预印本暖琥珀）。
+- **视觉系统与排版标准升级**：
+  - 引入更具学术厚重感与耐看性的双字体排版系统：UI 无衬线系统栈与正文标题学术人文衬线栈（`"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, Georgia, "Times New Roman", serif`）；等宽数字（`font-variant-numeric: tabular-nums`）全面应用于年份、页码、DOI 与计数徽标。
+  - 规范 Design Tokens：增补 `--bg-canvas`、`--bg-subtle`、`--ink-secondary`、`--line-subtle`、`--line-strong` 与多层柔和阴影（`--shadow-xs` 至 `--shadow-dropdown`），提高层级对比度并减轻视觉疲劳。
+  - 全局接入极细扁平自定义滚动条（6px 纤细滑块、悬停响应、完全透明轨道），移除 Windows 原生宽厚灰白滚动条的割裂感。
+- **侧边栏与导航优化**：
+  - 严格限制侧栏及专题列表横向溢出（`overflow-x: hidden; overflow-y: auto; max-width: 100%`），专题名称自动收缩省略并保留悬停 title 与键盘聚焦完整展示，彻底杜绝局部横向滚动条（解决 UI-01 遗留视觉隐患）。
+  - 品牌区从方块印章升级为精致圆角徽标；优化“导入 PDF”主按钮微投影与悬停交互反馈；导航项（`.nav-item`）间距对齐，计数采用胶囊微标。
+- **文献列表卡片与信息层级**：
+  - 文献列表行（`.paper-row`）增加平滑过渡与悬停高亮；选中行（`.selected`）采用典雅 Oxford Navy 指示条（3.5px 藏青）与清爽冰蓝高亮底色；多选态（`.multi-selected`）具有清晰的层级反馈。
+  - 重塑 `.paper-glyph` 纸张质感：折角微裁切与精致 PDF 标示。
+  - 保持论文题名字号（desktop 20px / 窄屏 18px）以严格符合已有测试断言，行高调优至 1.45~1.55；作者与出版物（venue）分行层级更加分明；标签行药丸胶囊化，阅读状态与标星指示更加清晰。
+- **详情面板与分段控制**：
+  - `.detail-tabs` 升级为现代学术分段控制器（Segmented Control）交互风格，激活选项卡白底微投影，未激活态平滑悬停。
+  - 元数据展示卡片化（`.paper-information-fields`），统一名值表（dt/dd）对齐与字阶；引用修正与管理文献折叠面板内边距与排版规整。
+- **独立阅读器与学术搜索协同**：
+  - 阅读器顶部工具栏、翻页器、缩放器以及侧栏切换按钮对齐；PDF 视口增加多层纸张微投影（box-shadow），增强阅读专注度。
+  - 学术搜索结果卡片与内置浏览器地址栏焦点样式保持既有无独立边框、单层容器边框与内阴影断言。
+- **严格测试与构建验收**：
+  - `npm run check` 严格类型检查 100% 通过（0 错误）。
+  - `npm test` 自动化单元测试通过（677 项测试通过，2 项真实环境样本跳过，0 失败）。
+  - `npm run build` 生产构建成功产出 main、preload、renderer 与离线 PDF 资源。
+  - Electron 隔离原生桌面回归测试通过：`smoke-desktop.mjs`（32 组全部通过）、`smoke-library.mjs`（17 组全部通过）、`smoke-automatic-ranking.mjs`（5 组全部通过）、`smoke-layout-interactions.mjs`（5 组全部通过）、`smoke-embedded-browser.mjs --buildready`（15 组全部通过）。
+
 ## 2026-11-17 · 初始化 Git 仓库
 
 - 在项目根目录初始化本地 Git 仓库，默认分支 `main`，以现有正式源码、测试、脚本、文档与历史原型建立初始版本。使用本机已有 Git 提交身份，不配置远程仓库。

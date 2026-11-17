@@ -1,30 +1,149 @@
 /* Research tools inherit the quiet, paper-first library palette. */
-.publication-badge { display: inline-flex; align-items: center; max-width: 100%; padding: 2px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); color: var(--ink); font: 500 12px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; overflow-wrap: anywhere; }
-.publication-badge[data-kind="preprint"] { border-color: #d7bb7b; background: #f6ecd3; color: #714b17; }
-.publication-badge[data-kind="unknown"] { background: transparent; color: var(--muted); }
-.publication-info { border-top: 1px solid var(--line); padding-top: 14px; }
-.publication-info-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.publication-info-heading h3 { margin: 0; font-size: 15px; }
-.publication-info p, .research-note { margin: 8px 0; font-size: 13px; line-height: 1.65; color: var(--muted); overflow-wrap: anywhere; }
-.publication-actions, .research-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
-.metadata-editor .publication-actions button { margin: 0; width: auto; font-size: 13px; }
-.research-error { color: #8b3f2d !important; }
-.ranking-result { margin-top: 12px; min-width: 0; }
-.ranking-result h4 { margin: 0 0 8px; font-size: 14px; overflow-wrap: anywhere; }
-.ranking-entries { display: grid; gap: 8px; margin: 10px 0; }
-.ranking-entries > div { padding: 5px 0; border-bottom: 1px solid var(--line); }
-.ranking-entries dt { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.ranking-entries dd { margin: 5px 0 0; font-size: 13px; overflow-wrap: anywhere; }
-.ranking-entries small { display: block; margin-top: 5px; font-size: 10px; line-height: 1.7; overflow-wrap: anywhere; }
-.ranking-metadata > summary { font-size: 12px; line-height: 1.75; color: var(--muted); cursor: pointer; }
-.journal-ranking-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
-.journal-ranking-tag { display: inline-block; max-width: 100%; padding: 3px 9px; border-radius: 12px; color: #fff; background: #785019; font: 600 12px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; overflow-wrap: anywhere; text-align: left; }
-.journal-ranking-tag[data-tone="core"] { background: #9b287b; }
-.journal-ranking-tag[data-tone="index"] { background: #a63a3a; }
-.journal-ranking-tag[data-tone="institution"] { background: #23689d; }
-.journal-ranking-tag[data-tone="cas"] { background: #67509a; }
+.publication-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1e40af;
+  font: 500 11.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow-wrap: anywhere;
+}
+.publication-badge[data-kind="preprint"] {
+  border-color: #fde68a;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 600;
+}
+.publication-badge[data-kind="unknown"] {
+  background: transparent;
+  color: var(--muted);
+  border-color: var(--line);
+}
+.publication-info {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.publication-info-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.publication-info-heading h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.publication-info p, .research-note {
+  margin: 8px 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.publication-actions, .research-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+.metadata-editor .publication-actions button {
+  margin: 0;
+  width: auto;
+  font-size: 12px;
+  min-height: 32px;
+}
+.research-error { color: #dc2626 !important; }
+
+.ranking-result {
+  margin-top: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+  box-shadow: var(--shadow-xs);
+}
+.ranking-result h4 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ranking-entries {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.ranking-entries > div {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-subtle, #f1f5f9);
+}
+.ranking-entries dt {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.ranking-entries dd {
+  margin: 4px 0 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.ranking-entries small {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.ranking-metadata > summary {
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--muted);
+  cursor: pointer;
+  padding-top: 6px;
+}
+
+.journal-ranking-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.journal-ranking-tag {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 12px;
+  color: #fff;
+  background: #d97706;
+  font: 600 11.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow-wrap: anywhere;
+  text-align: left;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.journal-ranking-tag[data-tone="core"] { background: #7c3aed; }
+.journal-ranking-tag[data-tone="index"] { background: #dc2626; }
+.journal-ranking-tag[data-tone="institution"] { background: #0284c7; }
+.journal-ranking-tag[data-tone="cas"] { background: #4f46e5; }
+
 .ranking-metadata summary:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
-.academic-search { min-width: 0; border-bottom: 1px solid var(--line); padding: 16px 24px; background: var(--paper); }
+
+.academic-search {
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 16px 24px;
+  background: #ffffff;
+}
 .academic-search > summary { font-size: 12px; font-weight: 600; min-height: 24px; line-height: 24px; }
 .academic-search form { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .academic-search label { display: grid; gap: 6px; font-size: 11px; min-width: 0; }
@@ -32,12 +151,20 @@
 .academic-search input { width: 100%; }
 .academic-search select { width: 100%; }
 .academic-search button { font-size: 12px; }
-.research-settings { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 14px; }
-.research-settings > summary { font-size: 13px; min-height: 30px; line-height: 30px; }
+
+.research-settings {
+  margin-top: 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.research-settings > summary { font-size: 13px; font-weight: 600; min-height: 30px; line-height: 30px; color: var(--ink); }
 .research-settings form, .research-settings fieldset { display: grid; gap: 10px; margin-top: 10px; }
-.research-settings label { display: grid; gap: 7px; font-size: 12px; }
-.research-settings input { min-width: 0; width: 100%; }
+.research-settings label { display: grid; gap: 6px; font-size: 12px; color: var(--muted); font-weight: 500; }
+.research-settings input { min-width: 0; width: 100%; font-size: 13px; }
 .research-settings .research-actions { margin: 0; }
 .research-settings button { font-size: 12px; }
 .research-settings p { margin: 6px 0 0; }
-@media (max-width: 760px) { .academic-search { padding: 12px; } }
+
+@media (max-width: 760px) {
+  .academic-search { padding: 12px; }
+}
