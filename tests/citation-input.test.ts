@@ -38,3 +38,28 @@ test('unsupported references require a confirmed title; malformed/multiple/overs
   for (const text of ['', 'x'.repeat(20001), '@article{x,title={unclosed', '@article{x,title={one}}\n@article{y,title={two}}', 'TY  - JOUR\nTY  - JOUR', '[1] first\n[2] second']) assert.throws(() => parseCitationInput(text));
   assert.throws(() => citationInputPatch({ ...parseCitationInput('A Scientific Title'), doi: 'javascript:bad' }), /DOI/);
 });
+
+
+test('CNKI online-first citation preserves pages and Markdown URL; access date is not publication year', () => {
+  const title = '基于递归特征消除与级联森林算法的煤体结构识别——以准噶尔盆地南部阜康西区块为例';
+  const url = 'https://link.cnki.net/urlid/61.1155.P.20261119.1341.002';
+  const prefix = `[1]王义媚,李鑫,桑树勋,等.${title}[J/OL].煤田地质与勘探`;
+  for (const link of [`[${url}](${url}).\\`, `${url}。`]) {
+    const result = parseCitationInput(`${prefix},1-16[2026-11-20].${link}`);
+    const patch = citationInputPatch(result);
+    assert.equal(patch.bibliographicTitle, title); assert.equal(patch.authors, '王义媚,李鑫,桑树勋,等');
+    assert.equal(patch.venue, '煤田地质与勘探'); assert.equal(patch.year, null); assert.equal(patch.doi, '');
+    assert.equal(patch.bibliography?.pages, '1-16'); assert.equal(patch.bibliography?.url, url);
+    assert.equal(patch.bibliography?.volume, ''); assert.equal(patch.bibliography?.issue, '');
+  }
+  const journalOnly = parseCitationInput(`${prefix}.[${url}](${url})`);
+  assert.equal(journalOnly.venue, '煤田地质与勘探'); assert.equal(journalOnly.pages, '');
+  const dated = parseCitationInput(`${prefix},2025,17(3):1–16[2026-11-20].https://doi.org/10.1234/example.`);
+  assert.equal(dated.year, 2025); assert.equal(dated.doi, '10.1234/example');
+  const doiLink = 'https://doi.org/10.1234/example';
+  assert.equal(parseCitationInput(`${prefix},1-16[2026-11-20].[DOI](${doiLink}).`).doi, '10.1234/example');
+  assert.equal(parseCitationInput(`${prefix},1-16[2026-11-20].https://example.test/10.1234/example.`).doi, '');
+  assert.equal(dated.volume, '17'); assert.equal(dated.issue, '3'); assert.equal(dated.pages, '1-16');
+  const rejected = parseCitationInput(`${prefix},1-16[2026-11-20].[全文](https://user:password@example.test/paper).`);
+  assert.equal(rejected.pages, '1-16'); assert.equal(citationInputPatch(rejected).bibliography?.url, '');
+});

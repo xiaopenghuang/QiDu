@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import type { Collection, ImportProgress, LegacyImportReport, LibrarySnapshot, PaperBatchAction, PaperPatch, QiduAPI, TextSearchHit } from '../../../shared/contracts';
-import PdfReader from '../reader/PdfReader';
+import type { Collection, ImportProgress, LegacyImportReport, LibrarySnapshot, Paper, PaperBatchAction, PaperPatch, QiduAPI, TextSearchHit } from '../../../shared/contracts';
+import ReaderWorkspace from '../reader/ReaderWorkspace';
+import type { ReaderWorkspaceHandle } from '../reader/ReaderWorkspace';
 import { Button, Icon } from './LibraryControls';
 import { MetadataEditor, NotesEditor, TopicNotesEditor } from './LibraryEditors';
 import { LibrarySettings } from './LibrarySettings';
+import { CitationExportDialog } from './CitationExportDialog';
 import { CollectionRenameDialog, LibraryMenu } from './LibraryMenu';
 import type { LibraryMenuItem } from './LibraryMenu';
 import { contextSelection, decodePaperDrag, EMPTY_SELECTION, encodePaperDrag, isTextInteraction, PAPER_DRAG_TYPE, pruneSelection, selectPaper, visibleSelection } from './library-selection';
@@ -15,9 +17,11 @@ import { JournalRankingsProvider, PaperRankingTags } from '../research/JournalRa
 import { ConfirmProvider, useConfirm } from './ConfirmDialog';
 import { ResizeHandle, usePanelWidth, useWindowWidth } from './ResizablePanel';
 import { attachExternalDropGuard, finalImportProgress, importCollectionId, importDropBlockReason, importReportSummary, isExternalFileDrag, partitionDroppedPdfs, startImportFeedbackAutoClose, startImportProgressPolling } from './import-ui';
+import { canFocus, createFocusHandoff, nextCardTarget, nextTabIndex, selectionCheckState, tabStops, type FocusHandoff } from './library-a11y';
 import './library-workspace.css';
 const EMPTY: LibrarySnapshot = { papers: [], collections: [], notes: [], annotations: [], topicNotes: [], trash: [], textIndexes: [] };
 const statusNames = { unread: '未读', reading: '在读', read: '已读' };
+const detailTabs = ['metadata', 'notes', 'annotations'] as const;
 export default function LibraryWorkspace({ api }: { api: QiduAPI }) {
   return <ConfirmProvider><JournalRankingsProvider api={api}><LibraryWorkspaceContent api={api} /></JournalRankingsProvider></ConfirmProvider>;
 }
@@ -31,14 +35,27 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   const [snapshot, setSnapshot] = useState(EMPTY);
   const [selected, setSelected] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  const readerWorkspace = useRef<ReaderWorkspaceHandle>(null);
+  const readerRequestNonce = useRef(0);
+  const [readerRequest, setReaderRequest] = useState<{ paperId: string; nonce: number; page?: number; search?: string }>();
+  const [readerEpoch, setReaderEpoch] = useState(0);
+  const [readerCount, setReaderCount] = useState(0);
+  const [readerBusy, setReaderBusy] = useState(false);
+  const readerBusyRef = useRef(false);
+  const onReaderBusyChange = useCallback((value: boolean) => { readerBusyRef.current = value; setReaderBusy(value); }, []);
   const [scene, setScene] = useState<'library' | 'academic'>('library');
   const sceneRef = useRef(scene); sceneRef.current = scene;
   const [showDetails, setShowDetails] = useState(false);
   const [showFullText, setShowFullText] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [citationExport, setCitationExport] = useState<{ papers: Paper[]; returnFocus: HTMLElement | null } | null>(null);
+  const citationBusy = useRef(false);
   const fullTextInput = useRef<HTMLInputElement>(null);
   const fullTextTrigger = useRef<HTMLButtonElement>(null);
   const listPanel = useRef<HTMLDivElement>(null);
+  const readerReturnTarget = useRef<HTMLElement | null>(null);
+  const readerReturnFocus = useRef<FocusHandoff | null>(null);
+  useEffect(() => () => { readerReturnFocus.current?.cancel(); }, []);
   const exportMenu = useRef<HTMLDetailsElement>(null);
   const newCollectionArea = useRef<HTMLDivElement>(null);
   const newCollectionTrigger = useRef<HTMLButtonElement>(null);
@@ -74,8 +91,6 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   const [narrowWindow, setNarrowWindow] = useState(() => window.matchMedia('(max-width: 1100px)').matches);
   useEffect(() => { const media = window.matchMedia('(max-width: 1100px)'); const update = () => setNarrowWindow(media.matches); media.addEventListener('change', update); return () => media.removeEventListener('change', update); }, []);
   useEffect(() => { if (showFullText) fullTextInput.current?.focus(); }, [showFullText]);
-  const [jumpToPage, setJumpToPage] = useState<{ page: number; nonce: number }>();
-  const [initialSearch, setInitialSearch] = useState<string>();
   const [libraryEpoch, setLibraryEpoch] = useState(0);
   const [filter, setFilter] = useState('all');
   const filterRef = useRef(filter); filterRef.current = filter;
@@ -116,7 +131,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   };
   const canDiscard = async () => {
     const state = editorState.current;
-    if (state.metadataSaving || state.notesSaving || state.topicSaving) { setError('正在保存，请稍后再切换。'); return false; }
+    if (readerBusyRef.current || state.metadataSaving || state.notesSaving || state.topicSaving) { setError('正在保存，请稍后再切换。'); return false; }
     return (!state.metadataDirty && !state.notesDirty && !state.topicDirty) || await confirmAction({ title: '放弃未保存的修改？', message: '当前文献信息或笔记尚未保存。', confirmLabel: '放弃修改', danger: true });
   };
   const resetEditors = () => {
@@ -126,7 +141,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       const state = editorState.current;
-      if (busyRef.current || state.metadataSaving || state.notesSaving || state.topicSaving || ((state.metadataDirty || state.notesDirty || state.topicDirty) && !confirm('有未保存的信息或笔记，仍要退出？'))) { event.preventDefault(); event.returnValue = ''; }
+      if (busyRef.current || citationBusy.current || state.metadataSaving || state.notesSaving || state.topicSaving || ((state.metadataDirty || state.notesDirty || state.topicDirty) && !confirm('有未保存的信息或笔记，仍要退出？'))) { event.preventDefault(); event.returnValue = ''; }
     };
     window.addEventListener('beforeunload', guard);
     return () => { window.removeEventListener('beforeunload', guard); searchRequest.current += 1; cancelIndex.current = true; };
@@ -149,7 +164,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   }, [api]);
   const run = async (work: () => Promise<void>, message = '') => {
     const state = editorState.current;
-    if (busyRef.current || state.metadataSaving || state.notesSaving || state.topicSaving) return;
+    if (busyRef.current || readerBusyRef.current || state.metadataSaving || state.notesSaving || state.topicSaving) return;
     busyRef.current = true; snapshotRequest.current++; setBusy(true); setError(''); setNotice('');
     try { await work(); await refresh(); if (message) setNotice(message); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -161,7 +176,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   };
   const mutateFromSearch = async <T,>(work: () => Promise<T>): Promise<T> => {
     const state = editorState.current;
-    if (busyRef.current || state.metadataSaving || state.notesSaving || state.topicSaving) throw new Error('文献库正在保存或处理其他操作，请稍后重试。');
+    if (busyRef.current || readerBusyRef.current || state.metadataSaving || state.notesSaving || state.topicSaving) throw new Error('文献库正在保存或处理其他操作，请稍后重试。');
     busyRef.current = true; snapshotRequest.current++; setBusy(true);
     try {
       const result = await work();
@@ -179,22 +194,22 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   const collection = filter.startsWith('collection:') ? snapshot.collections.find(c => c.id === filter.slice(11)) : undefined;
   // Existing records are identified on first selection, not by silently uploading the whole library.
   useEffect(() => {
-    if (!paper || paper.metadataStatus || busy || editorBusy) return;
+    if (!paper || paper.metadataStatus || busy || editorBusy || readerBusy) return;
     let ignore = false;
     void api.refreshMetadata(paper.id).then(async () => {
-      if (ignore) return;
+      if (ignore || readerBusyRef.current) return;
       const request = ++snapshotRequest.current; const data = await api.snapshot();
       if (!ignore && request === snapshotRequest.current) setSnapshot(data);
     }).catch(() => undefined);
     return () => { ignore = true; };
-  }, [api, paper?.id, paper?.metadataStatus, busy, editorBusy]);
+  }, [api, paper?.id, paper?.metadataStatus, busy, editorBusy, readerBusy]);
   const identifying = snapshot.papers.some(item => item.metadataStatus?.state === 'queued' || item.metadataStatus?.state === 'processing');
   useEffect(() => {
     if (!identifying) return;
     let ignore = false; let inFlight = false;
     const timer = setInterval(() => {
       const state = editorState.current;
-      if (inFlight || busyRef.current || state.metadataSaving || state.notesSaving || state.topicSaving) return;
+      if (inFlight || busyRef.current || readerBusyRef.current || state.metadataSaving || state.notesSaving || state.topicSaving) return;
       inFlight = true; const request = ++snapshotRequest.current;
       void api.snapshot().then(data => { if (!ignore && !busyRef.current && request === snapshotRequest.current) setSnapshot(data); }).catch(() => undefined).finally(() => { inFlight = false; });
     }, 750);
@@ -229,15 +244,18 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     if (next === filter) { changeScene('library'); return; }
     if (busyRef.current || reading || !await canDiscard()) return;
     sceneRef.current = 'library'; setScene('library');
-    resetEditors(); setSelection(EMPTY_SELECTION); setMenu(null); setShowNewCollection(false); setCollectionName(''); setFilter(next); setReading(false); setJumpToPage(undefined); setInitialSearch(undefined); setShowDetails(false);
+    resetEditors(); setSelection(EMPTY_SELECTION); setMenu(null); setShowNewCollection(false); setCollectionName(''); setFilter(next); setReading(false); setShowDetails(false);
     setShowFullText(false); searchRequest.current += 1; setSearchState('idle'); setSearchHits([]); setSearchError('');
     if (next === 'trash') setSelected(snapshot.trash[0]?.paper.id ?? null);
     else { const candidates = snapshot.papers.filter(p => next === 'all' || (next === 'starred' ? p.starred : next.startsWith('collection:') ? p.collectionId === next.slice(11) : p.status === next)); setSelected(candidates.some(p => p.id === selected) ? selected : candidates[0]?.id ?? null); }
   };
-  const choose = async (id: string, open = false, trigger?: HTMLElement) => {
-    if (busyRef.current || editorBusy || ((id !== selected || open) && !await canDiscard())) return false;
+  const choose = async (id: string, open = false, trigger?: HTMLElement, target?: { page?: number; search?: string }) => {
+    const origin = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (busyRef.current || readerBusyRef.current || editorBusy || ((id !== selected || open) && !await canDiscard())) return false;
     if (id !== selected || open) resetEditors();
-    setSelected(id); setJumpToPage(undefined); setInitialSearch(undefined); setReading(open); if (!open) openDetails(trigger); return true;
+    setSelected(id);
+    if (open) { readerReturnTarget.current = origin; setReaderRequest({ paperId: id, nonce: ++readerRequestNonce.current, ...target }); }
+    setReading(open); if (!open) openDetails(trigger); return true;
   };
   const autoCloseImportFeedback = (batchId: string, message: string, state: ImportProgress['state'] | 'failed', hasIssues = false) => {
     stopImportFeedbackTimer.current();
@@ -249,7 +267,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     } });
   };
   const beginImport = (files?: File[], targetCollectionId: string | null = collection?.id ?? null, rejectedFiles: string[] = []) => {
-    if (sceneRef.current !== 'library' || readingRef.current || showSettings || renaming || (narrowWindow && showDetails && !!(paper || trashEntry))) return;
+    if (sceneRef.current !== 'library' || readingRef.current || showSettings || renaming || citationExport || (narrowWindow && showDetails && !!(paper || trashEntry))) return;
     void run(async () => {
       stopImportFeedbackTimer.current();
       const batchId = crypto.randomUUID();
@@ -337,7 +355,16 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       busyRef.current = false; setBusy(false); setIndexing(false);
     }
   };
-  const locked = busy || editorBusy;
+  const locked = busy || editorBusy || readerBusy || citationExport !== null;
+  useEffect(() => {
+    const focus = readerReturnFocus.current;
+    if (!focus || reading || locked) return;
+    readerReturnFocus.current = null;
+    focus.complete(() => {
+      if (readingRef.current || sceneRef.current !== 'library' || readerBusyRef.current) return null;
+      return readerReturnTarget.current !== document.body && canFocus(readerReturnTarget.current) ? readerReturnTarget.current : listPanel.current;
+    });
+  }, [reading, locked]);
   const openDetails = (trigger?: HTMLElement) => { detailsTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null); setShowDetails(true); };
   useEffect(() => { cancelRowClick(); if (exportMenu.current) exportMenu.current.open = false; }, [filter, query, tag, locked, reading, scene]);
   useEffect(() => {
@@ -354,7 +381,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     if (!overlayDetails || !detailPanel.current) return;
     const panel = detailPanel.current;
     const previous = detailsTrigger.current;
-    const focusable = () => Array.from(panel.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex="0"]')).filter(el => !el.matches(':disabled') && el.getClientRects().length > 0);
+    const focusable = () => tabStops(panel);
     (focusable()[0] ?? panel).focus();
     const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); closeDetailsRef.current(); }
@@ -365,11 +392,11 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       else if (!event.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
     };
     panel.addEventListener('keydown', keys);
-    return () => { panel.removeEventListener('keydown', keys); requestAnimationFrame(() => { if (!readingRef.current && sceneRef.current === 'library') { const target = previous?.isConnected && !previous.closest('[hidden], [inert]') && previous.getClientRects().length > 0 && previous !== document.body ? previous : listPanel.current; target?.focus(); } }); };
+    return () => { panel.removeEventListener('keydown', keys); createFocusHandoff(panel).complete(() => !readingRef.current && sceneRef.current === 'library' ? canFocus(previous) && previous !== document.body ? previous : listPanel.current : null); };
   }, [overlayDetails]);
   const closeFullText = () => { if (indexing) return; const returnFocus = fullTextInput.current?.closest('section')?.contains(document.activeElement); setShowFullText(false); searchRequest.current += 1; setSearchState('idle'); setSearchHits([]); setSearchError(''); if (returnFocus) requestAnimationFrame(() => { if (!readingRef.current) fullTextTrigger.current?.focus(); }); };
   const backup = () => void run(async () => { if (await api.backup()) setNotice('备份已创建'); });
-  const restore = async () => { if (!await canDiscard()) return; void run(async () => { if (await api.restore()) { resetEditors(); setJumpToPage(undefined); setInitialSearch(undefined); setReading(false); searchRequest.current += 1; setSearchState('idle'); setSearchHits([]); setIndexProgress(null); setLegacyReport(null); setNotice('已恢复'); } }); };
+  const restore = async () => { if (!await canDiscard() || (readerWorkspace.current && !await readerWorkspace.current.requestReset())) return; void run(async () => { if (await api.restore()) { resetEditors(); setReaderEpoch(value => value + 1); setReaderRequest(undefined); setReading(false); searchRequest.current += 1; setSearchState('idle'); setSearchHits([]); setIndexProgress(null); setLegacyReport(null); setNotice('已恢复'); } }); };
   const importLegacy = async () => { if (!await confirmAction({ title: '导入旧版笔记？', message: '导入专题和文字笔记，PDF 原文需另行导入。', confirmLabel: '选择文件' })) return; void run(async () => { const report = await api.importLegacy(); if (!report) return; setLegacyReport(report); setNotice('新增 ' + report.imported + ' 项，重复 ' + report.duplicates + ' 项'); }); };
   const cancelNewCollection = (restoreFocus = false) => {
     if (busyRef.current || editorBusy) return;
@@ -398,7 +425,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     // Delay only the narrow overlay: otherwise it intercepts the second click of a double-click. Keyboard activation stays immediate.
     if (narrowWindow && event.detail > 0) rowClickTimer.current = setTimeout(activate, 400); else activate();
   };
-  const readRow = (id: string, event: ReactMouseEvent<HTMLElement>) => { cancelRowClick(); if (!locked && !event.ctrlKey && !event.metaKey && !event.shiftKey) choose(id, true); };
+  const readRow = (id: string, event: ReactMouseEvent<HTMLElement>) => { cancelRowClick(); if (!locked && !event.ctrlKey && !event.metaKey && !event.shiftKey) choose(id, true, event.currentTarget); };
   const rowKeys = async (id: string, event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); openPaperMenu(id, event.currentTarget, rect.left + 30, rect.bottom); }
     else if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget && !locked) { event.preventDefault(); cancelRowClick(); if (await choose(id, false, event.currentTarget)) setSelection(current => selectPaper(current, visibleIds, id)); }
@@ -417,6 +444,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       message: action === 'trash' ? `${targets.length} 篇文献将移入回收站，可随时恢复。` : `将删除 ${targets.length} 篇文献及其笔记、批注，无法恢复。\nPDF 文件保留。`,
       confirmLabel: action === 'trash' ? '移入回收站' : clearTrash ? '清空回收站' : '永久删除', danger: action === 'delete',
     })) return;
+    if (action !== 'restore' && readerWorkspace.current && !await readerWorkspace.current.requestClose(targets)) return;
     void run(async () => {
       await api.actOnPapers(targets, action); resetEditors(); setSelection(EMPTY_SELECTION);
       if (targets.includes(selected ?? '')) setShowDetails(false);
@@ -428,6 +456,15 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     if (locked || reading || (targets && !targets.length)) return;
     if (exportMenu.current) { exportMenu.current.open = false; exportMenu.current.querySelector('summary')?.focus(); }
     void run(async () => { if (await api.exportLibrary(format, targets)) setNotice('已导出' + (targets ? ' ' + targets.length + ' 篇文献' : '文献库')); });
+  };
+  const openCitations = (ids?: string[]) => {
+    if (locked || reading || showSettings || renaming) return;
+    const targets = ids ? visibleSelection(ids, visibleIds) : snapshot.papers.map(item => item.id);
+    const papers = targets.flatMap(id => { const item = snapshot.papers.find(paper => paper.id === id); return item ? [item] : []; });
+    if (!papers.length || papers.length > 1000) { setError('CSL 每次可导出 1 至 1000 篇活动文献，请先选择文献。'); return; }
+    const returnFocus = menu?.trigger ?? (exportMenu.current?.open ? exportMenu.current.querySelector<HTMLElement>('summary') ?? null : document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    cancelRowClick(); setMenu(null); if (exportMenu.current) exportMenu.current.open = false;
+    setCitationExport({ papers, returnFocus });
   };
   const openPaperMenu = (id: string, trigger: HTMLElement, x: number, y: number) => {
     if (locked || reading) return;
@@ -463,6 +500,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       { id: 'no-topic', label: '不归入专题', group: '归入专题', onSelect: () => updateBatch(ids, { collectionId: null }) },
       ...snapshot.collections.map(item => ({ id: 'topic-' + item.id, label: item.name, group: '归入专题', onSelect: () => updateBatch(ids, { collectionId: item.id }) })),
       ...(['bibtex', 'ris', 'markdown'] as const).map(format => ({ id: format, label: format === 'markdown' ? 'Markdown · 笔记与批注' : format.toUpperCase(), group: '导出选中文献', onSelect: () => exportBatch(format, ids) })),
+      { id: 'csl', label: 'CSL · APA / IEEE / GB/T 7714', group: '导出选中文献', onSelect: () => openCitations(ids) },
       { id: 'trash', label: '移入回收站', group: '文献操作', danger: true, onSelect: () => actBatch(ids, 'trash') },
     ];
   })() : [];
@@ -473,7 +511,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     const reason = sceneRef.current !== 'library' ? '学术搜索中不会导入文件，请返回文献库后再拖入 PDF。' : importDropBlockReason({
       reading: readingRef.current, busy: busyRef.current,
       saving: state.metadataSaving || state.notesSaving || state.topicSaving,
-      modal: showSettings || !!renaming || overlayDetails || !!document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not([hidden])'),
+      modal: showSettings || !!renaming || !!citationExport || overlayDetails || !!document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not([hidden])'),
       targetBlocked: !!target?.closest(':disabled, [aria-disabled="true"], [inert], [hidden], input, textarea, select, [contenteditable="true"], [role="textbox"], [role="dialog"], [role="menu"]'),
       inDropZone: !!targetId || !!target?.closest('[data-import-dropzone]'),
     });
@@ -507,7 +545,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       <button type="button" disabled={locked} onClick={() => updateBatch(selectedIds, { starred: !selectedIds.every(id => snapshot.papers.find(item => item.id === id)?.starred) })}>{selectedIds.every(id => snapshot.papers.find(item => item.id === id)?.starred) ? '取消收藏' : '收藏选中'}</button>
       <select disabled={locked} aria-label="设置选中文献阅读状态" value="" onChange={event => { const status = event.target.value; if (status === 'unread' || status === 'reading' || status === 'read') updateBatch(selectedIds, { status }); }}><option value="" disabled>阅读状态</option>{(['unread', 'reading', 'read'] as const).map(status => <option key={status} value={status}>{statusNames[status]}</option>)}</select>
       <select disabled={locked} aria-label="归类选中文献" value="" onChange={event => updateBatch(selectedIds, { collectionId: event.target.value === 'none' ? null : event.target.value })}><option value="" disabled>归入专题</option><option value="none">不归入专题</option>{snapshot.collections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-      <select disabled={locked} aria-label="导出选中文献" value="" onChange={event => { const format = event.target.value; if (format === 'bibtex' || format === 'ris' || format === 'markdown') exportBatch(format, selectedIds); }}><option value="" disabled>导出选中</option><option value="bibtex">BibTeX</option><option value="ris">RIS</option><option value="markdown">Markdown</option></select>
+      <select disabled={locked} aria-label="导出选中文献" value="" onChange={event => { const format = event.target.value; if (format === 'csl') openCitations(selectedIds); else if (format === 'bibtex' || format === 'ris' || format === 'markdown') exportBatch(format, selectedIds); }}><option value="" disabled>导出选中</option><option value="bibtex">BibTeX</option><option value="ris">RIS</option><option value="markdown">Markdown</option><option value="csl">CSL 引用</option></select>
       <button type="button" className="danger" disabled={locked} onClick={() => actBatch(selectedIds, 'trash')}>移入回收站</button>
     </>}
   </div>;
@@ -523,7 +561,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
         {[['all', '全部文献', 'book'], ['starred', '我的收藏', 'star'], ['unread', '未读', 'book'], ['reading', '在读', 'book'], ['read', '已读', 'book'], ['trash', '回收站', 'book']].map(([key, label, icon]) => <button type="button" key={key} disabled={reading || locked} aria-current={scene === 'library' && filter === key ? 'page' : undefined} className={'nav-item ' + (scene === 'library' && filter === key ? 'active' : '')} onClick={() => changeFilter(key)}><Icon name={icon as 'book' | 'star'} /><span>{label}</span><small>{key === 'trash' ? snapshot.trash.length : snapshot.papers.filter(p => key === 'all' || (key === 'starred' ? p.starred : p.status === key)).length}</small></button>)}
       </nav>
       <div ref={newCollectionArea} className="new-collection-area" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); cancelNewCollection(true); } }}><div className="section-label">研究专题<button ref={newCollectionTrigger} type="button" className="icon-button" aria-label="新建专题" aria-expanded={showNewCollection} disabled={reading || locked || scene !== 'library'} onClick={() => showNewCollection ? cancelNewCollection() : setShowNewCollection(true)}><Icon name="plus" /></button></div>
-      {showNewCollection && <form className="collection-form" onSubmit={async e => { e.preventDefault(); if (!await canDiscard()) return; void run(async () => { const c = await api.createCollection(collectionName); resetEditors(); setCollectionName(''); setShowNewCollection(false); setSelection(EMPTY_SELECTION); filterRef.current = 'collection:' + c.id; setFilter('collection:' + c.id); setSelected(null); setShowDetails(false); setShowFullText(false); searchRequest.current += 1; setSearchState('idle'); setSearchHits([]); }, '专题已创建'); }}><label className="sr-only" htmlFor="collection-name">专题名称</label><input ref={newCollectionInput} id="collection-name" value={collectionName} onChange={e => setCollectionName(e.target.value)} placeholder="输入专题名称" required maxLength={120} disabled={locked} /><div className="collection-form-actions"><button disabled={locked || !collectionName.trim()}>创建</button><button type="button" disabled={locked} onClick={() => cancelNewCollection(true)}>取消</button></div></form>}</div>
+      {showNewCollection && <form className="collection-form" onSubmit={async e => { e.preventDefault(); const focus = createFocusHandoff(document.activeElement instanceof HTMLElement && e.currentTarget.contains(document.activeElement) ? document.activeElement : e.currentTarget); if (!await canDiscard()) { focus.cancel(); return; } let created = false; await run(async () => { const c = await api.createCollection(collectionName); created = true; resetEditors(); setCollectionName(''); setShowNewCollection(false); setSelection(EMPTY_SELECTION); filterRef.current = 'collection:' + c.id; setFilter('collection:' + c.id); setSelected(null); setShowDetails(false); setShowFullText(false); searchRequest.current += 1; setSearchState('idle'); setSearchHits([]); }, '专题已创建'); if (created) focus.complete(() => newCollectionTrigger.current); else focus.cancel(); }}><label className="sr-only" htmlFor="collection-name">专题名称</label><input ref={newCollectionInput} id="collection-name" value={collectionName} onChange={e => setCollectionName(e.target.value)} placeholder="输入专题名称" required maxLength={120} disabled={locked} /><div className="collection-form-actions"><button disabled={locked || !collectionName.trim()}>创建</button><button type="button" disabled={locked} onClick={() => cancelNewCollection(true)}>取消</button></div></form>}</div>
       <nav className="collection-nav">{snapshot.collections.map(c => <button type="button" disabled={reading || locked} data-import-collection={c.id} aria-current={scene === 'library' && filter === 'collection:' + c.id ? 'page' : undefined} className={'nav-item ' + (scene === 'library' && filter === 'collection:' + c.id ? 'active' : '') + (dropCollection === c.id ? ' drag-over' : '')} key={c.id} onClick={() => changeFilter('collection:' + c.id)} onContextMenu={event => { event.preventDefault(); openCollectionMenu(c, event.currentTarget, event.clientX, event.clientY); }} onKeyDown={event => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); openCollectionMenu(c, event.currentTarget, rect.left, rect.bottom); } }} onDragOver={event => { if (scene === 'library' && !locked && !reading && draggedIds.current.length && event.dataTransfer.types.includes(PAPER_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropCollection(c.id); } }} onDragLeave={() => setDropCollection(null)} onDrop={event => {
           event.preventDefault(); setDropCollection(null);
           if (scene !== 'library' || locked || reading || !event.dataTransfer.types.includes(PAPER_DRAG_TYPE)) return;
@@ -537,33 +575,33 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       onResize={value => { navigation.save(value); if (value >= 160) collapseNavigation(false); }} onCollapse={() => collapseNavigation(true)} />}
     </div>
     <div className="workspace">
-      <AcademicSearchScene api={api} active={scene === 'academic' && !reading} disabled={locked || reading} browserVisible={!showSettings && !renaming && !menu} papers={snapshot.papers} libraryEpoch={libraryEpoch} canApply={canApplySearchResult} onMutation={mutateFromSearch} onReturn={() => changeScene('library')} />
+      <AcademicSearchScene api={api} active={scene === 'academic' && !reading} disabled={locked || reading} browserVisible={!showSettings && !renaming && !menu && !citationExport} papers={snapshot.papers} libraryEpoch={libraryEpoch} canApply={canApplySearchResult} onMutation={mutateFromSearch} onReturn={() => changeScene('library')} />
       <div className="library-workspace-view" hidden={scene !== 'library'} inert={scene !== 'library'}>
-      <header className="workspace-header" inert={overlayDetails} aria-label="文献库工具栏"><label className="search-box"><Icon name="search" /><input disabled={locked || reading} type="search" aria-label="检索文献、笔记和批注" placeholder="搜索文献" value={query} onChange={e => setQuery(e.target.value)} /></label><div className="workspace-tools">{!showDetails && (paper || trashEntry) && <button type="button" className="detail-reopen" disabled={locked} onClick={() => openDetails()}>展开信息 ‹</button>}{!inTrash && <button ref={fullTextTrigger} type="button" aria-expanded={showFullText} aria-controls="library-fulltext" disabled={locked} onClick={() => showFullText ? closeFullText() : setShowFullText(true)}>全文检索</button>}</div></header>
-      {(error || notice || (busy && !indexing && !importing)) && <div inert={overlayDetails} className={'feedback ' + (error ? 'error' : '')} role={error ? 'alert' : 'status'}>{error || notice || '正在处理…'}<Button className="text-button" onClick={() => { setError(''); setNotice(''); }}>关闭提示</Button></div>}
+      <header className="workspace-header" inert={overlayDetails} aria-label="文献库工具栏"><label className="search-box"><Icon name="search" /><input disabled={locked || reading} type="search" aria-label="检索文献、笔记和批注" placeholder="搜索文献" value={query} onChange={e => setQuery(e.target.value)} /></label><div className="workspace-tools">{readerCount > 0 && <button type="button" className="reader-resume" disabled={locked} onClick={async event => { const origin = event.currentTarget; if (busyRef.current || readerBusyRef.current || !await canDiscard()) return; readerReturnTarget.current = origin; resetEditors(); setReading(true); }}>继续阅读 · {readerCount}</button>}{!showDetails && (paper || trashEntry) && <button type="button" className="detail-reopen" disabled={locked} onClick={() => openDetails()}>展开信息 ‹</button>}{!inTrash && <button ref={fullTextTrigger} type="button" aria-expanded={showFullText} aria-controls="library-fulltext" disabled={locked} onClick={() => showFullText ? closeFullText() : setShowFullText(true)}>全文检索</button>}</div></header>
+      {(error || notice || (busy && !indexing && !importing)) && <div inert={overlayDetails} className={'feedback ' + (error ? 'error' : '')} role={error ? 'alert' : 'status'}>{error || notice || '正在处理…'}<Button className="text-button" onClick={() => { const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : null); setError(''); setNotice(''); focus.complete(() => listPanel.current ?? fullTextTrigger.current ?? newCollectionTrigger.current); }}>关闭提示</Button></div>}
       {importProgress && <section inert={overlayDetails} className="import-progress" aria-label="PDF 导入进度">
         <div className="import-progress-heading"><strong>{importing ? (cancelRequested ? '正在完成当前项后停止…' : '正在导入 PDF') : importProgress.state === 'cancelled' ? '导入已取消' : '导入完成'}</strong>
-          {importing && importProgress.state === 'running' ? <button type="button" disabled={cancelRequested} onClick={() => void cancelImport()}>{cancelRequested ? '正在停止…' : '取消导入'}</button> : !importing && <button type="button" onClick={() => setImportProgress(null)}>关闭导入报告</button>}
+          {importing && importProgress.state === 'running' ? <button type="button" disabled={cancelRequested} onClick={() => void cancelImport()}>{cancelRequested ? '正在停止…' : '取消导入'}</button> : !importing && <button type="button" onClick={() => { const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : null); setImportProgress(null); focus.complete(() => listPanel.current ?? fullTextTrigger.current ?? newCollectionTrigger.current); }}>关闭导入报告</button>}
         </div>
         <div role="status" aria-live="polite"><span>已处理 {importProgress.processed} / {importProgress.total} 项 · 已导入 {importProgress.report.imported} 篇 · 重复 {importProgress.report.duplicates} 篇 · 失败 {importProgress.report.errors.length} 项</span>{importProgress.current && <span className="import-current">当前：{importProgress.current}</span>}</div>
         <progress aria-label="PDF 导入进度" value={importProgress.total ? importProgress.processed : undefined} max={importProgress.total || 1} />
         {(cancelRequested || importProgress.state === 'cancelled') && <p>已成功导入的文献保留，论文信息继续在后台获取。</p>}
         {!!(importProgress.report.errors.length || importProgress.report.warnings?.length) && <details><summary>查看导入问题</summary><ul>{[...importProgress.report.errors, ...(importProgress.report.warnings ?? [])].map((message, index) => <li key={index}>{message}</li>)}</ul></details>}
       </section>}
-      {legacyReport && <section inert={overlayDetails} className="legacy-report" aria-label="旧版迁移报告"><div><strong>旧版迁移报告</strong><Button className="text-button" onClick={() => setLegacyReport(null)}>关闭迁移报告</Button></div><p>新增 {legacyReport.imported} 项，重复 {legacyReport.duplicates} 项。旧版文字保存在专题笔记中；PDF 需另行导入。</p>{legacyReport.warnings.length > 0 && <ul>{legacyReport.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}</section>}
+      {legacyReport && <section inert={overlayDetails} className="legacy-report" aria-label="旧版迁移报告"><div><strong>旧版迁移报告</strong><Button className="text-button" onClick={() => { const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : null); setLegacyReport(null); focus.complete(() => listPanel.current ?? fullTextTrigger.current ?? newCollectionTrigger.current); }}>关闭迁移报告</Button></div><p>新增 {legacyReport.imported} 项，重复 {legacyReport.duplicates} 项。旧版文字保存在专题笔记中；PDF 需另行导入。</p>{legacyReport.warnings.length > 0 && <ul>{legacyReport.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}</section>}
       <div className="content-columns">
         <main className="library-content" data-import-dropzone={!inTrash ? '' : undefined} inert={overlayDetails} aria-label={title}>
-          {collection && <div hidden={reading}><TopicNotesEditor key={collection.id + ':' + libraryEpoch} collectionId={collection.id} collectionName={collection.name} notes={snapshot.topicNotes.filter(n => n.collectionId === collection.id)} query={query} api={api} onChanged={refresh} reportError={setError} disabled={busy} onDirtyChange={value => onEditorDirty('topic', value)} onSavingChange={value => onEditorSaving('topic', value)} /></div>}
+          {collection && <div hidden={reading}><TopicNotesEditor key={collection.id + ':' + libraryEpoch} collectionId={collection.id} collectionName={collection.name} notes={snapshot.topicNotes.filter(n => n.collectionId === collection.id)} query={query} api={api} onChanged={refresh} reportError={setError} disabled={busy || !!citationExport} onDirtyChange={value => onEditorDirty('topic', value)} onSavingChange={value => onEditorSaving('topic', value)} /></div>}
           {inTrash ? <>
-            <div className="library-toolbar"><label className="select-all"><input type="checkbox" aria-label="全选回收站文献" disabled={locked || !visibleIds.length} checked={!!visibleIds.length && selectedIds.length === visibleIds.length} onChange={event => setSelection(event.target.checked ? { ids: visibleIds, anchor: visibleIds[0] ?? null } : EMPTY_SELECTION)} />{filteredTrash.length} 篇文献</label><Button className="danger" disabled={locked || !snapshot.trash.length} onClick={() => actBatch([], 'delete', true)}>清空回收站</Button></div>{batchToolbar}
+            <div className="library-toolbar"><label className="select-all"><input type="checkbox" aria-label="全选回收站文献" disabled={locked || !visibleIds.length} ref={element => { if (element) element.indeterminate = selectionCheckState(selectedIds.length, visibleIds.length).mixed; }} aria-checked={selectionCheckState(selectedIds.length, visibleIds.length).mixed ? 'mixed' : selectionCheckState(selectedIds.length, visibleIds.length).checked} checked={selectionCheckState(selectedIds.length, visibleIds.length).checked} onChange={event => setSelection(event.target.checked ? { ids: visibleIds, anchor: visibleIds[0] ?? null } : EMPTY_SELECTION)} />{filteredTrash.length} 篇文献</label><Button className="danger" disabled={locked || !snapshot.trash.length} onClick={() => actBatch([], 'delete', true)}>清空回收站</Button></div>{batchToolbar}
             {filteredTrash.length ? <div ref={listPanel} tabIndex={-1} className="paper-list" role="list" aria-label="回收站文献列表">{filteredTrash.map(entry => <article role="listitem" tabIndex={0} data-paper-id={entry.paper.id} onClick={event => { if (!(event.target instanceof Element) || !event.target.closest("button, input")) selectRow(entry.paper.id, event); }} key={entry.paper.id} className={'paper-row ' + (selected === entry.paper.id ? 'selected ' : '') + (selectedIds.includes(entry.paper.id) ? 'multi-selected' : '')} onContextMenu={event => { event.preventDefault(); openPaperMenu(entry.paper.id, event.currentTarget, event.clientX, event.clientY); }} onKeyDown={event => rowKeys(entry.paper.id, event)}><input className="paper-checkbox" type="checkbox" aria-label={'选择文献：' + entry.paper.title} disabled={locked} checked={selectedIds.includes(entry.paper.id)} onChange={() => {}} onClick={event => selectRow(entry.paper.id, event, true)} /><button type="button" className="paper-select" disabled={locked} onClick={event => selectRow(entry.paper.id, event)}><span className="paper-glyph">PDF</span><span className="paper-description"><span className="paper-title">{entry.paper.title}</span><span className="paper-authors">{entry.paper.authors || '作者待完善'}</span><span className="paper-venue">移出时间：{new Date(entry.deletedAt).toLocaleString('zh-CN')}</span></span></button><Button disabled={locked} onClick={() => actBatch([entry.paper.id], 'restore')}>恢复文献</Button></article>)}</div> : <div className="empty-library"><h2>{snapshot.trash.length ? '没有匹配的已移出文献' : '回收站为空'}</h2></div>}
           </> : <>
             <section id="library-fulltext" hidden={!showFullText} className="fulltext-panel" aria-label="文献库全文检索"><div className="fulltext-heading"><span className="index-count">已索引 {snapshot.textIndexes.filter(index => snapshot.papers.some(p => p.id === index.paperId && p.sha256 === index.sha256)).length} / {snapshot.papers.length}</span><div><Button disabled={locked || !snapshot.papers.length} onClick={() => void indexLibrary()}>{indexing ? '建立索引中…' : '建立全文索引'}</Button><Button disabled={indexing} onClick={closeFullText}>关闭全文检索</Button></div></div><form className="fulltext-form" onSubmit={e => { e.preventDefault(); void searchFullText(); }}><label className="sr-only" htmlFor="fulltext-query">全文检索</label><input ref={fullTextInput} id="fulltext-query" disabled={indexing} type="search" aria-label="全文检索" maxLength={200} placeholder="输入中文或英文原文词句…" value={fullTextQuery} onChange={e => { searchRequest.current += 1; setFullTextQuery(e.target.value); setSearchState('idle'); setSearchHits([]); setSearchError(''); }} /><button disabled={indexing || !fullTextQuery.trim() || searchState === 'loading'}>全文搜索</button>{(fullTextQuery || searchState !== 'idle') && <Button disabled={indexing} onClick={() => { searchRequest.current += 1; setFullTextQuery(''); setSearchedQuery(''); setSearchHits([]); setSearchState('idle'); setSearchError(''); }}>清除全文检索</Button>}</form>
               {indexProgress && <div className="index-progress"><div role="status"><strong>{indexing ? '正在建立全文索引' : indexProgress.cancelled ? '索引已取消' : '索引任务已结束'}</strong><span>处理 {indexProgress.completed} / {indexProgress.total} 篇；可检索 {indexProgress.indexed} 篇，无文字层 {indexProgress.noText} 篇，失败 {indexProgress.errors.length} 项。</span>{indexProgress.current && <span>当前：{indexProgress.current}</span>}</div><progress aria-label="全文索引进度" value={indexProgress.completed} max={indexProgress.total || 1} />{indexing && <Button onClick={() => { cancelIndex.current = true; setNotice('将在当前文献处理完成后停止索引。'); }}>取消索引</Button>}{indexProgress.errors.length > 0 && <details><summary>查看索引错误</summary><ul>{indexProgress.errors.map((message, index) => <li key={index}>{message}</li>)}</ul></details>}</div>}
-              {searchState === 'loading' && <p role="status">正在检索已索引的原文…</p>}{searchState === 'error' && <p role="alert" className="search-error">{searchError}</p>}{searchState === 'ready' && <div className="fulltext-results"><p role="status">“{searchedQuery}”找到 {searchHits.length} 条页内匹配。</p>{!searchHits.length && <p className="quiet">没有匹配结果</p>}{searchHits.map((hit, index) => { const item = snapshot.papers.find(p => p.id === hit.paperId); return item ? <article key={hit.paperId + ':' + hit.page + ':' + index}><div><strong>{item.title}</strong><span>第 {hit.page} 页</span></div><p>{hit.snippet}</p><Button disabled={locked} onClick={async () => { if (await choose(item.id, true)) { setJumpToPage({ page: hit.page, nonce: Date.now() }); setInitialSearch(searchedQuery); } }}>阅读匹配页</Button></article> : null; })}</div>}
+              {searchState === 'loading' && <p role="status">正在检索已索引的原文…</p>}{searchState === 'error' && <p role="alert" className="search-error">{searchError}</p>}{searchState === 'ready' && <div className="fulltext-results"><p role="status">“{searchedQuery}”找到 {searchHits.length} 条页内匹配。</p>{!searchHits.length && <p className="quiet">没有匹配结果</p>}{searchHits.map((hit, index) => { const item = snapshot.papers.find(p => p.id === hit.paperId); return item ? <article key={hit.paperId + ':' + hit.page + ':' + index}><div><strong>{item.title}</strong><span>第 {hit.page} 页</span></div><p>{hit.snippet}</p><Button disabled={locked} onClick={async () => { await choose(item.id, true, undefined, { page: hit.page, search: searchedQuery }); }}>阅读匹配页</Button></article> : null; })}</div>}
             </section>
             {query.trim() && !collection && <section className="topic-search-results" aria-label="专题笔记检索结果"><h2>专题笔记匹配 · {topicMatches.length}</h2>{topicMatches.map(note => <article key={note.id}><strong>{note.title}</strong><p>{note.text.slice(0, 300)}{note.text.length > 300 ? '…' : ''}</p><Button disabled={locked} onClick={() => changeFilter('collection:' + note.collectionId)}>打开所属专题</Button></article>)}{!topicMatches.length && <p className="quiet">没有匹配的专题笔记。</p>}</section>}
-            <div className="library-toolbar"><label className="select-all"><input type="checkbox" aria-label="全选当前文献" disabled={locked || !visibleIds.length} checked={!!visibleIds.length && selectedIds.length === visibleIds.length} onChange={event => setSelection(event.target.checked ? { ids: visibleIds, anchor: visibleIds[0] ?? null } : EMPTY_SELECTION)} />{filtered.length} 篇文献{query && ' · 含笔记与批注匹配'}</label><div><select disabled={locked} aria-label="按标签筛选" value={tag} onChange={e => setTag(e.target.value)}><option value="">全部标签</option>{tags.map(t => <option key={t}>{t}</option>)}</select><details ref={exportMenu} className="export-menu"><summary aria-disabled={locked} onClick={event => { if (locked) event.preventDefault(); else cancelRowClick(); }}>导出文献库</summary><div>{(['bibtex', 'ris', 'markdown'] as const).map(format => <Button key={format} disabled={locked} onClick={() => exportBatch(format)}>{format === 'markdown' ? 'Markdown · 笔记与批注' : format.toUpperCase()}</Button>)}</div></details></div></div>
+            <div className="library-toolbar"><label className="select-all"><input type="checkbox" aria-label="全选当前文献" disabled={locked || !visibleIds.length} ref={element => { if (element) element.indeterminate = selectionCheckState(selectedIds.length, visibleIds.length).mixed; }} aria-checked={selectionCheckState(selectedIds.length, visibleIds.length).mixed ? 'mixed' : selectionCheckState(selectedIds.length, visibleIds.length).checked} checked={selectionCheckState(selectedIds.length, visibleIds.length).checked} onChange={event => setSelection(event.target.checked ? { ids: visibleIds, anchor: visibleIds[0] ?? null } : EMPTY_SELECTION)} />{filtered.length} 篇文献{query && ' · 含笔记与批注匹配'}</label><div><select disabled={locked} aria-label="按标签筛选" value={tag} onChange={e => setTag(e.target.value)}><option value="">全部标签</option>{tags.map(t => <option key={t}>{t}</option>)}</select><details ref={exportMenu} className="export-menu"><summary aria-disabled={locked} onClick={event => { if (locked) event.preventDefault(); else cancelRowClick(); }}>导出文献库</summary><div>{(['bibtex', 'ris', 'markdown'] as const).map(format => <Button key={format} disabled={locked} onClick={() => exportBatch(format)}>{format === 'markdown' ? 'Markdown · 笔记与批注' : format.toUpperCase()}</Button>)}<Button disabled={locked || !snapshot.papers.length} onClick={() => openCitations()}>CSL · APA / IEEE / GB/T 7714</Button></div></details></div></div>
             {batchToolbar}
             {filtered.length ? <div ref={listPanel} tabIndex={-1} className="paper-list" role="list" aria-label="文献列表">{filtered.map(p => <article role="listitem" tabIndex={0} data-paper-id={p.id} onClick={event => { if (!(event.target instanceof Element) || !event.target.closest("button, input")) selectRow(p.id, event); }} onDoubleClick={event => { if (!(event.target instanceof Element) || !event.target.closest("button, input")) readRow(p.id, event); }} key={p.id} className={'paper-row ' + (p.id === selected ? 'selected ' : '') + (selectedIds.includes(p.id) ? 'multi-selected' : '')} draggable={!locked} onDragStart={event => {
                 if (locked || reading) { event.preventDefault(); return; }
@@ -576,10 +614,20 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
         <div ref={detailPanel} tabIndex={-1} role={overlayDetails ? 'dialog' : undefined} aria-modal={overlayDetails || undefined} id="library-details" className="detail-shell" style={{ width: detailsWidth.width }} hidden={!showDetails || !(paper || trashEntry)} aria-label={inTrash ? '回收站文献详情' : '文献详情与研究笔记'}><ResizeHandle label="调整论文信息宽度" controls="library-details" side="right" width={detailsWidth.width} min={detailsWidth.min} max={detailsWidth.max} threshold={140} onResize={detailsWidth.save} onCollapse={closeDetails} disabled={locked} />
         <aside className="detail-panel"><div className="detail-panel-controls"><button type="button" className="panel-width-button" aria-label="切换信息面板宽度" title="循环切换窄、适中、宽面板" onClick={() => detailsWidth.save(detailsWidth.width < 380 ? 460 : detailsWidth.width < 520 ? detailsWidth.max : 320)}>调整宽度</button><button type="button" aria-label="关闭详情" disabled={locked} onClick={closeDetails}><span aria-hidden="true">×</span></button></div>
           {overlayDetails && (error || notice) && <p className={error ? 'detail-feedback error' : 'detail-feedback'} role={error ? 'alert' : 'status'}>{error || notice}</p>}
-          {inTrash ? <div className="detail-placeholder trash-details"><h2>{trashEntry?.paper.title ?? '文献原文安全保留'}</h2>{trashEntry && <Button className="primary" disabled={locked} onClick={() => actBatch([trashEntry.paper.id], 'restore')}>恢复文献</Button>}</div> : paper ? <><div className="detail-title"><h2>{paper.title}</h2><Button className="read-action" disabled={locked} onClick={() => { setJumpToPage(undefined); setInitialSearch(undefined); choose(paper.id, true); }}>打开文献<Icon name="arrow" /></Button></div><div className="detail-tabs" role="tablist" aria-label="文献侧栏">{(['metadata', 'notes', 'annotations'] as const).map(t => <button role="tab" aria-selected={detailTab === t} key={t} onClick={() => setDetailTab(t)}>{t === 'metadata' ? '信息' : t === 'notes' ? '笔记' : '批注'}</button>)}</div>
-            <div hidden={detailTab !== 'metadata'}><MetadataEditor key={paper.id + ':' + libraryEpoch} paper={paper} collections={snapshot.collections} api={api} onChanged={refresh} reportError={setError} disabled={busy} onDirtyChange={value => onEditorDirty('metadata', value)} onSavingChange={value => onEditorSaving('metadata', value)} /></div>
-            <div hidden={detailTab !== 'notes'}><NotesEditor key={paper.id + ':' + libraryEpoch} paperId={paper.id} notes={snapshot.notes.filter(n => n.paperId === paper.id)} api={api} onChanged={refresh} reportError={setError} disabled={busy} onDirtyChange={value => onEditorDirty('notes', value)} onSavingChange={value => onEditorSaving('notes', value)} /></div>
-            {detailTab === 'annotations' && <div className="annotation-review">{snapshot.annotations.filter(a => a.paperId === paper.id).map(a => <article key={a.id}><span className="eyebrow">第 {a.page} 页 · {a.kind === 'comment' ? '评论' : '高亮'}</span><blockquote>{a.quote}</blockquote>{a.comment && <p>{a.comment}</p>}<div><Button disabled={locked} onClick={async () => { if (await choose(paper.id, true)) setJumpToPage({ page: a.page, nonce: Date.now() }); }}>定位到该页</Button><Button disabled={locked} onClick={async () => { if (await confirmAction({ title: '删除批注？', message: '这条批注将被删除，无法恢复。', confirmLabel: '删除批注', danger: true })) void run(() => api.deleteAnnotation(a.id)); }}>删除</Button></div></article>)}{!snapshot.annotations.some(a => a.paperId === paper.id) && <p className="quiet">暂无批注</p>}</div>}
+          {inTrash ? <div className="detail-placeholder trash-details"><h2>{trashEntry?.paper.title ?? '文献原文安全保留'}</h2>{trashEntry && <Button className="primary" disabled={locked} onClick={() => actBatch([trashEntry.paper.id], 'restore')}>恢复文献</Button>}</div> : paper ? <><div className="detail-title"><h2>{paper.title}</h2><Button className="read-action" disabled={locked} onClick={() => void choose(paper.id, true)}>打开文献<Icon name="arrow" /></Button></div><div className="detail-tabs" role="tablist" aria-label="文献侧栏">{detailTabs.map((t, index) => <button type="button" id={'library-detail-tab-' + t} role="tab" aria-selected={detailTab === t} aria-controls={'library-detail-panel-' + t} tabIndex={detailTab === t ? 0 : -1} key={t} onClick={() => setDetailTab(t)} onKeyDown={event => {
+              const next = nextTabIndex(index, event.key, detailTabs.length);
+              if (next >= 0) { event.preventDefault(); setDetailTab(detailTabs[next]); document.getElementById('library-detail-tab-' + detailTabs[next])?.focus(); }
+            }}>{t === 'metadata' ? '信息' : t === 'notes' ? '笔记' : '批注'}</button>)}</div>
+            <div id="library-detail-panel-metadata" role="tabpanel" aria-labelledby="library-detail-tab-metadata" tabIndex={0} hidden={detailTab !== 'metadata'}><MetadataEditor key={paper.id + ':' + libraryEpoch} paper={paper} collections={snapshot.collections} api={api} onChanged={refresh} reportError={setError} disabled={busy || !!citationExport} onDirtyChange={value => onEditorDirty('metadata', value)} onSavingChange={value => onEditorSaving('metadata', value)} /></div>
+            <div id="library-detail-panel-notes" role="tabpanel" aria-labelledby="library-detail-tab-notes" tabIndex={0} hidden={detailTab !== 'notes'}><NotesEditor key={paper.id + ':' + libraryEpoch} paperId={paper.id} notes={snapshot.notes.filter(n => n.paperId === paper.id)} api={api} onChanged={refresh} reportError={setError} disabled={busy || !!citationExport} onDirtyChange={value => onEditorDirty('notes', value)} onSavingChange={value => onEditorSaving('notes', value)} /></div>
+            <div id="library-detail-panel-annotations" role="tabpanel" aria-labelledby="library-detail-tab-annotations" tabIndex={0} hidden={detailTab !== 'annotations'} className="annotation-review">{snapshot.annotations.filter(a => a.paperId === paper.id).map(a => <article key={a.id}><span className="eyebrow">第 {a.page} 页 · {a.kind === 'comment' ? '评论' : '高亮'}</span><blockquote>{a.quote}</blockquote>{a.comment && <p>{a.comment}</p>}<div><Button disabled={locked} onClick={async () => { await choose(paper.id, true, undefined, { page: a.page }); }}>定位到该页</Button><Button disabled={locked} onClick={async () => {
+                const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                const focus = createFocusHandoff(origin);
+                const target = origin ? nextCardTarget(origin, 'article', () => document.getElementById('library-detail-panel-annotations')) : () => null;
+                if (!await confirmAction({ title: '删除批注？', message: '这条批注将被删除，无法恢复。', confirmLabel: '删除批注', danger: true })) { focus.cancel(); return; }
+                let removed = false; await run(async () => { await api.deleteAnnotation(a.id); removed = true; });
+                if (removed) focus.complete(() => origin?.isConnected ? origin : target()); else focus.cancel();
+              }}>删除</Button></div></article>)}{!snapshot.annotations.some(a => a.paperId === paper.id) && <p className="quiet">暂无批注</p>}</div>
             <footer className="detail-footer"><Button className="danger text-button" disabled={locked || reading} onClick={() => { actBatch([paper.id], 'trash'); }}>移出文献库</Button></footer>
           </> : null}
         </aside></div>
@@ -588,10 +636,20 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     </div>
   </div></div>
     {externalDropHint && <div className="external-drop-hint" role="status">{externalDropHint}</div>}
-    {dropError && <div className="external-drop-error" role="alert"><span>{dropError}</span><button type="button" onClick={() => setDropError('')}>关闭拖入提示</button></div>}
+    {dropError && <div className="external-drop-error" role="alert"><span>{dropError}</span><button type="button" onClick={() => { const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : null); setDropError(''); focus.complete(() => listPanel.current ?? fullTextTrigger.current ?? newCollectionTrigger.current); }}>关闭拖入提示</button></div>}
     {menu && !locked && !reading && <LibraryMenu key={menu.collection?.id ?? menu.paperIds?.join(':')} x={menu.x} y={menu.y} label={menu.collection ? '专题操作' : inTrash ? '回收站文献操作' : '文献操作'} items={menuItems} returnFocus={menu.trigger} onClose={() => setMenu(null)} />}
-    {renaming && <CollectionRenameDialog key={renaming.id} name={renaming.name} returnFocus={renameTrigger.current} busy={locked} onCancel={() => setRenaming(null)} onRename={async name => { if (!await canDiscard()) return; void run(async () => { await api.renameCollection(renaming.id, name); resetEditors(); setRenaming(null); }, '专题已重命名'); }} />}
+    {renaming && <CollectionRenameDialog key={renaming.id} name={renaming.name} returnFocus={renameTrigger.current} busy={locked} onCancel={() => setRenaming(null)} onRename={async name => {
+      if (busyRef.current || !await canDiscard()) return;
+      busyRef.current = true; snapshotRequest.current++; setBusy(true); setError(''); setNotice('');
+      try {
+        await api.renameCollection(renaming.id, name); resetEditors(); setNotice('专题已重命名');
+        try { await refresh(); } catch (cause) { setError('专题已重命名，但列表刷新失败：' + (cause instanceof Error ? cause.message : String(cause))); }
+        // Close only after refresh: the trigger must no longer be disabled when the modal returns focus.
+        setRenaming(null);
+      } finally { busyRef.current = false; setBusy(false); }
+    }} />}
+    {citationExport && <CitationExportDialog api={api} papers={citationExport.papers} returnFocus={citationExport.returnFocus} onBusyChange={value => { citationBusy.current = value; }} onClose={() => { if (!citationBusy.current) setCitationExport(null); }} />}
     <LibrarySettings api={api} open={showSettings} busy={locked} message={error || notice || (busy ? '正在处理…' : '')} isError={!!error} onClose={() => setShowSettings(false)} onBackup={backup} onRestore={restore} onImportLegacy={importLegacy} />
-    {reading && paper && <div className="reader-scene" role="region" aria-label="独立文献阅读工作区"><PdfReader key={paper.id} jumpToPage={jumpToPage} initialSearch={initialSearch} paper={paper} annotations={snapshot.annotations.filter(a => a.paperId === paper.id)} notes={snapshot.notes.filter(n => n.paperId === paper.id)} api={api} onChanged={refresh} onClose={() => { setReading(false); void refresh().catch(e => setError(e instanceof Error ? e.message : String(e))); }} /></div>}
+    <ReaderWorkspace ref={readerWorkspace} papers={snapshot.papers} collections={snapshot.collections} annotations={snapshot.annotations} notes={snapshot.notes} api={api} onChanged={refresh} visible={reading} request={readerRequest} epoch={readerEpoch} onBusyChange={onReaderBusyChange} onTabsChange={setReaderCount} onReturn={focus => { readerReturnFocus.current?.cancel(); readerReturnFocus.current = focus ?? null; setReading(false); void refresh().catch(e => setError(e instanceof Error ? e.message : String(e))); }} />
   </>;
 }

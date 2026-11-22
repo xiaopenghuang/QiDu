@@ -1,4 +1,4 @@
-import { app, dialog, session, WebContentsView, type BrowserWindow, type DownloadItem, type Session } from 'electron';
+import { app, dialog, session, WebContentsView, type BrowserWindow, type DownloadItem, type Referrer, type Session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -80,9 +80,11 @@ export class EmbeddedAcademicBrowser {
     const view = new WebContentsView({ webPreferences: { session: this.browsingSession, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, navigateOnDragDrop: false } });
     this.view = view; view.setVisible(false); this.owner.contentView.addChildView(view);
     const contents = view.webContents;
-    contents.setWindowOpenHandler(({ url }) => {
+    contents.setWindowOpenHandler(({ url, referrer }) => {
       const destination = upgradeCnkiBrowserUrl(url) ?? url;
-      if (allowedAcademicBrowserUrl(destination)) this.navigate(destination);
+      // Retain Chromium's referrer and policy when routing a web popup to this view.
+      // Do not derive a source from the address bar for noreferrer popups.
+      if (allowedAcademicBrowserUrl(destination)) this.loadPage(destination, referrer);
       else this.fail(blockedBrowserNavigation(url));
       return { action: 'deny' };
     });
@@ -117,10 +119,14 @@ export class EmbeddedAcademicBrowser {
   setBounds(value: unknown): void { this.bounds = browserBounds(value); this.layout(); }
   open(request: unknown): EmbeddedBrowserState { return this.navigate(academicSearchUrl(request)); }
   navigate(value: unknown): EmbeddedBrowserState {
-    const { url } = academicBrowserUrl(typeof value === 'string' ? upgradeCnkiBrowserUrl(value) ?? value : value); const view = this.ensureView(); this.error = null;
+    const { url } = academicBrowserUrl(typeof value === 'string' ? upgradeCnkiBrowserUrl(value) ?? value : value);
+    return this.loadPage(url);
+  }
+  private loadPage(url: string, referrer?: Referrer): EmbeddedBrowserState {
+    const view = this.ensureView(); this.error = null;
     // did-fail-load preserves the actual network error. loadURL also rejects on normal
     // superseded navigation/downloads, which must not overwrite the current page state.
-    void view.webContents.loadURL(url).catch(() => {});
+    void view.webContents.loadURL(url, referrer?.url ? { httpReferrer: referrer } : undefined).catch(() => {});
     this.publish(); return this.state();
   }
   back(): EmbeddedBrowserState { const wc = this.view?.webContents; if (wc?.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); return this.state(); }

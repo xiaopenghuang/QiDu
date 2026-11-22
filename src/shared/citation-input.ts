@@ -2,7 +2,7 @@ import type { BibliographicDetails, PaperPatch } from './contracts';
 
 export interface CitationInput {
   title: string; authors: string; year: number | null; venue: string; doi: string;
-  type: BibliographicDetails['type']; volume: string; issue: string; pages: string;
+  type: BibliographicDetails['type']; volume: string; issue: string; pages: string; url?: string;
 }
 const empty = (): CitationInput => ({ title: '', authors: '', year: null, venue: '', doi: '', type: 'unknown', volume: '', issue: '', pages: '' });
 const clean = (value: string): string => value.normalize('NFKC').replace(/\s+/g, ' ').trim();
@@ -25,6 +25,42 @@ function splitNamesTitle(value: string): { authors: string; title: string } | nu
 function volumePages(result: CitationInput, text: string): void {
   const match = text.trim().match(/^[,;:，；\s]*([A-Za-z]?\d+[A-Za-z]?)(?:\s*\(\s*([^()]+)\s*\))?\s*[,;:]\s*(?:Article\s+)?([A-Za-z]?\d+(?:\s*[-–—]\s*[A-Za-z]?\d+)?)/i);
   if (match) { result.volume = match[1]; result.issue = match[2]?.trim() ?? ''; result.pages = match[3].replace(/\s*[-–—]\s*/g, '-'); }
+}
+function publicationUrl(value: string): string {
+  if (!value || value.length > 4096 || /[\\\s\u0000-\u001f\u007f]/.test(value)) return '';
+  try {
+    const url = new URL(value);
+    return /^https?:\/\//i.test(value) && !url.username && !url.password ? value : '';
+  } catch { return ''; }
+}
+function onlineJournalPublication(result: CitationInput, text: string): void {
+  // Strip citation punctuation and Markdown wrappers only from a trailing link.
+  let publication = text.replace(/\\+$/, '').trim();
+  const labeledDoi = publication.match(/(?:^|[.。\s])doi\s*:\s*(10\.\d{4,9}\/[^\s<>"?#]+)$/i);
+  if (labeledDoi?.index !== undefined) {
+    result.doi = doiValue(labeledDoi[1]);
+    publication = publication.slice(0, labeledDoi.index).trim();
+  }
+  const link = publication.match(/\[[^\]\r\n]+\]\(([^\s<>]+)\)[.。]?$/) ?? publication.match(/(\bhttps?:\/\/[^\s<>\[\]]+?)[.。]?$/i);
+  if (link?.index !== undefined) {
+    const url = publicationUrl(link[1]);
+    if (url) result.url = url;
+    if (url && /^https?:\/\/(?:dx\.)?doi\.org\//i.test(url)) result.doi ||= doiValue(url);
+    publication = publication.slice(0, link.index);
+  }
+  // A bracketed date is the citation/access date. Only an explicit publication year becomes `year`.
+  publication = trimStop(publication).replace(/\s*\[\d{4}-\d{2}-\d{2}\]$/, '');
+  const dated = publication.match(/^(.*?)\s*,\s*((?:18|19|20|21)\d{2})(?=\s*[,;:]|\s*$)(.*)$/);
+  if (dated) {
+    result.venue = trimStop(dated[1]); result.year = Number(dated[2]); volumePages(result, dated[3]);
+    if (result.pages || !dated[3].trim()) return;
+    publication = dated[1] + dated[3];
+  }
+  const unnumbered = trimStop(publication).match(/^([^,;]+?)(?:\s*[,;:]\s*([A-Za-z]?\d+(?:\s*[-–—]\s*[A-Za-z]?\d+)?))?$/);
+  if (unnumbered) {
+    result.venue = trimStop(unnumbered[1]);
+    result.pages = unnumbered[2]?.replace(/\s*[-–—]\s*/g, '-') ?? '';
+  }
 }
 /** A bounded single-entry BibTeX reader. No macro execution or external resources. */
 function bibFields(text: string): Map<string, string> {
@@ -82,14 +118,21 @@ export function parseCitationInput(raw: string): CitationInput {
     const text = clean(input).replace(/^(?:\[\d+\]|\d+[.、])\s*/, '');
     result.doi = doiValue(text);
     const withoutDoi = text.replace(/(?:https?:\/\/(?:dx\.)?doi\.org\/|doi\s*:\s*)?10\.\d{4,9}\/\S+/gi, '').trim();
-    const marked = withoutDoi.match(/^(.*?)\[(J|C|M|D)(?:\/OL)?\]\s*[.。]?\s*(.*)$/i);
+    const marker = /^(.*?)\[(J|C|M|D)(\/OL)?\]\s*[.。]?\s*(.*)$/i;
+    const originalMarked = text.match(marker);
+    const marked = originalMarked?.[2].toUpperCase() === 'J' && originalMarked[3] ? originalMarked : withoutDoi.match(marker);
     const apa = withoutDoi.match(/^(.+?)\(((?:18|19|20|21)\d{2})[a-z]?\)\s*[.。]\s*(.+)$/i);
     if (marked) {
       const split = splitNamesTitle(marked[1]);
       if (split) Object.assign(result, split);
       result.type = marked[2].toUpperCase() === 'J' ? 'article-journal' : marked[2].toUpperCase() === 'C' ? 'paper-conference' : 'unknown';
-      const publication = marked[3].match(/^(.*?)\s*[,，]\s*((?:18|19|20|21)\d{2})(.*)$/);
-      if (publication) { result.venue = trimStop(publication[1]); result.year = Number(publication[2]); volumePages(result, publication[3]); }
+      if (result.type === 'article-journal' && marked[3]) {
+        result.doi = '';
+        onlineJournalPublication(result, marked[4]);
+      } else {
+        const publication = marked[4].match(/^(.*?)\s*[,，]\s*((?:18|19|20|21)\d{2})(.*)$/);
+        if (publication) { result.venue = trimStop(publication[1]); result.year = Number(publication[2]); volumePages(result, publication[3]); }
+      }
     } else if (apa) {
       result.authors = trimStop(apa[1]); result.year = Number(apa[2]);
       const publication = apa[3].match(/^(.+?)\.\s+([^.!?]+?),\s*(\d+.*)$/);
@@ -112,5 +155,5 @@ export function citationInputPatch(value: CitationInput): PaperPatch {
   if (!value.title.trim() || value.title.length > 1000) throw new Error('请核对并填写论文题名。');
   if (value.doi && !/^10\.\d{4,9}\/[^\s<>"?#]+$/i.test(value.doi)) throw new Error('DOI 格式不正确。');
   return { bibliographicTitle: value.title.trim(), authors: value.authors, year: value.year, venue: value.venue, doi: value.doi.trim(), titleSource: 'manual',
-    bibliography: { type: value.type, version: value.type === 'article-journal' || value.type === 'paper-conference' ? 'published' : 'unknown', authors: [], volume: value.volume, issue: value.issue, pages: value.pages, publisher: '', url: value.doi ? 'https://doi.org/' + value.doi : '' } };
+    bibliography: { type: value.type, version: value.type === 'article-journal' || value.type === 'paper-conference' ? 'published' : 'unknown', authors: [], volume: value.volume, issue: value.issue, pages: value.pages, publisher: '', url: publicationUrl(value.url ?? '') || (value.doi ? 'https://doi.org/' + value.doi.trim() : '') } };
 }

@@ -1,0 +1,33 @@
+/* The PDF viewport owns scrolling and horizontal padding. Keep our virtual offsets in its coordinate space. */
+.qidu-reader .reader-viewport:has(> .reader-continuous-pages) {
+  overflow-anchor: none;
+  scroll-behavior: auto;
+}
+.qidu-reader .reader-continuous-pages {
+  position: relative;
+}
+.qidu-reader .reader-continuous-page {
+  position: absolute;
+  inset-inline: 0;
+}
+.qidu-reader .reader-continuous-page > .reader-page-wrap {
+  width: 100%;
+  min-height: 0;
+  align-items: safe center;
+}
+.qidu-reader .reader-continuous-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: safe center;
+  pointer-events: none;
+}
+.qidu-reader .reader-continuous-placeholder > div {
+  flex: none;
+  background: var(--reader-paper);
+  border-radius: 2px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+.qidu-reader .reader-continuous-page:has([data-pdf-page-rendered]) > .reader-continuous-placeholder {
+  display: none;
+}

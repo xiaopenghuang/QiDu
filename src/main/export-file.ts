@@ -1,9 +1,9 @@
 import { constants, closeSync, existsSync, lstatSync, openSync, writeFileSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
-export function writeExportFile(target: string, content: string, format: 'bibtex' | 'ris' | 'markdown', managedRoot: string): void {
+export function writeExportFile(target: string, content: string, format: 'bibtex' | 'ris' | 'markdown' | 'text', managedRoot: string): void {
   const destination = resolve(target); const root = resolve(managedRoot); const pathInRoot = relative(root, destination);
   if (pathInRoot === '' || (!pathInRoot.startsWith('..' + (process.platform === 'win32' ? '\\' : '/')) && pathInRoot !== '..' && !isAbsolute(pathInRoot))) throw new Error('不能导出到受管理的文献库目录，请选择其他位置。');
-  const extension = { bibtex: '.bib', ris: '.ris', markdown: '.md' }[format];
+  const extension = { bibtex: '.bib', ris: '.ris', markdown: '.md', text: '.txt' }[format];
   if (extname(destination).toLowerCase() !== extension) throw new Error('导出文件必须使用 ' + extension + ' 扩展名。');
   let parent = dirname(destination);
   while (true) {

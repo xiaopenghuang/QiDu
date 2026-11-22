@@ -27,6 +27,12 @@ export function clampPage(page: number, count: number): number {
 }
 
 export function fitScale(page: { width: number; height: number }, available: { width: number; height: number }, mode: 'width' | 'page'): number {
+  if (![page.width, page.height].every(value => Number.isFinite(value) && value > 0)) {
+    throw new RangeError('Page dimensions must be finite and positive.');
+  }
+  if (![available.width, available.height].every(value => Number.isFinite(value) && value >= 0)) {
+    throw new RangeError('Available dimensions must be finite and nonnegative.');
+  }
   const widthScale = Math.max(120, available.width - 48) / page.width;
   const scale = mode === 'page' ? Math.min(widthScale, Math.max(120, available.height - 48) / page.height) : widthScale;
   return Math.min(4, Math.max(0.1, scale));

@@ -31,7 +31,7 @@ const report = {
   checks: [], sourceRequests: [], nativeEvents: [], pageErrors: [], screenshots: [], liveNetwork: [], cleanup: {},
 };
 let app; let page; let isolatedRoot; let mainId;
-const planned = ['launch-isolated', 'five-source-requests', 'google-verification-routing', 'cnki-https-upgrade', 'native-view-security', 'publisher-doi-navigation', 'navigation-back-forward-reload', 'popup-routing', 'blocked-navigation', 'view-bounds-and-hide', 'native-pdf-download-explicit-import', 'duplicate-pdf-import', 'non-pdf-rejected', 'draft-retained', 'close-reopen'];
+const planned = ['launch-isolated', 'five-source-requests', 'google-verification-routing', 'cnki-https-upgrade', 'native-view-security', 'publisher-doi-navigation', 'navigation-back-forward-reload', 'popup-routing', 'popup-download-referrer', 'blocked-navigation', 'view-bounds-and-hide', 'native-pdf-download-explicit-import', 'duplicate-pdf-import', 'non-pdf-rejected', 'draft-retained', 'close-reopen'];
 const errorDetails = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error), stack: error?.stack });
 async function persist() { await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n'); }
 async function check(name, work) {
@@ -121,6 +121,14 @@ try {
           if (url.hostname === 'doi.org') return new Response(null, { status: 302, headers: { ...headers, location: 'https://publisher.example.org/article' } });
           if (url.hostname === 'publisher.example.org' && url.pathname === '/article') return new Response('<html><head><title>Publisher article</title></head><body><h1>Publisher article</h1><iframe src="https://login.library.example.edu/widget"></iframe><a id="publisher-pdf" href="/fixture.pdf">Read PDF</a></body></html>', { headers: { ...headers, 'content-type': 'text/html' } });
           if (url.hostname === 'kns.cnki.net' && url.pathname === '/legacy-redirect') return new Response(null, { status: 302, headers: { ...headers, location: 'http://kns.cnki.net/legacy-destination?from=redirect' } });
+          if (url.hostname === 'kns.cnki.net' && url.pathname === '/download-source') return new Response('<a id="source-pdf" href="/source-required.pdf" target="_blank">PDF in new tab</a><a id="private-popup" href="/private-popup" target="_blank" rel="noreferrer">Private popup</a>', { headers: { ...headers, 'content-type': 'text/html' } });
+          if (url.hostname === 'kns.cnki.net' && url.pathname === '/source-required.pdf') {
+            // Electron exposes navigation's referrer on Request, not in its Headers collection.
+            audit.requests.at(-1).referrer = request.referrer;
+            if (request.referrer !== 'https://kns.cnki.net/download-source') return new Response(null, { status: 302, headers: { ...headers, location: '/source-rejected' } });
+            return new Response(pdf, { headers: { ...headers, 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="popup-source-fixture.pdf"' } });
+          }
+          if (url.hostname === 'kns.cnki.net' && url.pathname === '/private-popup') audit.privatePopupReferrer = request.referrer;
           if (url.hostname === 'scholar.google.com' && url.pathname === '/verification-fixture') return new Response(null, { status: 302, headers: { ...headers, location: 'https://www.google.com/sorry/index?continue=https%3A%2F%2Fscholar.google.com%2Fscholar' } });
           if (url.hostname === 'www.google.com' && url.pathname === '/sorry/index') return new Response('<html><body>Local verification fixture<iframe src="https://www.google.com/recaptcha/api2/anchor?k=fixture"></iframe><iframe src="https://www.recaptcha.net/recaptcha/api2/bframe?k=fixture"></iframe><a id="return" href="https://scholar.google.com/scholar?q=verified-fixture">Return</a></body></html>', { headers: { ...headers, 'content-type': 'text/html' } });
           if (url.pathname === '/fixture.pdf' || url.pathname === '/duplicate.pdf') return new Response(pdf, { headers: { ...headers, 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="' + (url.pathname === '/fixture.pdf' ? 'native-fixture.pdf' : 'native-duplicate.pdf') + '"' } });
@@ -213,6 +221,20 @@ try {
     }
     const after = await nativeView(); assert.equal(after.windowCount, 1); assert.equal(after.views.length, 1); assert.equal(after.views[0].id, before.views[0].id);
     return { policy: 'Ordinary publisher popup routed to existing view; local/executable popup denied', before, after };
+  });
+  await check('popup-download-referrer', async () => {
+    const source = 'https://kns.cnki.net/download-source';
+    await navigate(source);
+    await remoteEval('document.querySelector("#source-pdf").click(); true');
+    await expect.poll(async () => {
+      const state = await browserState();
+      return state.downloads.find(row => row.filename === 'popup-source-fixture.pdf')?.state ?? (state.url.endsWith('/source-rejected') ? 'source-rejected' : 'pending');
+    }, { timeout: 5000 }).toBe('completed');
+    assert.equal((await browserState()).url, source, 'The attachment must leave its source page in place');
+    await remoteEval('document.querySelector("#private-popup").click(); true');
+    await waitUrl('https://kns.cnki.net/private-popup');
+    assert.equal(await app.evaluate(() => globalThis.__embeddedSmoke.privatePopupReferrer), '', 'Do not synthesize a referrer when the page requests noreferrer');
+    return { downloaded: true, preservedNoReferrer: true };
   });
   await check('blocked-navigation', async () => {
     const before = (await browserState()).url; const rejected = [];

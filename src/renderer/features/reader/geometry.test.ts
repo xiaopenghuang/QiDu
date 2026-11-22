@@ -25,4 +25,18 @@ test('fit width and fit page account for reading gutter and zoom bounds', () => 
   assert.equal(fitScale({ width: 600, height: 800 }, { width: 648, height: 448 }, 'width'), 1);
   assert.equal(fitScale({ width: 600, height: 800 }, { width: 648, height: 448 }, 'page'), .5);
   assert.equal(fitScale({ width: 600, height: 800 }, { width: 10000, height: 10000 }, 'page'), 4);
+  assert.equal(fitScale({ width: 10000, height: 10000 }, { width: 648, height: 448 }, 'page'), .1);
+  assert.equal(fitScale({ width: 600, height: 800 }, { width: 0, height: 0 }, 'page'), .15);
+});
+
+test('fit rejects nonfinite or nonpositive page geometry rather than producing NaN', () => {
+  for (const width of [0, -1, NaN, Infinity]) {
+    assert.throws(() => fitScale({ width, height: 800 }, { width: 648, height: 448 }, 'width'), RangeError);
+  }
+  for (const height of [0, -1, NaN, Infinity]) {
+    assert.throws(() => fitScale({ width: 600, height }, { width: 648, height: 448 }, 'page'), RangeError);
+  }
+  for (const width of [-1, NaN, Infinity]) {
+    assert.throws(() => fitScale({ width: 600, height: 800 }, { width, height: 448 }, 'width'), RangeError);
+  }
 });

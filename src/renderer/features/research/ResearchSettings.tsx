@@ -11,6 +11,8 @@ export function ResearchSettings({ api, disabled, onBusyChange }: { api: QiduAPI
   const [saving, setSaving] = useState<'save' | 'clear' | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
+  const [keyInvalid, setKeyInvalid] = useState(false);
+  const messageId = useId();
   const [reload, setReload] = useState(0);
   const mounted = useRef(true);
   const lock = useRef(false);
@@ -19,7 +21,7 @@ export function ResearchSettings({ api, disabled, onBusyChange }: { api: QiduAPI
   useEffect(() => {
     if (!expanded) return;
     let ignore = false;
-    setLoading(true); setMessage(''); setError(false);
+    setLoading(true); setMessage(''); setError(false); setKeyInvalid(false);
     void api.researchSettings().then(value => { if (!ignore) setSettings(value); }).catch(() => {
       if (!ignore) { setSettings(null); setError(true); setMessage('无法读取密钥配置状态，请重试。'); }
     }).finally(() => { if (!ignore) setLoading(false); });
@@ -28,7 +30,8 @@ export function ResearchSettings({ api, disabled, onBusyChange }: { api: QiduAPI
   const save = async (clear: boolean) => {
     if (disabled || loading || lock.current || !settings || (!clear && !settings.secureStorageAvailable)) return;
     const problem = clear ? '' : easyScholarKeyError(key);
-    if (problem) { setError(true); setMessage(problem); return; }
+    if (problem) { setError(true); setKeyInvalid(true); setMessage(problem); return; }
+    setKeyInvalid(false);
     lock.current = true; setSaving(clear ? 'clear' : 'save'); onBusyChange(true); setError(false); setMessage('');
     const value = clear ? '' : key;
     // Never prefill a stored secret, persist it in browser storage, or print an IPC failure that could echo it.
@@ -42,7 +45,7 @@ export function ResearchSettings({ api, disabled, onBusyChange }: { api: QiduAPI
   };
   const openProvider = async () => {
     if (disabled || lock.current) return;
-    lock.current = true; onBusyChange(true); setError(false); setMessage('');
+    lock.current = true; onBusyChange(true); setError(false); setMessage(''); setKeyInvalid(false);
     try { await api.openResearchResource('easyscholar'); }
     catch { if (mounted.current) { setError(true); setMessage('未能打开 easyScholar 官网，请稍后重试。'); } }
     finally { lock.current = false; onBusyChange(false); }
@@ -58,7 +61,7 @@ export function ResearchSettings({ api, disabled, onBusyChange }: { api: QiduAPI
       {!settings.secureStorageAvailable && <p className="research-note research-error" role="alert">当前系统无法安全保存密钥，已停用输入与保存；不会改用明文存储。</p>}
     </>}
     <form onSubmit={event => { event.preventDefault(); void save(false); }} aria-label="easyScholar 密钥配置">
-      <label>easyScholar 密钥<input type="password" aria-label="easyScholar 密钥" aria-describedby={noteId} value={key} maxLength={256} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={blocked || !settings?.secureStorageAvailable} placeholder={settings?.easyScholarConfigured ? '输入新密钥以替换（已存密钥不回显）' : '输入 easyScholar 密钥'} onChange={event => { setKey(event.target.value); setMessage(''); setError(false); }} /></label>
+      <label>easyScholar 密钥<input type="password" aria-label="easyScholar 密钥" aria-invalid={keyInvalid || undefined} aria-describedby={keyInvalid ? noteId + ' ' + messageId : noteId} value={key} maxLength={256} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={blocked || !settings?.secureStorageAvailable} placeholder={settings?.easyScholarConfigured ? '输入新密钥以替换（已存密钥不回显）' : '输入 easyScholar 密钥'} onChange={event => { setKey(event.target.value); setKeyInvalid(false); setMessage(''); setError(false); }} /></label>
       <div className="research-actions">
         <button type="submit" disabled={blocked || !settings?.secureStorageAvailable || !key}>{saving === 'save' ? '正在保存…' : '保存密钥'}</button>
         <button type="button" disabled={blocked || !settings?.easyScholarConfigured} onClick={() => void save(true)}>{saving === 'clear' ? '正在清除…' : '清除已保存密钥'}</button>
@@ -67,6 +70,6 @@ export function ResearchSettings({ api, disabled, onBusyChange }: { api: QiduAPI
       </div>
     </form>
     <p className="research-note">配置后自动查询已识别的期刊，同刊复用缓存。仅发送期刊名与密钥。</p>
-    {message && <p className={error ? 'research-note research-error' : 'research-note'} role={error ? 'alert' : 'status'}>{message}</p>}
+    {message && <p id={messageId} className={error ? 'research-note research-error' : 'research-note'} role={error ? 'alert' : 'status'}>{message}</p>}
   </details>;
 }

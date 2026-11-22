@@ -1,33 +1,92 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { TextPage } from '../../../shared/contracts';
 import { collectPdfText } from './collect-text';
-import { findTextMatches, MAX_SEARCH_MATCHES, type PdfSearchMatch } from './matching';
+import type { PdfSearchMatch } from './matching';
+import { createPdfSearchGate, createPdfSearchPublication, type PdfSearchToken } from './search-session';
+import { browserPdfSearchPort, createPdfSearchWorkerClient, type PdfSearchWorkerClient } from './search-worker-client';
 
-/** In-memory search only: opening a PDF never writes/replaces the library text index. */
-export function usePdfSearch(pdf: PDFDocumentProxy | null, initialSearch = '') {
+export interface PdfSearchOptions { active?: boolean; blocked?: boolean }
+interface SearchSnapshot {
+  document: PDFDocumentProxy | null;
+  term: string;
+  state: 'idle' | 'loading' | 'ready' | 'error';
+  error: string;
+  progress: number;
+  matches: PdfSearchMatch[];
+  hasText: boolean;
+}
+const emptySnapshot = (document: PDFDocumentProxy | null, term: string): SearchSnapshot => ({
+  document, term, state: 'idle', error: '', progress: 0, matches: [], hasText: false,
+});
+
+/** In-memory only. Hidden/blocked sessions cancel extraction and terminate their worker.
+ * A blocked mutation retains the exact published search snapshot until it unlocks. */
+export function usePdfSearch(pdf: PDFDocumentProxy | null, initialSearch = '', options: PdfSearchOptions = {}) {
+  const active = options.active ?? true; const blocked = options.blocked ?? false;
   const [query, setQuery] = useState(initialSearch);
-  const [pages, setPages] = useState<TextPage[]>([]);
-  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [error, setError] = useState(''); const [progress, setProgress] = useState(0);
+  const term = query.trim(); const termRef = useRef(term); termRef.current = term;
+  const [snapshot, setSnapshot] = useState<SearchSnapshot>(() => emptySnapshot(null, term));
+  const loadGate = useRef(createPdfSearchGate()); const queryGate = useRef(createPdfSearchGate());
+  loadGate.current.update({ document: pdf, active, blocked, term: '' });
+  queryGate.current.update({ document: pdf, active, blocked, term });
+  const client = useRef<PdfSearchWorkerClient | null>(null);
+  const requested = useRef<PdfSearchToken | null>(null);
+  const requestSearch = useRef<() => void>(() => {});
+  requestSearch.current = () => {
+    if (!queryGate.current.isEligible() || !client.current) return;
+    const token = queryGate.current.capture(); const requestedTerm = termRef.current; requested.current = token;
+    client.current.search(requestedTerm, matches => {
+      if (!queryGate.current.isCurrent(token)) return;
+      setSnapshot(value => queryGate.current.isCurrent(token) ? { ...value, term: requestedTerm, state: 'ready', error: '', matches } : value);
+    });
+  };
   useEffect(() => { setQuery(initialSearch); }, [initialSearch]);
   useEffect(() => {
-    if (!pdf) return;
-    let cancelled = false;
-    setState('loading'); setPages([]); setError(''); setProgress(0);
-    void collectPdfText(pdf, { shouldCancel: () => cancelled, onProgress: page => { if (!cancelled) setProgress(page); } })
-      .then(result => { if (!cancelled) { setPages(result); setState('ready'); } })
-      .catch(cause => { if (!cancelled) { setError(cause instanceof Error ? cause.message : String(cause)); setState('error'); } });
-    return () => { cancelled = true; };
-  }, [pdf]);
-  const term = query.trim();
-  const matches = useMemo(() => {
-    const result: PdfSearchMatch[] = [];
-    for (const page of pages) {
-      result.push(...findTextMatches(page.text, term, MAX_SEARCH_MATCHES - result.length).map(match => ({ ...match, page: page.page })));
-      if (result.length >= MAX_SEARCH_MATCHES) break;
+    if (blocked) return;
+    if (!pdf || !active) { setSnapshot(emptySnapshot(pdf, termRef.current)); return; }
+    const token = loadGate.current.capture(); let cancelled = false;
+    const current = () => !cancelled && loadGate.current.isCurrent(token);
+    setSnapshot({ ...emptySnapshot(pdf, termRef.current), state: 'loading' });
+    let workerClient: PdfSearchWorkerClient;
+    try {
+      const worker = new Worker(new URL('./search-worker.ts', import.meta.url), { type: 'module' });
+      workerClient = createPdfSearchWorkerClient(browserPdfSearchPort(worker), {
+        onLoaded: hasText => {
+          if (!current()) return;
+          setSnapshot(value => current() ? { ...value, hasText } : value); requestSearch.current();
+        },
+        onError: error => {
+          const queryToken = requested.current;
+          if (current() && (!queryToken || queryGate.current.isCurrent(queryToken))) setSnapshot(value => current() && (!queryToken || queryGate.current.isCurrent(queryToken)) ? { ...value, state: 'error', error, matches: [] } : value);
+        },
+      });
+    } catch (cause) {
+      setSnapshot(value => ({ ...value, state: 'error', error: cause instanceof Error ? cause.message : String(cause) }));
+      return;
     }
-    return result;
-  }, [pages, term]);
-  return { query, setQuery, term, state, error, progress, matches, hasText: pages.some(page => page.text.trim().length > 0) };
+    client.current = workerClient; requested.current = null;
+    void collectPdfText(pdf, {
+      shouldCancel: () => !current(),
+      onProgress: progress => { if (current()) setSnapshot(value => current() ? { ...value, progress } : value); },
+    }).then(pages => {
+      if (current()) workerClient.load(pages); // Only text pages, never the live PDF proxy or original bytes.
+    }).catch(cause => {
+      if (current()) setSnapshot(value => current() ? { ...value, state: 'error', error: cause instanceof Error ? cause.message : String(cause), matches: [] } : value);
+    });
+    return () => {
+      cancelled = true; workerClient.dispose();
+      if (client.current === workerClient) client.current = null;
+    };
+  }, [pdf, active, blocked]);
+  useEffect(() => {
+    if (!queryGate.current.isEligible()) return;
+    setSnapshot(value => ({ ...value, term, matches: [] })); requestSearch.current();
+  }, [term]);
+  const publication = useRef(createPdfSearchPublication(snapshot));
+  const visible = publication.current.read(snapshot.document === pdf && active ? snapshot : emptySnapshot(pdf, term), blocked);
+  return {
+    query, setQuery, term: blocked ? visible.term : term,
+    state: visible.state, error: visible.error, progress: visible.progress,
+    matches: blocked || visible.term === term ? visible.matches : [], hasText: visible.hasText,
+  };
 }

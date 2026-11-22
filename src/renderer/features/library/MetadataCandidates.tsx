@@ -4,7 +4,8 @@ import './metadata-candidates.css';
 export function MetadataCandidates({ result, current, disabled, onSelect, onClose }: { result: MetadataLookup; current: PaperPatch; disabled: boolean; onSelect(metadata: BibliographicMetadata): void; onClose(): void }) {
   return <section className="metadata-candidates" aria-label="书目信息候选">
     <div className="candidate-heading"><strong>{metadataSourceNames[result.source]}{result.source === 'pdf' ? '结果' : '查询结果'}</strong><button type="button" aria-label="关闭书目候选" disabled={disabled} onClick={onClose}>×</button></div>
-    {result.warnings?.map((warning, index) => <p className="metadata-notice" key={index}>{warning}</p>)}
+    {result.warnings?.map((warning, index) => <p className="metadata-notice" role="alert" key={index}>{warning}</p>)}
+    {result.notices?.map((notice, index) => <p className="metadata-notice" role="status" key={'notice-' + index}>{notice}</p>)}
     {!result.candidates.length && <p role="status">{result.source === 'pdf' ? '未识别出可靠书目信息，可手动填写题名或 DOI。' : '未确认本文，可修改 DOI 或题名后重试。'}</p>}
     {result.candidates.map((metadata, index) => {
       const differences = metadataDifferences(current, metadata, result.source);

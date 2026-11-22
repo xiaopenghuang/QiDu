@@ -11,6 +11,7 @@ playwright-report/
 
 # Local acceptance artifacts and accidental runtime output (keep source scripts).
 /reports/
+/release/
 /undefined/
 
 # Local library backups and credentials.

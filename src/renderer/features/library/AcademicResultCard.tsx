@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
+import { createFocusHandoff, nextCardTarget } from './library-a11y';
 import type { Paper } from '../../../shared/contracts';
 import { academicSourceLabels, type AcademicSearchResult, type SavedReference } from '../../../shared/academic-search';
 import { keywordEvidence } from '../../../shared/search-keywords';
@@ -7,13 +8,14 @@ interface Props {
   result: AcademicSearchResult; reference?: SavedReference; saved: boolean; papers: Paper[];
   disabled: boolean; canApply: boolean; action: string;
   keywords?: string[];
-  onSave(): void; onRemove?(): void; onOpen(): void; onImport(): void; onApply(paper: Paper): void;
+  onSave(): void; onRemove?(): Promise<void>; onOpen(): void; onImport(): void; onApply(paper: Paper): void;
 }
 const provided = (value: string | number | null | undefined) => value === null || value === undefined || value === '' ? '未提供' : String(value);
 const timestamp = (value: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '未提供';
 
 export function AcademicResultCard({ result, reference, saved, papers, disabled, canApply, action, keywords, onSave, onRemove, onOpen, onImport, onApply }: Props) {
   const id = useId();
+  const applyTrigger = useRef<HTMLButtonElement>(null);
   const [showApply, setShowApply] = useState(false);
   // Keep the exact preview snapshot: an update elsewhere must fail the expectedUpdatedAt check, never silently change the confirmation.
   const [target, setTarget] = useState<Paper | null>(null);
@@ -49,13 +51,19 @@ export function AcademicResultCard({ result, reference, saved, papers, disabled,
       <dl className="academic-bibliography-details"><div><dt>卷</dt><dd>{provided(bibliography?.volume)}</dd></div><div><dt>期</dt><dd>{provided(bibliography?.issue)}</dd></div><div><dt>页码</dt><dd>{provided(bibliography?.pages)}</dd></div><div><dt>出版机构</dt><dd>{provided(bibliography?.publisher)}</dd></div><div><dt>数据来源</dt><dd>{sourceLabel}</dd></div><div><dt>来源获取时间</dt><dd>{timestamp(result.retrievedAt)}</dd></div>{reference && <div><dt>书目保存时间</dt><dd>{timestamp(reference.savedAt)}</dd></div>}</dl>
       <h4>摘要</h4><p className="academic-result-abstract">{result.abstract || '该来源未提供摘要。'}</p>
     </details>
-    <div className="academic-result-actions"><button type="button" disabled={disabled || saved} onClick={onSave}>{action === 'save:' + result.id ? '正在保存…' : saved ? '已保存' : '保存书目'}</button><button type="button" disabled={disabled} onClick={onOpen}>查看来源</button><button type="button" disabled={disabled} onClick={onImport}>{action === 'pdf:' + result.id ? '正在关联…' : '关联本地 PDF'}</button><button type="button" disabled={disabled || !papers.length} aria-expanded={showApply} aria-controls={id + '-apply'} onClick={() => setShowApply(value => !value)}>补全已有文献</button>{onRemove && <button type="button" className="academic-remove-reference" disabled={disabled} onClick={onRemove}>{action === 'remove:' + reference?.id ? '正在移除…' : '移除书目'}</button>}</div>
+    <div className="academic-result-actions"><button type="button" disabled={disabled || saved} onClick={onSave}>{action === 'save:' + result.id ? '正在保存…' : saved ? '已保存' : '保存书目'}</button><button type="button" disabled={disabled} onClick={onOpen}>查看来源</button><button type="button" disabled={disabled} onClick={onImport}>{action === 'pdf:' + result.id ? '正在关联…' : '关联本地 PDF'}</button><button type="button" ref={applyTrigger} disabled={disabled || !papers.length} aria-expanded={showApply} aria-controls={id + '-apply'} onClick={() => setShowApply(value => !value)}>补全已有文献</button>{onRemove && <button type="button" className="academic-remove-reference" disabled={disabled} onClick={async event => {
+      const origin = event.currentTarget; const card = origin.closest('article');
+      const focus = createFocusHandoff(origin);
+      const target = nextCardTarget(origin, '.academic-result-card', () => document.getElementById('academic-saved-heading'));
+      try { await onRemove(); focus.complete(() => card?.isConnected ? null : target()); }
+      catch { focus.cancel(); }
+    }}>{action === 'remove:' + reference?.id ? '正在移除…' : '移除书目'}</button>}</div>
     {showApply && <section className="academic-apply-panel" id={id + '-apply'} aria-labelledby={id + '-apply-title'}><h4 id={id + '-apply-title'}>确认补全已有文献</h4><label htmlFor={id + '-paper'}>选择文献库中的 PDF 文献</label><select id={id + '-paper'} value={target?.id ?? ''} disabled={disabled} onChange={event => setTarget(papers.find(paper => paper.id === event.target.value) ?? null)}><option value="">请选择文献</option>{papers.map(paper => <option key={paper.id} value={paper.id}>{paper.title}</option>)}</select>
       {!canApply && <p className="academic-apply-warning" role="status">文献库中有未保存的信息或笔记，或正在保存。请先返回文献库保存或取消修改，再确认补全。搜索与保存书目仍可继续。</p>}
       {target && <><p>请核对下方对照。来源中未提供的字段保留现有值；文献显示名称、PDF、笔记与整理状态保持原样。</p><div className="academic-comparison-scroll"><table className="academic-comparison"><caption>现有书目与确认后的书目</caption><thead><tr><th scope="col">字段</th><th scope="col">现有值</th><th scope="col">确认后（{sourceLabel}）</th></tr></thead><tbody>{changes.map(change => <tr key={change.name}><th scope="row">{change.name}</th><td>{provided(change.before)}</td><td>{provided(change.after)}{provided(change.before) === provided(change.after) && <small>{change.note || '无变化'}</small>}</td></tr>)}</tbody></table></div>
       {stale && <p className="academic-apply-warning" role="alert">这篇文献已更新。请重新选择文献并核对最新对照。</p>}
       {(!metadata.title.trim() || !metadata.doi.trim()) && <p className="academic-apply-warning">该结果缺少可靠题名或 DOI，无法用于补全已有文献。</p>}
-      <div className="academic-result-actions"><button type="button" className="primary" disabled={disabled || !canApply || stale || !metadata.title.trim() || !metadata.doi.trim()} onClick={() => onApply(target)}>{action === 'apply:' + result.id ? '正在补全…' : '确认采用以上书目信息'}</button>{stale && <button type="button" disabled={disabled} onClick={() => setTarget(currentPaper || null)}>重新核对最新值</button>}<button type="button" disabled={disabled} onClick={() => { setShowApply(false); setTarget(null); }}>取消补全</button></div></>}
+      <div className="academic-result-actions"><button type="button" className="primary" disabled={disabled || !canApply || stale || !metadata.title.trim() || !metadata.doi.trim()} onClick={() => onApply(target)}>{action === 'apply:' + result.id ? '正在补全…' : '确认采用以上书目信息'}</button>{stale && <button type="button" disabled={disabled} onClick={() => setTarget(currentPaper || null)}>重新核对最新值</button>}<button type="button" disabled={disabled} onClick={event => { const focus = createFocusHandoff(event.currentTarget); setShowApply(false); setTarget(null); focus.complete(() => applyTrigger.current); }}>取消补全</button></div></>}
     </section>}
   </article>;
 }

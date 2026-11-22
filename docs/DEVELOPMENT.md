@@ -1,5 +1,97 @@
 # 开发记录
 
+## 2026-11-22 · P2 专业能力收尾与 Windows 离线发布验收
+
+- 接续前序中断的 P2 收尾工作，完整核实并验收 P2.3–P2.6 全部新增能力：
+  - **P2.3 复杂批注**：连续阅读支持跨页鼠标拖拽与 Shift 键盘选区、手势页范围保留及事务级批量保存（`addAnnotationBatch`）；批注编辑仅修改类型/颜色/评论，严格保持页码、引文、坐标与 `sha256` 锚点不可变；新增引文/评论搜索与颜色/类型筛选，更新与删除（`updateAnnotation` / `deleteAnnotationChecked`）均执行乐观并发校验。
+  - **P2.4 元数据提供器与离线 CSL 引用导出**：新增显式联网开关与本地缓存的元数据提供器面板（`MetadataProviderPanel`），采用草稿填入与显式核对保存，不静默覆盖用户数据；集成 `citeproc` 2.4.63 与离线 APA 7、IEEE、GB/T 7714—2015（numeric）样式及 en-US/zh-CN 本地化（[csl-export.ts](<../src/main/csl-export.ts>)、[CitationExportDialog.tsx](<../src/renderer/features/library/CitationExportDialog.tsx>)），第三方许可与归属完整记录于 [THIRD-PARTY-LICENSES.md](<THIRD-PARTY-LICENSES.md>)。
+  - **P2.5 性能与可访问性**：PDF 文内搜索迁至 Web Worker（[search-worker.ts](<../src/renderer/features/search/search-worker.ts>)），连续阅读强化 10% 最小缩放与可见页槽/canvas/文本层预算控制，文献库补齐列表键盘导航、详情标签与返回焦点交接（[library-a11y.ts](<../src/renderer/features/library/library-a11y.ts>)）。
+  - **P2.6 Windows x64 离线发布与校验**：实现离线组装（[package-windows.mjs](<../scripts/package-windows.mjs>)）、静态目录与 ZIP 哈希校验（[verify-release.mjs](<../scripts/verify-release.mjs>)）、PowerShell 用户级校验/安装/同版本替换/卸载脚本（[package-powershell.mjs](<../scripts/package-powershell.mjs>)）及实际安装包原生冒烟脚本（[verify-release-app.mjs](<../scripts/verify-release-app.mjs>)），说明见 [RELEASING.md](<RELEASING.md>)。
+- **本轮排查并修复的问题**：
+  1. [smoke-continuous-reader.mjs](<../scripts/smoke-continuous-reader.mjs#L390-L404>) 选区测试仅合成 `pointerup` 缺少前置 `pointerdown`，被 P2.3 连续页手势包络正确忽略导致超时；补齐 `pointerdown → range → pointerup` 真实手势顺序后通过。
+  2. [package-powershell.mjs](<../scripts/package-powershell.mjs#L72-L108>) 原 `Get-FileHash` 在从 PowerShell 7（`pwsh`）拉起 Windows PowerShell 5.1 时受继承的 `PSModulePath` 影响找不到命令；改为纯 .NET `Get-QiduSha256`（`[Security.Cryptography.SHA256]` + `[IO.File]::OpenRead`），消除模块路径依赖并提升校验速度。
+  3. [verify-release-app.mjs](<../scripts/verify-release-app.mjs>) 修复三项：在系统临时目录创建全新隔离目标 `qidu-release-smoke-*`（避免工作区继承的 `Low Mandatory Level` ACL 触发 Chromium 沙箱 `0x80000003`）；`app.evaluate` 改用 `process.getBuiltinModule` 替代不可用的动态 `import()`；直接 IPC 离线导入后执行 `page.reload()` 刷新列表。同步在 [.gitignore](<../.gitignore>) 忽略 `/release/` 并移除 4 个临时一次性 `.sh` 脚本。
+- **最终验收结果（均在隔离库运行，未触及用户真实文献库）**：
+  - `npm run check`、`QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1 npm test`、`npm run build` 全部通过：**895 项 TS/真实 PDF 单测 + 22 项发布与 Windows PowerShell 测试 = 917 项通过、0 失败、0 跳过**；见 [检查](<../reports/p2-20261122/p2-final-check.log>)、[测试](<../reports/p2-20261122/p2-final-tests.log>)、[构建](<../reports/p2-20261122/p2-final-build.log>)。
+  - 原生 Electron 回归全部通过：[P2 综合专项 9 组](<../reports/p2-professional-2026-11-22T08-00-04-416Z-71256-f9b050c9/acceptance.json>)、[连续阅读 13 组](<../reports/continuous-2026-11-22T15-21-01-524Z-83256/acceptance.json>)、[多文档标签 27 组](<../reports/reader-library-2026-11-22T15-21-17-711Z-76772/acceptance.json>)、[桌面主流程 32 项](<../reports/p2-20261122/release-final-desktop.log>)，页面/控制台错误为零，进程退出且隔离库清理完毕。
+  - Windows 离线发布包 `qidu-0.1.0-win32-x64-p2-20261122-r2` 组装并验证通过（949 文件，目录 447,441,254 字节，ZIP 187,790,618 字节，manifest SHA-256 `e5b4d31a70816312d07a2252cb0b356f38607e7b8d7202d512b234cbbcdfec48`，ZIP SHA-256 `67e4201c51f6c4f67ed53dc6ea78b3457a22a19ffbe36c4ab63dc92e0c84296f`）：[组装回执](<../reports/p2-20261122/package-windows-r2.log>)、[静态校验](<../reports/p2-20261122/verify-release-r2.log>)、[原生安装包验收 6 组](<../reports/p2-20261122/verify-release-app-r2-v3.log>) 全部通过（覆盖 `Verify-Qidu.ps1`、`Install-Qidu.ps1 -Apply`、包内依赖解析、离线 PDF/CSL/BibTeX/备份恢复、`-Replace` 同版本替换保留隔离库与旧程序回滚目录、重启恢复、`Uninstall-Qidu.ps1 -Apply` 仅删程序保库，观测网络请求与页面/控制台错误均为零）。
+- **明确边界**：`signed=false`、`publisherAuthenticated=false`、`differentVersionUpgradeTested=false`、`cleanMachineTested=false`、`airGapTested=false`；公开发行前仍需完成干净 Windows 机器验证、跨实际版本升级验证、代码签名/SmartScreen 及第三方许可（CPAL-1.0 / AGPL-3.0-or-later / CC BY-SA 3.0）合规决策。
+
+## 2026-11-22 · 中断后接续：迟到目录导航保护与最终复验
+
+- 从上游 content-blocked 中断恢复，核实最近范围为 P2.2 连续 PDF 阅读收尾。保留前序锚点、位置保存失败门禁及 flush→快照保护和全部既有未提交改动；本轮另修复一个独立复核发现的异步目录导航竞态，未提交或重置。
+- **迟到导航失效**：保留在后台的阅读会话仍 mounted，旧目录的 `getDestination` / `getPageIndex` 回应可能在切标签、回库再打开后覆盖新锚点。新增 [请求代际门禁](<../src/renderer/features/reader/reader-navigation.ts>)，活动/可用/工作区锁状态改变、显式导航、会话写操作及卸载使旧请求失效；[阅读会话](<../src/renderer/features/reader/PdfReader.tsx#L282-L339>) 在 worker 和草稿确认等待后复核同一请求，不让旧响应清草稿、跳页或展示过期错误。A→B→A 也不会重新激活旧请求。
+- 新增 [7 项延迟单元测试](<../src/renderer/features/reader/reader-navigation.test.ts>)。最终 `npm run check`、启用 `QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1` 的 `npm test`、`npm run build` 全部 exit 0：**721 项通过、0 失败、0 跳过**；[检查](<../reports/resume-20261122/navigation-check.log>)、[测试](<../reports/resume-20261122/navigation-tests.log#L4360-L4368>)、[构建](<../reports/resume-20261122/navigation-build.log>)、[源码修订与验证回执](<../reports/resume-20261122/navigation-source-validation.json>)。既有 import.meta/CJS、混合导入及大分块警告保留。
+- 当前最终生产构建的 [连续阅读](<../reports/continuous-2026-11-22T04-54-35-839Z-71152/acceptance.json>) **13 组**、[多文档标签](<../reports/reader-library-2026-11-22T04-51-17-244Z-50636/acceptance.json>) **27 组**、[桌面流程](<../reports/resume-20261122/navigation-desktop.json>) **32 项**全部通过；专项 notRun=[]，页面/控制台错误为零，Electron 退出且隔离库删除成功。
+- 新增第 13 组原生回归在真实 `PDFDocumentProxy.getPageIndex` 已返回正确结果后仅延迟交付，不替换 PDF、worker 结果、canvas 或 IPC。A 第 76 页 0.449858839 → B 第 5 页 → 文献库 → B → A，释放旧第 123 页目录结果后仍为第 76 页相同比例；新的主动跳第 77 页同样不被覆盖，新的正常目录仍跳第 123 页。保存请求/响应/释放/交付时间链及方法描述符恢复证据，见 [原生测试](<../scripts/smoke-continuous-reader.mjs#L502-L585>) 和 [回归截图](<../reports/continuous-2026-11-22T04-54-35-839Z-71152/13-slow-outline-retains-page-progress.png>)。
+- 已按报告身份、绝对路径及八个已知生成条目清理两份遗留、初次复验和最终复验桌面临时库；[初次回执](<../reports/resume-20261122/desktop-cleanup.json>)、[最终回执](<../reports/resume-20261122/navigation-desktop-cleanup.json>) 均保留，没有触及用户文献库。
+- 更新 [接管记录](<../reports/TAKEOVER-20261122.md>)。content-blocked 是模型调用链上游 HTTP 400，不是栖读编译/运行错误；返回没有命中内容、规则或审核阶段，不能认定某个词或压缩为原因。本轮只携带必要任务摘要/当前代码，减少历史日志回灌，不原样重试失败请求。近期连续阅读切片完成；P1.3 长期使用与后续 P2 仍按 [ROADMAP](<ROADMAP.md>) 验收，不宣称整阶段完成。
+
+## 2026-11-22 · P2.2 连续阅读收尾与会话接管复验
+
+- 恢复两个不可用会话的最后需求，保留所有既有未提交改动，继续最近的连续滚动 PDF / 按需渲染收尾。连续阅读支持跨页滚轮、远页/目录/搜索/坐标批注定位，活动页及邻页按需绘制，离屏释放 canvas；非活动标签不绘制。单页模式保留。
+- 修复页内进度丢失：在按文献 id + SHA256 绑定的阅读会话保存页码、页内比例和页间偏移；滚动立即捕获，标签切换、回库再继续阅读、缩放与原生窗口调整均恢复同页相对进度。显式导航覆盖旧锚点。锚点仅保存于运行期内存；重启恢复 SQLite 已保存页码，不承诺页内比例或未保存草稿持久化。
+- 修复位置保存失败仍关闭/返回的问题：新增类型化顺序队列，最新请求失败由退出 flush 重试一次；持续失败保留标签、最新页和笔记/评论草稿，提示重试并解除忙碌锁。旧请求成功不覆盖新失败，成功重试清除旧位置错误，其他批注/操作错误继续保留；原文替换/删除后的不可写旧会话跳过位置写入，不无限阻止清理。13 项队列单元测试覆盖顺序、失败/恢复、并发 flush、新请求与观察器异常。
+- 独立复核发现并修复 flush 与快照之间的晚写竞态：关闭/返回的整个操作冻结阅读视口、滚动发布及标记导航；flush 纳入 rAF 尚未发布的 live anchor，重复页码提交去重，避免后续 effect 再写。真实主进程位置保存持续失败、健康快照与快照等待时滚轮/脚本跨页滚动均纳入原生回归。
+- 最终 `npm run check`、启用 `QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1` 的 `npm test`、`npm run build` 通过：714 项通过、零失败、零跳过。证据：[检查](<../reports/takeover-20261122/check.log>)、[测试](<../reports/takeover-20261122/tests.log>)、[构建](<../reports/takeover-20261122/build.log>)。保留既有 import.meta/CJS、混合导入和大分块警告。
+- [最终连续阅读原生验收](<../reports/continuous-2026-11-22T03-46-03-244Z-24888/acceptance.json>) 12 组通过：160 页混合尺寸 PDF 与 12 页 PDF、远页目标/搜索/批注实际进入视口、最多 7 个连续 canvas、隐藏标签 canvas=0、800px 与单页兼容、重启页码及原文哈希。第 76 页切换标签和回库后比例均为 0.449858839，缩放/调整窗口后为 0.449722882 / 0.449756569，显式导航重置为 0；容差 0.03。
+- [最终多文档原生验收](<../reports/reader-library-2026-11-22T03-43-10-078Z-67968/acceptance.json>) 27 组通过：位置持续失败时两次关闭/返回均保留会话且解锁；恢复真实处理器后 SQLite 第 1 页更新至第 4 / 2 页，新标签读回正确页；返回保留草稿且清除陈旧失败反馈；flush 后快照等待期间新增失败写入为 0。含既有草稿/冲突/删除防复活、8 标签、文献侧栏及原文哈希回归。两套专项的页面与控制台错误均为零，Electron 已退出且隔离库已清理。
+- 最后构建的 [32 项桌面流程](<../reports/desktop-smoke.json>) 全部通过，页面错误为零，覆盖导入、阅读/标注/笔记、重启、全文索引、导出、备份恢复和窄窗。外部书目查询仍使用确定性 no-match 注入，不等于真实网站完整验收。接管范围与未完成边界见 [接管记录](<../reports/TAKEOVER-20261122.md>)；P1.3 长期使用、极端短页/超窄 fit 的实际可见范围、复杂批注、元数据提供器/CSL 与安装发布仍待后续验收，不宣布 P1/P2 整阶段完成。
+
+## 2026-11-22 · 阅读时直接打开文献
+
+- 阅读标签左侧增加“打开文献”入口，可在当前阅读区搜索个人名称、正式题名、作者、文件名及标签，按专题或“未归入专题”筛选；点击直接打开新标签或回到已有标签，无需绕回文献库。列表显示当前阅读/已打开状态，保留搜索条件；搜索作用于全库，最多展示前 100 条并提示缩小范围。
+- 侧栏按需覆盖在左侧，选中后收起，不改变 PDF 阅读宽度；支持 Escape 收起并回焦，点击外侧或焦点离开时收起。阅读工作区固定在视口高度内，长文献列表内部滚动；侧栏打开期间底层阅读内容设为 inert，保留页面渲染与草稿，防止 PDF 加载完成后的自动聚焦抢走侧栏焦点。保存期间停用打开和切换，沿用原有 8 标签上限、原文哈希绑定、独立页码/搜索/草稿及冲突保护。
+- 本次 `npm run check`、启用两份真实 PDF 的 `npm test`、`npm run build` 均通过：696 项测试通过、零失败、零跳过。证据：[检查](<../reports/reader-library-check.log>)、[测试](<../reports/reader-library-tests.log>)、[构建](<../reports/reader-library-build.log>)。保留既有 import.meta/CJS、混合导入及大分块构建警告。
+- [最终原生验收](<../reports/reader-library-2026-11-21T16-24-38-659Z-48580/acceptance.json>) 25 组全部通过，包含原有 22 组多文档流程及侧栏搜索/专题、直接开关文献和 800px 覆盖层。确认两份文献切换保留页码、缩放、搜索、笔记/评论草稿，侧栏不绕回文献库；保存等待时禁止侧栏切换，第 9 标签被拒绝。800×900 下工作区与文档均为 800×900，侧栏宽 340、高 837、底部恰为 900，打开前后 PDF 视口、页面及 canvas 几何完全一致。底层 viewport/search 的原生 DOM focus 被阻止，Ctrl+F 留在侧栏；这是确定性聚焦冲突覆盖，未另执行延迟 readPdf 的完整链路。生成夹具作者为空，作者搜索分支未单独实测；标题、文件名、标签和专题已实测。9 份源 PDF 与托管副本哈希保持一致，页面/控制台错误均为零，Electron 已退出，隔离库已清理。
+
+## 2026-11-21 · P2.1 多文档阅读标签
+
+- 阅读场景增加最多 8 个文献标签，同一文献重复打开回到原标签；每篇独立保留页码、缩放、文内搜索、笔记与评论草稿。返回文献库保留阅读会话，可从“继续阅读”恢复；关闭有草稿的标签需确认，关闭最后一个标签后回库。标签支持左右方向键、Home/End 与窄窗口横向滚动。
+- 会话按文献 id 与原文 SHA256 绑定，只有活动标签绘制 PDF 页面及响应阅读快捷键。保存期间阻止切换、关闭和返回；隐藏标签的未保存草稿仍保护退出。删除文献或恢复文献库前先处理对应阅读标签；遇到原文替换或文献消失，保留旧草稿供复制并停止写入。
+- 本轮保留会话仅限应用运行期间；重启后恢复已保存的笔记、坐标批注和阅读页码，不持久保存未保存草稿或标签列表。P1.3 长期使用验收继续积累，后续滚动虚拟页、复杂批注与发布可靠性仍属 P2。
+- 独立复核发现的笔记版本冲突与快速重开旧页码问题已修复：干净笔记随库内更新/删除同步，脏稿保留；更新已有笔记前核对已存正文，变更或删除时拒绝覆盖，可载入已存版本或另存新笔记。关闭/返回先等待页码写入与快照刷新，等待期间禁止重开，刷新失败保留会话。现有两次 IPC 核对不构成跨窗口原子比较写入。
+- 最终 `npm run check`、启用两份真实 PDF 样本的 `npm test`、`npm run build` 通过：696 项测试通过、零失败、零跳过；证据：[检查](<../reports/p2-reader-check.log>)、[测试](<../reports/p2-reader-tests.log>)、[构建](<../reports/p2-reader-build.log>)。保留既有 import.meta/CJS、混合导入及大分块构建警告。[最终多文档原生验收](<../reports/p2-reader-2026-11-21T14-41-18-307Z-36780/acceptance.json>) 22 组全部通过：9 篇生成 PDF、21 页，覆盖双文档独立草稿、真实保存失败/重试、版本冲突与删除防复活、A/B 快照各延迟 1000ms 后立即重开仍在第 2/4 页、8 标签上限及 800px 键盘操作；9 份源文件和托管副本哈希一致，页面/控制台错误均为零，两次 Electron 正常退出，测试库已清理。原有 [32 项桌面流程](<../reports/p2-reader-desktop.log>) 回归通过。
+- 验收脚本同步保留阅读会话的新行为：返回库后搜索/笔记/目录面板保持原状态，返回本身不丢弃阅读草稿。专项首轮将“只读快照等待”额外断言为必须阻止退出，现按“页码已写入且无脏稿时不阻止退出”记录实际结果；忙碌期间的切换/重开门禁、真实保存期间的退出保护保留并通过。原始失败报告及[预期说明](<../reports/p2-reader-2026-11-21T14-41-18-307Z-36780/harness-expectation.json>) 已保留。
+
+## 2026-11-20 · 修复粘贴知网网络首发引用漏字段
+
+- 用用户原文复现：`[J/OL].期刊,1-16[2026-11-20].链接` 只能保存题名和作者简称，原因是原解析分支要求期刊名后有独立出版年。现在识别期刊、页码及纯文本或 Markdown 链接，方括号日期不写入出版年。
+- “保存并更新”遇到知网首发引用时，若本地 PDF 的题名、链接及已填字段吻合，优先用 PDF 补 DOI、首发年份和完整作者，保留引用中已填的字段。其他引用继续走原查找流程。
+- 用实际 PDF 和用户粘贴的引用在隔离 Electron 中做离线保存和重启验证；原有英文引用修正烟测通过。`npm run check`、`npm test`、`npm run build` 通过，685 项测试通过，2 项条件测试跳过。
+
+## 2026-11-20 · 修复知网网络首发论文识别
+
+- 原始 PDF 复现：知网加盖的网络首发封面被当成正文，大字“《煤田地质与勘探》网络首发论文”被误作题名，带标签的作者、首发年份和期刊没有读取，正文首页的 DOI 也被跳过。
+- 优先读取由页眉与引用格式互相印证的封面题名、作者、期刊和网络首发日期。正文首页重复题名并有同一期刊页眉时，才从题名前的显式字段补取 DOI。卷、期、页码留空。
+- “重试识别”可修复旧封面题名；若用户已手动保存匹配的题名，只补齐缺失字段。已保存的作者缩写与 PDF 作者顺序吻合时，可补齐结构化作者列表，保留用户输入。
+- 使用原始样本在隔离 Electron 文献库验证新导入、旧识别记录重试、手动修正记录重试三条路径。保留阅读位置、名称、标签，验证原始 PDF 哈希不变。结果见 `reports/metadata-5039-electron.json`。
+- `npm run check`、`npm test`、`npm run build` 通过；682 项测试通过、2 项实际样本条件测试跳过。
+
+## 2026-11-19 · 修复内置浏览器新标签页下载丢失来源
+
+- 用户在知网页面点击下载后看到知网 `bar.cnki.net` 返回的“来源应用不正确（01）”，同机普通浏览器可以下载。截图显示请求进入知网错误页，不能据此确认站点的具体校验条件。
+- 栖读把网页的新窗口请求转到当前视图时原先只保留 URL，丢失 Chromium 提供的 Referer 与来源策略。现在转到当前页时一并传递原始来源信息，不为 `noreferrer` 链接补造来源。导航限制、网页会话隔离和 PDF 校验保持原有规则。
+- 隔离 Electron [浏览器回归](../reports/embedded-browser-2026-11-19T15-47-36-712Z-50680/acceptance.json) 16 组通过：模拟要求来源的 PDF 新标签页链接，旧实现进入拒绝页，修复后下载完成且来源页保留；`noreferrer` 测试确认未发送来源。本轮未验证用户登录后的真实知网下载。
+- `npm run check`、`npm test`、`npm run build` 均通过；677 项测试通过、2 项环境样本跳过。日志见 `reports/cnki-download-20261119/`。
+
+## 2026-11-18 · 修复重复焦点框与弹窗阴影
+
+- 阅读器和学术检索的局部 outline 仅用于按钮及其他非文本交互控件；input、select、textarea 统一沿用全局焦点样式，阅读器中带 tabindex 的文本控件也不叠加外框。按钮的键盘焦点提示保留。
+- 补充 `--shadow-dialog`，设置与专题重命名弹窗使用同一阴影，其数值与已有确认弹窗一致。
+- `npm run check`、`npm test`、`npm run build` 通过：677 项测试通过，2 项实际 PDF 条件测试跳过。构建仅保留既有警告。日志位于 `reports/ui-fixes-20261118/`。
+- 隔离 Electron 实测 7 个输入控件的焦点样式，检索方式/来源、阅读器缩放/笔记均无独立 outline 且保留焦点阴影；键盘 Tab 返回按钮仍显示 outline。设置及重命名弹窗计算阴影均生效，CSS 未定义变量检查为空。截图与计算样式见 `reports/ui-fixes-20261118/visual-probe.json` 及同目录图片。
+- 布局交互 5 组、内置浏览器 15 组回归通过，含拖拽/收起、草稿保留、弹窗焦点与浏览器地址栏单层焦点。测试实例与自身隔离目录已清理。此次修复关闭下方复核记录中的两项待修复问题。
+
+## 2026-11-18 · Gemini UI 改版复核
+
+- 检查范围：`9dcab39..231a6c6` 的 7 个 CSS 文件，含配色、排版、面板、弹窗和焦点样式；本次为审查，未修改生产 UI。
+- 重新运行 `npm run check`、`npm test`、`npm run build` 均通过；单元测试共 679 项，677 通过，2 项实际 PDF 条件测试跳过。日志保存在 `reports/ui-review-20261118/`。构建保留已有 CJS/import.meta、混合导入和大分块警告。
+- 隔离 Electron 回归通过：桌面主流程 32 组、布局交互 5 组、内置浏览器 15 组。覆盖导入/阅读/笔记、800/1024 窗宽、鼠标与键盘调宽/收起、隐藏草稿、确认弹窗和浏览器下载导入。浏览器使用固定网络样例，未重新验证真实学术网站访问；测试没有使用用户文献库。
+- 待修复：全局文本控件焦点新增 3px 阴影，但阅读器和学术检索的局部 `:focus-visible` 仍加 2px、偏移 3px 的 outline。实测“检索方式 / 检索来源”、阅读器缩放和笔记输入框仍叠加焦点边框；文献库搜索框与浏览器地址栏没有复现。证据：`reports/ui-review-20261118/visual-probe.json` 与 `academic-select-1.png`、`reader-notes-focus.png`。
+- 待修复：设置和专题重命名弹窗使用 `var(--shadow-dialog)`，但变量未定义，计算后的 `box-shadow` 为 `none`。应补齐该 token 或使用已有阴影变量。证据同上及 `settings-dialog.png`。
+- 视觉探针已关闭自身 Electron 并清理自身隔离目录；桌面主回归按原脚本保留临时测试库供诊断。复核结果不代表 P1 全阶段完成。
+
 ## 2026-11-17 · 学术文献工作台前端设计与色彩重塑（Oxford Navy）
 
 - **全新现代学术色彩体系（Oxford Navy & Clean Slate）**：

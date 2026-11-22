@@ -1,0 +1,13 @@
+.citation-export-dialog { width: min(860px, calc(100vw - 48px)); max-height: calc(100vh - 48px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; padding: 24px; background: var(--paper); color: var(--ink); }
+.citation-export-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.citation-export-dialog header, .citation-export-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.citation-export-dialog h2 { margin: 0; }
+.citation-export-dialog p { line-height: 1.6; }
+.citation-export-options { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; margin: 16px 0; }
+.citation-export-dialog label { display: grid; gap: 8px; }
+.citation-export-dialog select, .citation-export-dialog textarea { padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); }
+.citation-export-dialog textarea { width: 100%; min-height: 220px; resize: vertical; box-sizing: border-box; font: inherit; line-height: 1.6; }
+.citation-export-warnings { padding: 12px; margin: 12px 0; border: 1px solid var(--line); border-radius: 6px; }
+.citation-export-warnings label { display: flex; align-items: start; }
+.citation-export-dialog footer { justify-content: flex-end; margin-top: 20px; }
+@media (prefers-reduced-motion: reduce) { .citation-export-dialog { scroll-behavior: auto; } }

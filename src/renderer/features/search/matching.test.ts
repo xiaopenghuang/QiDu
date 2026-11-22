@@ -27,6 +27,33 @@ test('Unicode lowercasing expansion retains original UTF16 highlight offsets', (
   assert.deepEqual(findTextMatches('𠮷READ𠮷read', 'read'), [{ start: 2, end: 6 }, { start: 8, end: 12 }]);
 });
 
+test('million-character Unicode pages retain first, last and combining-mark hit offsets', () => {
+  const text = 'İ'.repeat(MAX_PAGE_TEXT);
+  assert.deepEqual(findTextMatches(text, 'missing', 1), []);
+  assert.deepEqual(findTextMatches(text, 'i', 1), [{ start: 0, end: 1 }]);
+  assert.deepEqual(findTextMatches(text, '\u0307', 1), [{ start: 0, end: 1 }]);
+  assert.deepEqual(findTextMatches(text.slice(0, -1) + 'Z', 'z', 1), [{ start: MAX_PAGE_TEXT - 1, end: MAX_PAGE_TEXT }]);
+});
+
+test('lazy expansion mapping agrees with original code-point offset semantics', () => {
+  const texts = ['İ😀READİread𠮷', 'ΣΟΣ İ ΣΟς', 'İ\ud800xİ', 'xİİz', 'İ𐐀𐐨'];
+  for (const text of texts) {
+    const folded = text.toLowerCase(); const starts: number[] = []; const ends: number[] = []; let offset = 0;
+    for (const char of text) {
+      for (let index = 0; index < char.toLowerCase().length; index++) { starts.push(offset); ends.push(offset + char.length); }
+      offset += char.length;
+    }
+    for (const query of ['i', '\u0307', 'read', '😀', '𠮷', 'σ', 'ς', '\ud800', '𐐨', 'z']) {
+      const expected = []; const needle = query.toLowerCase(); let from = 0;
+      while (true) {
+        const start = folded.indexOf(needle, from); if (start < 0) break;
+        const end = start + needle.length; expected.push({ start: starts[start], end: ends[end - 1] }); from = end;
+      }
+      assert.deepEqual(findTextMatches(text, query), expected, `${text} / ${query}`);
+    }
+  }
+});
+
 test('bounded matches and page assembly reject unsafe size rather than partial text', () => {
   assert.equal(findTextMatches('a'.repeat(6000), 'a').length, MAX_SEARCH_MATCHES);
   assert.equal(findTextMatches('a'.repeat(100), 'a', 2).length, 2);

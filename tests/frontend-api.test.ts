@@ -28,6 +28,10 @@ const pdfImport: SearchPdfImportResult = { paperId: 'paper-1', duplicate: false 
 const dropped: File[] = [];
 const selectedIds = ['paper-1'];
 const lookupQuery = { doi: '10.1000/test', titleConfirmed: true };
+const providerOptions = { provider: 'crossref' as const, online: false };
+const providerLookup = { ...lookup, provider: 'crossref' as const, cache: 'fresh' as const, online: false };
+const citationOptions = { style: 'apa' as const, locale: 'en-US' as const };
+const citationPreview = { text: 'References', entryIds: [['paper-1']], warnings: [] };
 const note: Note = {
   id: 'note-1', paperId: 'paper-1', text: '论文笔记', createdAt: '2026-11-13', updatedAt: '2026-11-13',
 };
@@ -42,6 +46,9 @@ const annotationInput: AnnotationInput = {
 const annotation: Annotation = {
   ...annotationInput, id: 'annotation-1', sha256: 'a'.repeat(64), createdAt: '2026-11-13',
 };
+const annotationBatch = [annotation];
+const batchInput = { paperId: annotation.paperId, sha256: annotation.sha256, selections: [{ page: annotationInput.page, kind: annotationInput.kind, quote: annotationInput.quote, comment: annotationInput.comment, color: annotationInput.color, rects: annotationInput.rects }] };
+const annotationPatch = { kind: annotation.kind, color: annotation.color, comment: '修订评论' };
 const patch: PaperPatch = { title: 'Updated paper', tags: ['中文', 'reader'], collectionId: collection.id };
 const pages: TextPage[] = [{ page: 1, text: '跨页检索 Evidence' }, { page: 2, text: 'Text index' }];
 const hits: TextSearchHit[] = [{ paperId: 'paper-1', page: 3, snippet: 'Evidence for the hypothesis' }];
@@ -111,6 +118,7 @@ class FakeBridge implements QiduAPI {
   journalRanking(id: string, refresh?: boolean): Promise<JournalRankingResult> { return this.result('journalRanking', [id, refresh], ranking); }
   openResearchResource(resource: ResearchResource, id?: string): Promise<void> { return this.result('openResearchResource', [resource, id], undefined); }
   lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
+  lookupMetadataWithProvider(id: string, query?: import('../src/shared/contracts').MetadataQuery, options?: import('../src/shared/metadata-provider').MetadataProviderOptions): Promise<import('../src/shared/metadata-provider').MetadataProviderResult> { return this.result('lookupMetadataWithProvider', [id, query, options], providerLookup); }
   reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
   refreshMetadata(id: string, useSavedCitation?: boolean): Promise<void> { return this.result('refreshMetadata', useSavedCitation === undefined ? [id] : [id, useSavedCitation], undefined); }
   updatePapers(ids: string[], patch: PaperPatch): Promise<void> { return this.result('updatePapers', [ids, patch], undefined); }
@@ -131,10 +139,15 @@ class FakeBridge implements QiduAPI {
   }
   deleteNote(id: string): Promise<void> { return this.result('deleteNote', [id], undefined); }
   addAnnotation(input: AnnotationInput): Promise<Annotation> { return this.result('addAnnotation', [input], annotation); }
+  addAnnotationBatch(input: import('../src/shared/contracts').AnnotationBatchInput): Promise<Annotation[]> { return this.result('addAnnotationBatch', [input], annotationBatch); }
+  updateAnnotation(id: string, patch: import('../src/shared/contracts').AnnotationPatch, expected: Annotation): Promise<Annotation> { return this.result('updateAnnotation', [id, patch, expected], annotation); }
+  deleteAnnotationChecked(id: string, expected: Annotation): Promise<void> { return this.result('deleteAnnotationChecked', [id, expected], undefined); }
   deleteAnnotation(id: string): Promise<void> { return this.result('deleteAnnotation', [id], undefined); }
   exportLibrary(format: 'bibtex' | 'ris' | 'markdown', ids?: string[]): Promise<boolean> {
     return this.result('exportLibrary', ids === undefined ? [format] : [format, ids], !this.cancelled);
   }
+  previewCitations(ids: string[], options: import('../src/shared/citation-styles').CitationExportOptions): Promise<import('../src/shared/citation-styles').CitationExportResult> { return this.result('previewCitations', [ids, options], citationPreview); }
+  exportCitations(ids: string[], options: import('../src/shared/citation-styles').CitationExportOptions, expected: import('../src/shared/citation-styles').CitationExportResult): Promise<boolean> { return this.result('exportCitations', [ids, options, expected], !this.cancelled); }
   backup(): Promise<boolean> { return this.result('backup', [], !this.cancelled); }
   restore(): Promise<boolean> { return this.result('restore', [], !this.cancelled); }
   restorePaper(id: string): Promise<void> { return this.result('restorePaper', [id], undefined); }
@@ -182,6 +195,7 @@ const cases = {
   journalRanking: { args: ['paper-1', true], value: ranking, invoke: api => api.journalRanking('paper-1', true) },
   openResearchResource: { args: ['letpub', 'paper-1'], value: undefined, invoke: api => api.openResearchResource('letpub', 'paper-1') },
   lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
+  lookupMetadataWithProvider: { args: ['paper-1', lookupQuery, providerOptions], value: providerLookup, invoke: api => api.lookupMetadataWithProvider('paper-1', lookupQuery, providerOptions) },
   reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },
   refreshMetadata: { args: ['paper-1'], value: undefined, invoke: api => api.refreshMetadata('paper-1') },
   updatePapers: { args: [selectedIds, patch], value: undefined, invoke: api => api.updatePapers(selectedIds, patch) },
@@ -196,8 +210,13 @@ const cases = {
   saveNote: { args: ['paper-1', '论文笔记', 'note-1'], value: note, invoke: api => api.saveNote('paper-1', '论文笔记', 'note-1') },
   deleteNote: { args: ['note-1'], value: undefined, invoke: api => api.deleteNote('note-1') },
   addAnnotation: { args: [annotationInput], value: annotation, invoke: api => api.addAnnotation(annotationInput) },
+  addAnnotationBatch: { args: [batchInput], value: annotationBatch, invoke: api => api.addAnnotationBatch(batchInput) },
+  updateAnnotation: { args: ['annotation-1', annotationPatch, annotation], value: annotation, invoke: api => api.updateAnnotation('annotation-1', annotationPatch, annotation) },
+  deleteAnnotationChecked: { args: ['annotation-1', annotation], value: undefined, invoke: api => api.deleteAnnotationChecked('annotation-1', annotation) },
   deleteAnnotation: { args: ['annotation-1'], value: undefined, invoke: api => api.deleteAnnotation('annotation-1') },
   exportLibrary: { args: ['bibtex'], value: true, invoke: api => api.exportLibrary('bibtex') },
+  previewCitations: { args: [selectedIds, citationOptions], value: citationPreview, invoke: api => api.previewCitations(selectedIds, citationOptions) },
+  exportCitations: { args: [selectedIds, citationOptions, citationPreview], value: true, invoke: api => api.exportCitations(selectedIds, citationOptions, citationPreview) },
   backup: { args: [], value: true, invoke: api => api.backup() },
   restore: { args: [], value: true, invoke: api => api.restore() },
   restorePaper: { args: ['paper-1'], value: undefined, invoke: api => api.restorePaper('paper-1') },

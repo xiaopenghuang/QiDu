@@ -5,17 +5,19 @@ import { createHash } from 'node:crypto';
 import { extractPdfMetadata, lookupCrossref, pickAutomaticMetadata, type CrossrefFetch } from '../src/main/metadata';
 import type { BibliographicMetadata, MetadataLookup } from '../src/shared/contracts';
 
-interface PdfFixture { title?: string; author?: string; subject?: string; creation?: string; xmp?: string; lines?: { text: string; size: number; y: number; x?: number }[]; pages?: number }
+type PdfFixtureLine = { text: string; size: number; y: number; x?: number };
+interface PdfFixture { title?: string; author?: string; subject?: string; creation?: string; xmp?: string; lines?: PdfFixtureLine[]; secondPage?: PdfFixtureLine[]; pages?: number }
 function pdfString(value: string): string {
   if (/[^\x20-\x7e]/.test(value)) { let hex = 'FEFF'; for (let index = 0; index < value.length; index++) hex += value.charCodeAt(index).toString(16).padStart(4, '0'); return '<' + hex + '>'; }
   return '(' + value.replace(/[\\()]/g, '\\$&') + ')';
 }
 // Minimal, valid xref PDF built in memory, parsed by installed PDF.js rather than a mock.
 function pdf(options: PdfFixture = {}): Uint8Array {
-  const unicode = (options.lines ?? []).some(line => /[^\x20-\x7e]/.test(line.text));
+  const unicode = [...(options.lines ?? []), ...(options.secondPage ?? [])].some(line => /[^\x20-\x7e]/.test(line.text));
   const textOperand = (text: string): string => unicode ? '<' + Array.from(text).map(char => char.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '>' : pdfString(text);
-  const stream = (options.lines ?? []).map(line => 'BT /F1 ' + line.size + ' Tf 1 0 0 1 ' + (line.x ?? 72) + ' ' + line.y + ' Tm ' + textOperand(line.text) + ' Tj ET').join('\n');
-  const count = options.pages ?? 1;
+  const serialize = (lines: PdfFixtureLine[]): string => lines.map(line => 'BT /F1 ' + line.size + ' Tf 1 0 0 1 ' + (line.x ?? 72) + ' ' + line.y + ' Tm ' + textOperand(line.text) + ' Tj ET').join('\n');
+  const stream = serialize(options.lines ?? []);
+  const count = options.secondPage ? 2 : options.pages ?? 1;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R' + (options.xmp ? ' /Metadata 7 0 R' : '') + ' >>',
     '<< /Type /Pages /Kids [' + Array.from({ length: count }, () => '3 0 R').join(' ') + '] /Count ' + count + ' >>',
@@ -29,6 +31,12 @@ function pdf(options: PdfFixture = {}): Uint8Array {
   if (unicode) {
     const cmap = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def /CMapName /FixtureUnicode def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0000> <FFFF> <0000> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end';
     objects.push('<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureUnicode /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 10 0 R /DW 500 >>', '<< /Length ' + Buffer.byteLength(cmap) + ' >>\nstream\n' + cmap + '\nendstream', '<< /Type /FontDescriptor /FontName /FixtureUnicode /Flags 4 /FontBBox [0 -200 1000 1000] /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 900 /StemV 80 >>');
+  }
+  if (options.secondPage) {
+    const second = objects.length + 1;
+    const content = serialize(options.secondPage);
+    objects[1] = `<< /Type /Pages /Kids [3 0 R ${second} 0 R] /Count 2 >>`;
+    objects.push(objects[2].replace('/Contents 5 0 R', `/Contents ${second + 1} 0 R`), `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`);
   }
   let text = '%PDF-1.7\n'; const offsets = [0];
   objects.forEach((object, index) => { offsets.push(Buffer.byteLength(text)); text += (index + 1) + ' 0 obj\n' + object + '\nendobj\n'; });
@@ -457,4 +465,62 @@ test('8s timeout rejects a fetch that ignores AbortSignal, no unbounded network 
   t.mock.timers.enable({ apis: ['setTimeout'] }); let signal: AbortSignal | null | undefined;
   const pending = lookupCrossref({ title: local.title }, (_url, init) => { signal = init.signal; return new Promise<Response>(() => undefined); });
   const rejected = assert.rejects(pending, /查询超时/); t.mock.timers.tick(8000); await rejected; assert.equal(signal?.aborted, true);
+});
+
+const onlineFirstTitle = '基于测井数据的煤体结构识别——以西部区块为例';
+const onlineFirstDoi = '10.1234/issn.1001-1986.26.06.0001';
+const coverLines = [
+  { text: '煤田地质与勘探', size: 9, y: 750 },
+  { text: '《煤田地质与勘探》网络首发论文', size: 15, y: 640 },
+  { text: '题目：', size: 10, y: 590 },
+  { text: '基于测井数据的煤体结构识别', size: 10, y: 590, x: 171 },
+  { text: '——以西部区块为例', size: 10, y: 575, x: 171 },
+  { text: '作者：', size: 10, y: 560 },
+  { text: '张三，李小四，', size: 10, y: 560, x: 171 },
+  { text: '王小五', size: 10, y: 545, x: 171 },
+  { text: '收稿日期：2025-12-15', size: 10, y: 530 },
+  { text: '网络首发日期：2026-11-19', size: 10, y: 515 },
+  { text: '引用格式：张三，李小四，等．基于测井数据的煤体结构识别——', size: 10, y: 500 },
+  { text: '以西部区块为例[J/OL]．煤田地质与勘探．', size: 10, y: 485, x: 171 },
+  { text: 'https://link.cnki.net/urlid/61.1155.P.20261119.1300.001', size: 10, y: 470, x: 171 },
+  { text: '网络首发：在编辑部工作流程中，稿件从录用到出版要经历不同阶段。', size: 9, y: 300 },
+];
+const articlePage = [
+  { text: '煤田地质与勘探', size: 9, y: 753 },
+  { text: 'doi: 10.1234/issn.1001 – 1986.26.06.0001', size: 10, y: 730 },
+  { text: '基于测井数据的煤体结构识别', size: 20, y: 700 },
+  { text: '——以西部区块为例', size: 20, y: 671 },
+  { text: '张三，李小四，王小五', size: 12, y: 645 },
+  { text: '摘要：基于独立煤层比较不同识别方法。', size: 11, y: 593 },
+  { text: 'DOI: 10.1234/cited.work', size: 10, y: 560 },
+];
+test('CNKI online-first cover recovers wrapped title and authors, first publication year, and the article-page DOI', async () => {
+  const result = await extractPdfMetadata(pdf({ author: 'CNKI', lines: coverLines, secondPage: articlePage }));
+  assert.deepEqual(result.warnings, []); assert.equal(result.pageCount, 2);
+  assert.equal(result.documentKind, 'cnki-online-first');
+  assert.deepEqual(result.metadata, { title: onlineFirstTitle, authors: '张三，李小四，王小五', year: 2026, venue: '煤田地质与勘探',
+    doi: onlineFirstDoi, titleSource: 'pdf', bibliography: { type: 'article-journal', authors: ['张三', '李小四', '王小五'].map(literal => ({ literal })),
+      volume: '', issue: '', pages: '', publisher: '', url: 'https://link.cnki.net/urlid/61.1155.P.20261119.1300.001', version: 'published', source: 'pdf' } });
+  assert.deepEqual(result.supersededPdfFields, { title: '《煤田地质与勘探》网络首发论文' });
+});
+test('CNKI cover fields require a corroborating citation and a valid first publication date', async () => {
+  for (const cover of [coverLines.filter(line => !line.text.startsWith('引用格式：')),
+    coverLines.map(line => ({ ...line, text: line.text.replace('等．基于测井数据', '等．基于物理模型') })),
+    coverLines.map(line => ({ ...line, text: line.text.replace('2026-11-19', '2026-02-30') })),
+  ]) {
+    const result = await extractPdfMetadata(pdf({ lines: cover, secondPage: articlePage }));
+    assert.equal(result.documentKind, undefined); assert.equal(result.supersededPdfFields, undefined);
+    assert.equal(result.metadata.title, ''); assert.equal(result.metadata.doi, '');
+  }
+});
+test('CNKI article-page DOI requires the matching masthead and complete title and rejects conflicting DOI fields', async () => {
+  for (const article of [articlePage.filter(line => line.y !== 730),
+    articlePage.map(line => line.y === 671 ? { ...line, text: '——以南部区块为例' } : line),
+    articlePage.map(line => line.y === 753 ? { ...line, text: '某个其他期刊' } : line),
+  ]) {
+    const result = await extractPdfMetadata(pdf({ lines: coverLines, secondPage: article }));
+    assert.equal(result.metadata.title, onlineFirstTitle); assert.equal(result.metadata.doi, '');
+  }
+  const result = await extractPdfMetadata(pdf({ lines: coverLines, secondPage: [...articlePage, { text: 'DOI: 10.1234/conflict', size: 10, y: 718 }] }));
+  assert.equal(result.metadata.doi, ''); assert.equal(result.identityConflict, true); assert.equal(result.supersededPdfFields, undefined);
 });

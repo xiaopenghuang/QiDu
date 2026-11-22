@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Annotation, AnnotationInput, AnnotationRect, BibliographicMetadata, Collection, ImportOptions, ImportReport, LegacyImportReport, LibrarySnapshot, MetadataStatus, Note, Paper, PaperBatchAction, PaperPatch, TextIndexStatus, TextPage, TextSearchHit, TopicNote } from '../shared/contracts';
+import type { Annotation, AnnotationBatchInput, AnnotationInput, AnnotationPatch, AnnotationRect, BibliographicMetadata, Collection, ImportOptions, ImportReport, LegacyImportReport, LibrarySnapshot, MetadataStatus, Note, Paper, PaperBatchAction, PaperPatch, TextIndexStatus, TextPage, TextSearchHit, TopicNote } from '../shared/contracts';
 import type { AcademicSearchResult, SavedReference } from '../shared/academic-search';
 import { validateAcademicSearchResult, validateSavedReference } from './academic-search-validation';
 import { parseLegacyData } from './legacy';
@@ -153,6 +153,28 @@ function validateAnnotation(value: unknown): Annotation {
   return { id: id(a.id), paperId: id(a.paperId), sha256: hash(a.sha256), page: integer(a.page, '标注页码', 1, 1000000),
     kind: enumValue(a.kind, ['highlight', 'comment'], '标注类型'), quote: text(a.quote, '引用文本', 100000), comment: text(a.comment, '评论', 1000000),
     color: enumValue(a.color, ['yellow', 'green', 'blue', 'pink'], '标注颜色'), rects: rects.map(validateRect), createdAt: timestamp(a.createdAt) };
+}
+// New edit/batch endpoints require exact own keys, including nested anchors.
+// Legacy annotation validation remains unchanged for existing calls and backups.
+function annotationKeys(value: object, allowed: readonly string[], label: string): void {
+  if (Reflect.ownKeys(value).some(key => typeof key !== 'string' || !allowed.includes(key)) || allowed.some(key => !Object.hasOwn(value, key))) throw new Error(label + ' 字段不合法');
+}
+function annotationArray(value: unknown, label: string, max: number): unknown[] {
+  const items = array(value, label);
+  if (items.length === 0 || items.length > max) throw new Error(label + ' 必须包含 1..' + max + ' 项');
+  const allowed = ['length', ...Array.from({ length: items.length }, (_, index) => String(index))];
+  annotationKeys(items, allowed, label);
+  return items;
+}
+function validateCheckedAnnotation(value: unknown): Annotation {
+  const a = record(value, '标注'); annotationKeys(a, ANNOTATION_KEYS, '标注');
+  for (const rect of annotationArray(a.rects, '标注坐标', 500)) annotationKeys(record(rect, '坐标'), ['x', 'y', 'width', 'height'], '坐标');
+  return validateAnnotation(a);
+}
+function validateAnnotationPatch(value: unknown): AnnotationPatch {
+  const patch = record(value, '标注修改'); annotationKeys(patch, ['color', 'comment', 'kind'], '标注修改');
+  const kind = enumValue(patch.kind, ['highlight', 'comment'], '标注类型');
+  return { color: enumValue(patch.color, ['yellow', 'green', 'blue', 'pink'], '标注颜色'), comment: text(patch.comment, '评论', 1000000, kind === 'comment'), kind };
 }
 function digest(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex'); }
 function validatePdf(bytes: Uint8Array): void {
@@ -559,6 +581,56 @@ export class LibraryService {
     if (p.pageCount > 0 && annotation.page > p.pageCount) throw new Error('标注页码超出文献页数');
     this.db.prepare('INSERT INTO annotations (id, paper_id, sha256, page, payload) VALUES (?, ?, ?, ?, ?)')
       .run(annotation.id, annotation.paperId, annotation.sha256, annotation.page, JSON.stringify(annotation)); return annotation;
+  }
+  addAnnotationBatch(input: AnnotationBatchInput): Annotation[] {
+    this.ensureOpen();
+    const data = record(input, '批量标注输入'); annotationKeys(data, ['paperId', 'sha256', 'selections'], '批量标注输入');
+    const paperId = id(data.paperId), sha256 = hash(data.sha256), selections = annotationArray(data.selections, '跨页选区', 20);
+    const createdAt = new Date().toISOString();
+    const annotations = Array.from(selections, value => {
+      const selection = record(value, '选区'); annotationKeys(selection, ['page', 'kind', 'quote', 'comment', 'color', 'rects'], '选区');
+      const patch = validateAnnotationPatch({ kind: selection.kind, color: selection.color, comment: selection.comment });
+      return validateCheckedAnnotation({ ...selection, ...patch, id: randomUUID(), paperId, sha256, createdAt });
+    });
+    unique(annotations, annotation => String(annotation.page), '选区页码');
+    if (annotations.reduce((total, annotation) => total + annotation.quote.length, 0) > 100000) throw new Error('跨页引用文本总长不能超过 100000');
+    return this.transaction(() => {
+      const p = this.paper(paperId);
+      if (p.sha256 !== sha256) throw new Error('标注原文身份已发生变化');
+      if (p.pageCount > 0 && annotations.some(annotation => annotation.page > p.pageCount)) throw new Error('标注页码超出文献页数');
+      const insert = this.db.prepare('INSERT INTO annotations (id, paper_id, sha256, page, payload) VALUES (?, ?, ?, ?, ?)');
+      for (const annotation of annotations) insert.run(annotation.id, annotation.paperId, annotation.sha256, annotation.page, JSON.stringify(annotation));
+      return annotations;
+    });
+  }
+  private checkedAnnotation(annotationId: string, expected: Annotation): Annotation {
+    const row = this.db.prepare('SELECT id, paper_id, sha256, page, payload FROM annotations WHERE id = ?').get(annotationId);
+    if (!row) throw new Error('标注不存在或已删除');
+    const current = validateCheckedAnnotation(JSON.parse(text(row.payload, '标注记录', RECORD_JSON_LIMIT)) as unknown);
+    if (current.id !== row.id || current.paperId !== row.paper_id || current.sha256 !== row.sha256 || current.page !== row.page) throw new Error('标注锚点与记录不匹配');
+    const p = this.paper(current.paperId);
+    if (p.sha256 !== current.sha256 || (p.pageCount > 0 && current.page > p.pageCount)) throw new Error('标注原文身份或页码已发生变化');
+    // Both records are validated into the same key order; compare every field,
+    // not createdAt alone (edits intentionally preserve that immutable timestamp).
+    if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('标注已发生变化，请刷新后重试');
+    return current;
+  }
+  updateAnnotation(annotationId: string, patch: AnnotationPatch, expected: Annotation): Annotation {
+    this.ensureOpen(); const annotationKey = id(annotationId), changes = validateAnnotationPatch(patch), previous = validateCheckedAnnotation(expected);
+    if (previous.id !== annotationKey) throw new Error('预期标注 ID 不匹配');
+    return this.transaction(() => {
+      const current = this.checkedAnnotation(annotationKey, previous), annotation: Annotation = { ...current, ...changes };
+      this.db.prepare('UPDATE annotations SET payload = ? WHERE id = ?').run(JSON.stringify(annotation), annotationKey);
+      return annotation;
+    });
+  }
+  deleteAnnotationChecked(annotationId: string, expected: Annotation): void {
+    this.ensureOpen(); const annotationKey = id(annotationId), previous = validateCheckedAnnotation(expected);
+    if (previous.id !== annotationKey) throw new Error('预期标注 ID 不匹配');
+    this.transaction(() => {
+      this.checkedAnnotation(annotationKey, previous);
+      this.db.prepare('DELETE FROM annotations WHERE id = ?').run(annotationKey);
+    });
   }
   deleteAnnotation(annotationId: string): void { this.ensureOpen(); this.db.prepare('DELETE FROM annotations WHERE id = ?').run(id(annotationId)); }
 

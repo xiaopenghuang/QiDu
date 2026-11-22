@@ -57,7 +57,8 @@ export function WebAcademicSearchPanel({ api, active, disabled, browserVisible =
       .catch((cause: unknown) => { if (mounted.current) { setError(true); setMessage(errorText(cause)); } });
     return () => { mounted.current = false; eventRevision.current++; unsubscribe(); };
   }, [api]);
-  useEffect(() => { if (active) queryInput.current?.focus(); }, [active]);
+  // Activating the web tab leaves focus in the tablist; Tab enters this query field.
+  // Explicit source/search handoffs are focused by the scene, not this passive effect.
   useEffect(() => { if (searchHandoff) setQuery(searchHandoff.text); }, [searchHandoff]);
   const perform = async (key: string, work: () => Promise<EmbeddedBrowserState | void>) => {
     if (!active || disabled || lock.current) return;

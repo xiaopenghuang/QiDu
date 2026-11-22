@@ -2,10 +2,11 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { articleSelfCitation, journalHeader, publisherMasthead, publisherFooterDoi, selfCitationDoi, selfCitationJournal, type PdfJournalHeader } from './pdf-journal-frontmatter';
+import { cnkiArticleDois, cnkiOnlineFirstCover, isCnkiOnlineFirstBanner } from './pdf-cnki-online-first';
 import { confirmsThesisTitle, thesisCover } from './pdf-thesis-frontmatter';
 import type { BibliographicAuthor, BibliographicDetails, BibliographicMetadata, MetadataLookup } from '../shared/contracts';
 
-export interface PdfMetadataResult { metadata: BibliographicMetadata; pageCount: number; warnings: string[]; documentKind?: 'thesis'; identityConflict?: boolean; supersededPdfFields?: { title?: string; authors?: string; year?: number } }
+export interface PdfMetadataResult { metadata: BibliographicMetadata; pageCount: number; warnings: string[]; documentKind?: 'thesis' | 'cnki-online-first'; identityConflict?: boolean; supersededPdfFields?: { title?: string; authors?: string; year?: number } }
 export type CrossrefFetch = (input: string, init: RequestInit) => Promise<Response>;
 const MAX_PDF_BYTES = 200 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -85,8 +86,8 @@ function layoutLines(items: LayoutItem[]): LayoutLine[] {
   }
   return lines.map(line => ({ ...line, text: clean(line.text) }));
 }
-function titleFromLayout(lines: LayoutLine[], height: number, mastheadEnd = -1): { title: string; end: number } {
-  const eligible = lines.map((line, index) => ({ line, index })).filter(({ line, index }) => index > mastheadEnd && line.y >= height * 0.45 && usefulTitle(line.text) && !/^(?:abstract|摘要|keywords|关键词|references|参考文献|doi\b|https?:|arxiv:)/i.test(line.text) && !/(?:journal of|proceedings of|copyright|©|volume\s*\d|vol\.\s*\d|issn)/i.test(line.text));
+function titleFromLayout(lines: LayoutLine[], height: number, mastheadEnd = -1): { title: string; end: number; start?: number } {
+  const eligible = lines.map((line, index) => ({ line, index })).filter(({ line, index }) => index > mastheadEnd && line.y >= height * 0.45 && usefulTitle(line.text) && !isCnkiOnlineFirstBanner(line.text) && !/^(?:abstract|摘要|keywords|关键词|references|参考文献|doi\b|https?:|arxiv:)/i.test(line.text) && !/(?:journal of|proceedings of|copyright|©|volume\s*\d|vol\.\s*\d|issn)/i.test(line.text));
   const sorted = eligible.sort((a, b) => b.line.size - a.line.size || b.line.y - a.line.y);
   const first = sorted[0];
   if (!first || first.line.size < 13) return { title: '', end: -1 };
@@ -103,7 +104,7 @@ function titleFromLayout(lines: LayoutLine[], height: number, mastheadEnd = -1):
   // Remove only CJK layout gaps; English words and mixed-script boundaries retain spaces.
   title = title.replace(/([\p{Script=Han}])\s+(?=[\p{Script=Han}])/gu, '$1')
     .replace(/([\p{Script=Han}])\s*([-–—])\s*(?=[\p{Script=Han}])/gu, '$1$2');
-  return { title: usefulTitle(title), end };
+  return { title: usefulTitle(title), end, start: first.index };
 }
 function authorsFromLayout(lines: LayoutLine[], titleEnd: number, items: LayoutItem[] = []): string {
   if (titleEnd < 0) return '';
@@ -131,7 +132,7 @@ function authorsFromLayout(lines: LayoutLine[], titleEnd: number, items: LayoutI
 
 /**
  * Offline only: embedded metadata and first-page text, with at most three extra
- * front-matter pages for a labelled thesis cover; never renders images or runs OCR.
+ * front-matter pages for labelled covers; never renders images or runs OCR.
  * The 200MB input cap and 15s asynchronous wait timeout are not CPU/memory isolation:
  * PDF.js uses a fake worker in Node, so synchronous parsing cannot be timer-preempted.
  */
@@ -168,6 +169,19 @@ export async function extractPdfMetadata(bytes: Uint8Array, filename?: string): 
       metadata.year = publicationYear(get('prism:publicationdate')) || publicationYear(get('dc:date'));
       metadata.venue = clean(get('prism:publicationname'), 500);
     } catch { warnings.push('PDF内嵌元数据无法读取'); }
+    async function readFrontPage(number: number): Promise<{ lines: LayoutLine[]; height: number }> {
+      const page = await pdf.getPage(number);
+      try {
+        const content = await page.getTextContent(); const items: LayoutItem[] = [];
+        for (const item of content.items.slice(0, 20000)) {
+          if (!('str' in item)) continue;
+          const [a, b, , , x, y] = item.transform; const size = Math.hypot(a, b);
+          if (![a, b, x, y, item.width].every(Number.isFinite) || a <= 0 || Math.abs(b) > size * 0.02 || !size) continue;
+          const text = clean(item.str, 2000); if (text) items.push({ text, x, y, size, width: item.width });
+        }
+        return { lines: layoutLines(items), height: page.getViewport({ scale: 1, rotation: 0 }).height };
+      } finally { page.cleanup(); }
+    }
     try {
       const page = await pdf.getPage(1); const content = await page.getTextContent();
       const items: LayoutItem[] = []; const arxivBanners: string[] = [];
@@ -193,23 +207,38 @@ export async function extractPdfMetadata(bytes: Uint8Array, filename?: string): 
       const articleLines = references >= 0 ? lines.slice(0, references) : lines;
       const firstPage = articleLines.map(line => line.text).join('\n').slice(0, 50000);
       if (!items.length) warnings.push('首页没有可提取文字，未执行OCR');
+      const onlineFirst = cnkiOnlineFirstCover(articleLines, viewport.height);
+      if (isCnkiOnlineFirstBanner(metadata.title)) metadata.title = '';
+      if (onlineFirst) {
+        const articleDois = new Set<string>();
+        if (pdf.numPages > 1) {
+          try {
+            const next = await readFrontPage(2);
+            const front = frontMatterLines(next.lines);
+            const printedTitle = titleFromLayout(front, next.height);
+            if (printedTitle.start !== undefined && normalizedTitle(printedTitle.title) === normalizedTitle(onlineFirst.title)) {
+              for (const doi of cnkiArticleDois(front.slice(0, printedTitle.start), onlineFirst.venue)) articleDois.add(normalizeDoi(doi));
+            }
+          } catch { warnings.push('正文首页文字无法提取'); }
+        }
+        const conflictingTitle = metadata.title && normalizedTitle(metadata.title) !== normalizedTitle(onlineFirst.title);
+        const conflictingDoi = articleDois.size > 1 || (metadata.doi && [...articleDois].some(doi => doi !== metadata.doi));
+        if (conflictingTitle || conflictingDoi) warnings.push('网络首发封面与PDF书目身份冲突，请核对');
+        page.cleanup();
+        return { metadata: { title: onlineFirst.title, authors: onlineFirst.authors.join('，'), year: onlineFirst.year,
+          venue: onlineFirst.venue, doi: conflictingDoi ? '' : [...articleDois][0] || (metadata.title && !conflictingTitle ? metadata.doi : ''), titleSource: 'pdf',
+          bibliography: { type: 'article-journal', authors: onlineFirst.authors.map(literal => ({ literal })), volume: '', issue: '',
+            pages: '', publisher: '', url: onlineFirst.url, version: 'published', source: 'pdf' } }, pageCount: pdf.numPages, warnings,
+          documentKind: 'cnki-online-first', ...(conflictingTitle || conflictingDoi ? { identityConflict: true } : { supersededPdfFields: { title: onlineFirst.banner } }) };
+      }
       const masthead = publisherMasthead(articleLines, viewport.height, embeddedSubject);
       let title = titleFromLayout(articleLines, viewport.height, masthead?.end);
       const cover = thesisCover(items, articleLines);
       let confirmedCover = false;
       if (cover) {
         for (let number = 2; number <= Math.min(pdf.numPages, 4); number++) {
-          const frontPage = await pdf.getPage(number);
-          try {
-            const frontContent = await frontPage.getTextContent(); const frontItems: LayoutItem[] = [];
-            for (const item of frontContent.items.slice(0, 20000)) {
-              if (!('str' in item)) continue;
-              const [a, b, , , x, y] = item.transform; const size = Math.hypot(a, b);
-              if (![a, b, x, y, item.width].every(Number.isFinite) || a <= 0 || Math.abs(b) > size * 0.02 || !size) continue;
-              const text = clean(item.str, 2000); if (text) frontItems.push({ text, x, y, size, width: item.width });
-            }
-            if (confirmsThesisTitle(layoutLines(frontItems), frontPage.getViewport({ scale: 1, rotation: 0 }).height, cover.title)) { confirmedCover = true; break; }
-          } finally { frontPage.cleanup(); }
+          const frontPage = await readFrontPage(number);
+          if (confirmsThesisTitle(frontPage.lines, frontPage.height, cover.title)) { confirmedCover = true; break; }
         }
         if (confirmedCover) {
           identifiedThesis = true;

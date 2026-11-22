@@ -1,3 +1,5 @@
+import type { CitationExportOptions, CitationExportResult } from './citation-styles';
+import type { MetadataProviderOptions, MetadataProviderResult } from './metadata-provider';
 import type { EmbeddedBrowserBounds, EmbeddedBrowserState } from './embedded-browser';
 export type { EmbeddedBrowserBounds, EmbeddedBrowserDownload, EmbeddedBrowserState } from './embedded-browser';
 import type { AcademicSearchQuery, AcademicSearchPage, SavedReference, SearchPdfImportResult } from './academic-search';
@@ -41,6 +43,10 @@ export interface LegacyImportReport { imported: number; duplicates: number; warn
 export interface LibrarySnapshot { papers: Paper[]; collections: Collection[]; notes: Note[]; annotations: Annotation[]; topicNotes: TopicNote[]; trash: TrashEntry[]; textIndexes: TextIndexStatus[] }
 export type PaperPatch = Partial<Pick<Paper, 'title' | 'authors' | 'year' | 'venue' | 'doi' | 'tags' | 'collectionId' | 'starred' | 'status' | 'titleSource' | 'bibliography' | 'bibliographicTitle'>>;
 export type AnnotationInput = Omit<Annotation, 'id' | 'sha256' | 'createdAt'>;
+/** Cross-page fragments share one immutable source identity and commit atomically. */
+export interface AnnotationBatchInput { paperId: string; sha256: string; selections: Array<Omit<AnnotationInput, 'paperId'>> }
+/** An edit never changes location, original quote or source binding. */
+export interface AnnotationPatch { color: Annotation['color']; comment: string; kind: Annotation['kind'] }
 export interface BibliographicMetadata { title: string; authors: string; year: number | null; venue: string; doi: string; titleSource?: TitleSource; bibliography?: BibliographicDetails }
 /** warnings block automatic adoption; notices explain usable but incomplete/versioned results. */
 export interface MetadataLookup { candidates: BibliographicMetadata[]; query: string; source: MetadataSource; warnings?: string[]; notices?: string[] }
@@ -95,6 +101,7 @@ export interface QiduAPI {
   onJournalRankingUpdated(listener: (ranking: JournalRanking) => void): () => void;
   openResearchResource(resource: ResearchResource, paperId?: string): Promise<void>;
   lookupMetadata(id: string, query?: MetadataQuery): Promise<MetadataLookup>;
+  lookupMetadataWithProvider(id: string, query?: MetadataQuery, options?: MetadataProviderOptions): Promise<MetadataProviderResult>;
   reidentifyMetadata(id: string): Promise<MetadataLookup>;
   /** Enqueue automatic identification; returns before network work finishes. */
   refreshMetadata(id: string, useSavedCitation?: boolean): Promise<void>;
@@ -110,8 +117,13 @@ export interface QiduAPI {
   saveNote(paperId: string, text: string, noteId?: string): Promise<Note>;
   deleteNote(id: string): Promise<void>;
   addAnnotation(input: AnnotationInput): Promise<Annotation>;
+  addAnnotationBatch(input: AnnotationBatchInput): Promise<Annotation[]>;
+  updateAnnotation(id: string, patch: AnnotationPatch, expected: Annotation): Promise<Annotation>;
+  deleteAnnotationChecked(id: string, expected: Annotation): Promise<void>;
   deleteAnnotation(id: string): Promise<void>;
   exportLibrary(format: 'bibtex' | 'ris' | 'markdown', ids?: string[]): Promise<boolean>;
+  previewCitations(ids: string[], options: CitationExportOptions): Promise<CitationExportResult>;
+  exportCitations(ids: string[], options: CitationExportOptions, expected: CitationExportResult): Promise<boolean>;
   backup(): Promise<boolean>;
   restore(): Promise<boolean>;
   restorePaper(id: string): Promise<void>;

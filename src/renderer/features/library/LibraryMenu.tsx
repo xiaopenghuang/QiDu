@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { nextMenuIndex } from './library-selection';
+import { canFocus, createFocusHandoff } from './library-a11y';
 
 export interface LibraryMenuItem { id: string; label: string; onSelect(): void; danger?: boolean; disabled?: boolean; group?: string }
 export interface LibraryMenuProps { x: number; y: number; label: string; items: LibraryMenuItem[]; returnFocus: HTMLElement | null; onClose(): void }
@@ -36,14 +37,24 @@ export function LibraryMenu({ x, y, label, items, returnFocus, onClose }: Librar
   </div>, document.body);
 }
 
-export function CollectionRenameDialog({ name, busy, returnFocus, onCancel, onRename }: { name: string; busy: boolean; returnFocus: HTMLElement | null; onCancel(): void; onRename(name: string): void }) {
+export function CollectionRenameDialog({ name, busy, returnFocus, onCancel, onRename }: { name: string; busy: boolean; returnFocus: HTMLElement | null; onCancel(): void; onRename(name: string): Promise<void> }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(name);
-  useEffect(() => { const element = dialog.current; element?.showModal(); input.current?.select(); return () => { element?.close(); requestAnimationFrame(() => { if (document.activeElement === document.body && returnFocus?.isConnected && !returnFocus.closest('[hidden], [inert]')) returnFocus.focus(); }); }; }, [returnFocus]);
-  return <dialog ref={dialog} className="collection-rename-dialog" aria-label="重命名专题" onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
-    <form onSubmit={event => { event.preventDefault(); if (!busy && value.trim()) onRename(value.trim()); }}>
-      <h2>重命名专题</h2><label htmlFor="rename-collection">专题名称</label><input ref={input} id="rename-collection" value={value} maxLength={120} required disabled={busy} onChange={event => setValue(event.target.value)} />
+  const [error, setError] = useState('');
+  const submitting = useRef(false);
+  useEffect(() => { const element = dialog.current; element?.showModal(); input.current?.select(); return () => { element?.close(); requestAnimationFrame(() => { if (document.activeElement === document.body && canFocus(returnFocus) && !document.querySelector('dialog[open]')) returnFocus.focus(); }); }; }, [returnFocus]);
+  return <dialog ref={dialog} className="collection-rename-dialog" aria-label="重命名专题" aria-busy={busy} aria-describedby={error ? "rename-collection-error" : undefined} onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
+    <form onSubmit={async event => {
+      event.preventDefault(); if (busy || submitting.current || !value.trim()) return;
+      submitting.current = true; setError('');
+      const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : input.current);
+      try { await onRename(value.trim()); focus.cancel(); }
+      catch (cause) { setError(cause instanceof Error ? cause.message : '重命名失败，请重试。'); focus.complete(() => input.current); }
+      finally { submitting.current = false; }
+    }}>
+      <h2>重命名专题</h2><label htmlFor="rename-collection">专题名称</label><input ref={input} id="rename-collection" value={value} maxLength={120} required disabled={busy} aria-describedby={error ? "rename-collection-error" : undefined} onChange={event => { setValue(event.target.value); setError(''); }} />
+      {error && <p id="rename-collection-error" role="alert">{error}</p>}
       <div><button type="button" disabled={busy} onClick={onCancel}>取消</button><button type="submit" disabled={busy || !value.trim()} className="primary">重命名</button></div>
     </form>
   </dialog>;

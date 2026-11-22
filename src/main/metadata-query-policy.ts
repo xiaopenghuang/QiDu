@@ -1,4 +1,6 @@
 import type { BibliographicMetadata, MetadataQuery, Paper } from '../shared/contracts';
+import type { MetadataProviderId } from '../shared/metadata-provider';
+import { normalizeDoi } from './metadata';
 
 /** Filename placeholders are never a silent network query. Unknown legacy titles are
  * verified against the PDF first; explicit user confirmation is a separate decision. */
@@ -22,4 +24,20 @@ export async function resolveMetadataQuery(
   if (local.doi.trim()) return { doi: local.doi };
   if (local.title.trim() && local.titleSource !== 'filename') return { title: local.title };
   throw new Error('未从 PDF 识别出可靠题名；请填写并确认论文正式题名后再联网匹配，文件名不会用于检索');
+}
+
+/** Preserve the legacy DOI-first contract; only title-oriented providers need a trusted title. */
+export async function resolveMetadataProviderQuery(
+  paper: Paper, query: MetadataQuery | undefined, extract: () => Promise<BibliographicMetadata>, provider: MetadataProviderId = 'auto',
+): Promise<{ doi?: string; title?: string }> {
+  const primary = await resolveMetadataQuery(paper, query, extract);
+  if (provider === 'crossref') return primary;
+  if (provider === 'auto' && !/^10\.48550\/arxiv\./i.test(normalizeDoi(primary.doi))) return primary;
+  // Reuse the same title trust policy while removing DOI priority, not title confirmation.
+  const titlePaper = { ...paper, doi: '' };
+  const titleQuery = query === undefined ? undefined : { ...query, doi: '' };
+  const titleExtract = async (): Promise<BibliographicMetadata> => ({ ...await extract(), doi: '' });
+  if (provider === 'openalex') return { ...primary, ...await resolveMetadataQuery(titlePaper, titleQuery, titleExtract) };
+  try { return { ...primary, ...await resolveMetadataQuery(titlePaper, titleQuery, titleExtract) }; }
+  catch { return primary; } // arXiv DOI remains usable without an untrusted filename fallback.
 }

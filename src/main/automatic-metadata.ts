@@ -1,4 +1,5 @@
 import type { BibliographicMetadata, MetadataLookup, MetadataStatus, Paper } from '../shared/contracts';
+import { isCnkiOnlineFirstUrl } from './pdf-cnki-online-first';
 import { normalizeDoi, normalizedTitle, pickAutomaticMetadata, usefulTitle, type PdfMetadataResult } from './metadata';
 
 export interface AutomaticMetadataPorts {
@@ -47,21 +48,42 @@ function recoverPdfFields(prior: BibliographicMetadata, local: PdfMetadataResult
     ...(journal ? { venue: prior.venue || extracted.venue, bibliography: extracted.bibliography } : {}) };
   return JSON.stringify(next) !== JSON.stringify(prior) ? next : undefined;
 }
+/** Fill gaps only when the CNKI cover confirms the saved citation. */
+function completeManualOnlineFirst(prior: BibliographicMetadata, local: PdfMetadataResult): BibliographicMetadata | undefined {
+  const extracted = local.metadata; const details = extracted.bibliography; const saved = prior.bibliography;
+  if (local.documentKind !== 'cnki-online-first' || local.identityConflict || !details || !normalizedTitle(prior.title)
+    || normalizedTitle(prior.title) !== normalizedTitle(extracted.title)
+    || (prior.year && prior.year !== extracted.year) || (prior.venue && normalizedTitle(prior.venue) !== normalizedTitle(extracted.venue))
+    || (prior.doi && extracted.doi && normalizeDoi(prior.doi) !== normalizeDoi(extracted.doi))
+    || (saved?.url && isCnkiOnlineFirstUrl(saved.url) && details.url && saved.url.toLowerCase() !== details.url.toLowerCase())
+    || (saved && ((saved.type !== 'unknown' && saved.type !== 'article-journal') || saved.version === 'preprint'))) return;
+  const displayNames = prior.authors.split(/[,;，；、]/).map(normalizedTitle).filter(Boolean);
+  const abbreviated = displayNames.at(-1) === '等';
+  if (abbreviated) displayNames.pop();
+  const pdfNames = details.authors.map(author => normalizedTitle(author.literal ?? ''));
+  const savedNames = saved?.authors.map(author => normalizedTitle(author.literal || [author.given, author.family].filter(Boolean).join(' '))) ?? [];
+  if ((prior.authors && (!displayNames.length || (!abbreviated && displayNames.length !== pdfNames.length)
+    || displayNames.some((name, index) => name !== pdfNames[index])))
+    || (savedNames.length && (savedNames.length !== pdfNames.length || savedNames.some((name, index) => name !== pdfNames[index])))) return;
+  return { ...prior, authors: prior.authors || extracted.authors, year: prior.year ?? extracted.year, venue: prior.venue || extracted.venue,
+    doi: prior.doi || extracted.doi, bibliography: saved ? { ...saved, authors: saved.authors.length ? saved.authors : details.authors,
+      url: saved.url || (saved.volume || saved.issue || saved.pages ? '' : details.url) } : details };
+}
 /** Single-flight background queue: no file-dialog lock, no renderer approval loop. */
 export class AutomaticMetadataQueue {
-  private pending = new Map<string, { online: boolean; useSavedCitation: boolean; expectedFingerprint?: string }>();
+  private pending = new Map<string, { online: boolean; useSavedCitation: boolean; retryPdf: boolean; expectedFingerprint?: string }>();
   private active: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
   private stopped = false;
   constructor(private readonly ports: AutomaticMetadataPorts) {}
-  enqueue(id: string, online = true, useSavedCitation = false): void {
+  enqueue(id: string, online = true, useSavedCitation = false, retryPdf = false): void {
     if (this.stopped || (!useSavedCitation && (this.pending.has(id) || this.active === id))) return;
     const paper = this.ports.paper(id);
     if (!paper) throw new Error('文献不存在或已移入回收站');
     if (useSavedCitation && !usefulTitle(paper.bibliographicTitle)) throw new Error('请先保存正确的论文题名');
     this.ports.status(id, { state: 'queued', online, message: '论文信息将在后台自动获取，可以直接阅读' });
-    this.pending.set(id, { online, useSavedCitation, ...(useSavedCitation ? { expectedFingerprint: bibliographyFingerprint(paper) } : {}) }); this.schedule();
+    this.pending.set(id, { online, useSavedCitation, retryPdf, ...(useSavedCitation ? { expectedFingerprint: bibliographyFingerprint(paper) } : {}) }); this.schedule();
   }
   /** Invalidate callbacks before restore or shutdown; never write into a replaced database. */
   reset(): void {
@@ -77,14 +99,14 @@ export class AutomaticMetadataQueue {
     const next = this.pending.entries().next().value; if (!next) return;
     const [id, options] = next; this.pending.delete(id); this.active = id;
     const generation = this.generation;
-    try { await this.identify(id, options.online, generation, options.useSavedCitation, options.expectedFingerprint); }
+    try { await this.identify(id, options.online, generation, options.useSavedCitation, options.retryPdf, options.expectedFingerprint); }
     catch (error) {
       if (generation === this.generation && !this.stopped && this.ports.paper(id)) {
         this.ports.status(id, { state: 'error', message: error instanceof Error ? error.message.slice(0, 500) : '论文信息暂未获取，仍可正常阅读' });
       }
     } finally { if (generation === this.generation) { this.active = null; this.schedule(); } }
   }
-  private async identify(id: string, online: boolean, generation: number, useSavedCitation: boolean, expectedFingerprint?: string): Promise<void> {
+  private async identify(id: string, online: boolean, generation: number, useSavedCitation: boolean, retryPdf: boolean, expectedFingerprint?: string): Promise<void> {
     const original = this.ports.paper(id); if (!original) return;
     if (useSavedCitation && expectedFingerprint !== bibliographyFingerprint(original)) {
       this.ports.status(id, { state: 'partial', message: '已保留你修改的论文信息' }); return;
@@ -99,15 +121,35 @@ export class AutomaticMetadataQueue {
       return paper;
     };
     this.ports.status(id, { state: 'processing', online, message: '正在自动获取论文信息，可以直接阅读' });
-    // An explicit manual citation is never silently replaced by a refresh.
+    // Background work never touches a manual citation. An explicit PDF retry may fill confirmed gaps.
     if (!useSavedCitation && original.bibliographicTitle !== undefined && original.titleSource === 'manual') {
+      if (retryPdf) {
+        const local = await this.ports.extract(original); if (!current()) return;
+        const prior = storedMetadata(original);
+        const completed = completeManualOnlineFirst(prior, local);
+        if (completed && JSON.stringify(completed) !== JSON.stringify(prior)) {
+          this.ports.apply(id, completed, local.pageCount);
+          this.ports.status(id, { state: completed.doi ? 'ready' : 'partial', message: '已从 PDF 补全论文信息' }); return;
+        }
+      }
       this.ports.status(id, { state: 'ready', message: '已保留手动修正的论文信息' }); return;
     }
-    const local: PdfMetadataResult = useSavedCitation ? { metadata: storedMetadata(original), pageCount: original.pageCount || 1, warnings: [] } : await this.ports.extract(original); if (!current()) return;
+    const prior = storedMetadata(original);
+    if (useSavedCitation && prior.titleSource === 'manual' && isCnkiOnlineFirstUrl(prior.bibliography?.url ?? '')) {
+      // This citation gives a stable CNKI link; look for the missing DOI in the attached PDF before asking a provider.
+      const pdf = await this.ports.extract(original).catch(() => undefined); if (!current()) return;
+      if (pdf?.metadata.doi && pdf.metadata.bibliography?.url?.toLowerCase() === prior.bibliography?.url.toLowerCase()) {
+        const completed = completeManualOnlineFirst(prior, pdf);
+        if (completed) {
+          if (JSON.stringify(completed) !== JSON.stringify(prior)) this.ports.apply(id, completed, pdf.pageCount);
+          this.ports.status(id, { state: 'ready', message: '已从 PDF 补全论文信息' }); return;
+        }
+      }
+    }
+    const local: PdfMetadataResult = useSavedCitation ? { metadata: prior, pageCount: original.pageCount || 1, warnings: [] } : await this.ports.extract(original); if (!current()) return;
     if (local.identityConflict) {
       this.ports.status(id, { state: 'partial', message: 'PDF 中存在相互冲突的身份信息，已保留现有信息，请核对' }); return;
     }
-    const prior = storedMetadata(original);
     const hasPrior = Boolean(prior.title || prior.authors || prior.year || prior.venue || prior.doi || prior.bibliography);
     const recovered = hasPrior ? recoverPdfFields(prior, local) : undefined;
     const metadata = hasPrior ? recovered ?? prior : local.metadata;

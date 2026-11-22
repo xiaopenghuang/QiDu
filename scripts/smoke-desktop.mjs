@@ -1,12 +1,27 @@
 import { _electron as electron, expect } from '@playwright/test';
 import electronPath from 'electron';
-import { mkdtemp, mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-const root = await mkdtemp(join(tmpdir(), 'qidu-desktop-'));
-const dataDir = join(root, 'profile'); await mkdir(dataDir);
-const reports = resolve('reports'); await mkdir(reports, { recursive: true });
+import { acquireNativeSlot, alive, delay as pause, errorInfo, makeIsolation, removeIsolation } from './p2-smoke-helpers.mjs';
+
+// Flags carry lead authorization; the shared atomic owner-token slot is the actual lock.
+// No build is invoked. Without both flags, no profile or native process is created.
+const flags = new Set(process.argv.slice(2));
+if (!flags.has('--buildready') || !flags.has('--exclusive-slot')) {
+  console.log(JSON.stringify({ passed: false, status: 'prepared', electronLaunched: false, awaiting: 'lead buildready + exclusive native slot' }));
+  process.exit(0);
+}
+const cwd = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const runId = 'desktop-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + process.pid;
+let slot; let isolation; let bootstrap; let root; let dataDir; let chromiumDir; let pdfPath; let currentLaunch;
+let nativeLaunchUnproven = false; let workflowComplete = false;
+const reports = join(cwd, 'reports'); await mkdir(reports, { recursive: true });
+const errors = []; const consoleErrors = []; const checks = [];
+const report = { runId, passed: false, checks, errors, pageErrors: errors, consoleErrors, launches: [], cleanup: {} };
+const persist = () => writeFile(join(reports, 'desktop-smoke.json'), JSON.stringify(report, null, 2) + '\n');
+let app; let page;
 // Original, generated test PDF: exact byte offsets, three pages and embedded outline.
 function fixturePdf() {
   const objects = [null,
@@ -30,27 +45,131 @@ function fixturePdf() {
   for (const offset of offsets.slice(1)) pdf += String(offset).padStart(10, '0') + ' 00000 n \n';
   pdf += 'trailer\n<< /Size ' + objects.length + ' /Root 1 0 R /Info 12 0 R >>\nstartxref\n' + xref + '\n%%EOF'; return pdf;
 }
-const pdfPath = join(root, 'research-fixture.pdf'); await writeFile(pdfPath, fixturePdf());
-const env = { ...process.env, QIDU_DATA_DIR: dataDir }; delete env.ELECTRON_RUN_AS_NODE;
-let app; const errors = []; const checks = [];
+// MAIN fetch and every Electron session are isolated BEFORE production constructors run.
+// Renderer IPC, PDF worker, text layers and existing test fault injections remain production.
+async function writeLegacyBootstrap(root) {
+  const path = join(root, 'legacy-bootstrap.cjs');
+  const source = [
+    'const { app, session } = require("electron");',
+    'app.setPath("userData", process.env.QIDU_DATA_DIR);',
+    'app.setPath("sessionData", process.env.QIDU_SMOKE_CHROMIUM_DIR);',
+    'const transport = globalThis.__legacyTransport = { calls: [], blocked: [], sessionBlocked: [], sessionsGuarded: 0, installedBeforeProduction: true };',
+    "globalThis.__desktopMetadataCalls = transport.calls;",
+    'globalThis.fetch = async (input, init) => {',
+    ' const url = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url);',
+    ' const method = String(init?.method ?? input?.method ?? "GET").toUpperCase(); const body = init?.body === undefined ? (input?.body == null ? null : "Request body") : String(init.body);',
+    ' transport.calls.push({ url: url.href, method, body, redirect: init?.redirect, credentials: init?.credentials });',
+    ' if (method === "GET" && body === null && url.origin === "https://api.openalex.org" && url.pathname === "/works") return new Response(JSON.stringify({ meta: { count: 0 }, results: [] }), { headers: { "content-type": "application/json" } });',
+    ' if (method === "GET" && body === null && url.origin === "https://api.crossref.org" && (url.pathname === "/works" || url.pathname.startsWith("/works/"))) return new Response(JSON.stringify({ status: "ok", message: { items: [] } }), { headers: { "content-type": "application/json" } });',
+    ' transport.blocked.push({ url: url.href, method, body }); throw new Error("Unexpected network request in generated-fixture smoke: " + url.href);',
+    '};',
+    'const guarded = new WeakSet();',
+    'const network = ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"];',
+    'const guard = value => {',
+    ' if (guarded.has(value)) return; guarded.add(value); transport.sessionsGuarded++;',
+    ' const register = value.webRequest.onBeforeRequest.bind(value.webRequest);',
+    ' const install = (filter, listener) => {',
+    '  if (typeof filter === "function") { listener = filter; filter = undefined; }',
+    '  if (filter === null || listener === null) listener = null;',
+    '  const urls = [...new Set([...(filter?.urls ?? (listener ? ["<all_urls>"] : [])), ...network])];',
+    '  return register({ urls }, (details, callback) => {',
+    '   if (/^(https?|wss?):/i.test(details.url)) { transport.sessionBlocked.push(details.url); callback({ cancel: true }); return; }',
+    '   if (listener) listener(details, callback); else callback({});',
+    '  });',
+    ' };',
+    ' Object.defineProperty(value.webRequest, "onBeforeRequest", { value: install, configurable: false, writable: false });',
+    ' install(null);',
+    '};',
+    'app.on("session-created", guard);',
+    'app.whenReady().then(() => guard(session.defaultSession));',
+    'require(' + JSON.stringify(join(cwd, 'dist', 'main', 'index.cjs')) + ');',
+  ].join('\n') + '\n';
+  await writeFile(path, source, { flag: 'wx' }); return path;
+}
+async function withDeadline(label, milliseconds, action) {
+  const controller = new AbortController(); let timer;
+  try {
+    return await Promise.race([Promise.resolve().then(() => action(controller.signal)), new Promise((_, reject) => {
+      timer = setTimeout(() => { const error = new Error(label + ' exceeded ' + milliseconds + ' ms'); controller.abort(error); reject(error); }, milliseconds);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+function allNativeExited() {
+  return !nativeLaunchUnproven && report.launches.every(entry => Number.isInteger(entry.pid) && entry.pid > 0 && entry.observedPids.includes(entry.pid) && entry.exited && entry.aliveAfterClose?.length === 0 && entry.observedPids.every(pid => !alive(pid)));
+}
+function assertTransportEvidence() {
+  for (const entry of report.launches) {
+    assert.equal(entry.transportCollectedAtCleanup, true, 'Final MAIN/session transport evidence must be collected on every launch');
+    assert.equal(entry.transport?.installedBeforeProduction, true, 'MAIN transport must predate production constructors on every launch');
+    assert.ok(entry.transport.sessionsGuarded >= 1, 'Electron sessions must be guarded before production navigation');
+    assert.deepEqual(entry.transport.blocked, [], 'Unexpected MAIN network requests must fail acceptance');
+    assert.deepEqual(entry.transport.sessionBlocked, [], 'Unexpected session network requests must fail acceptance');
+    assert.ok(entry.transport.calls.every(call => call.method === 'GET' && call.body === null), 'No upload/request body is allowed');
+  }
+}
 async function launch() {
-  app = await electron.launch({ executablePath: electronPath, args: ['.'], cwd: resolve('.'), env, timeout: 60000 });
-  // The production import queue is online by default. Stub main-process fetch on every
-  // launch (including restart), never the renderer bridge or metadata parser.
-  await app.evaluate(() => {
-    globalThis.__desktopMetadataCalls = [];
-    globalThis.fetch = async (input, init) => {
-      const url = new URL(String(input));
-      globalThis.__desktopMetadataCalls.push({ url: url.href, redirect: init?.redirect, credentials: init?.credentials });
-      if (url.origin === 'https://api.openalex.org') return new Response(JSON.stringify({ meta: { count: 0 }, results: [] }), { headers: { 'content-type': 'application/json' } });
-      if (url.origin === 'https://api.crossref.org') return new Response(JSON.stringify({ status: 'ok', message: { items: [] } }), { headers: { 'content-type': 'application/json' } });
-      throw new Error('Unexpected metadata URL: ' + url.href);
-    };
-  });
-  const page = await app.firstWindow(); page.on('pageerror', e => errors.push(e.message));
+  assert.ok(slot && isolation && bootstrap, 'Owned native slot and isolated bootstrap are required');
+  const env = { ...process.env, QIDU_DATA_DIR: dataDir, QIDU_SMOKE_CHROMIUM_DIR: chromiumDir }; delete env.ELECTRON_RUN_AS_NODE;
+  // A rejected launch may already have spawned native processes without returning a handle.
+  // Retain the owned slot and isolation when that launch cannot be observed/proved exited.
+  nativeLaunchUnproven = true;
+  app = await electron.launch({ executablePath: electronPath, args: [bootstrap, '--user-data-dir=' + chromiumDir], cwd, env, timeout: 60000 });
+  const child = app.process();
+  const entry = { pid: child.pid, startedAt: new Date().toISOString(), exited: child.exitCode !== null || child.signalCode !== null, observedPids: Number.isInteger(child.pid) ? [child.pid] : [] };
+  currentLaunch = entry; report.launches.push(entry);
+  child.once('exit', (code, signal) => { entry.exited = true; entry.exitCode = code; entry.signal = signal; });
+  assert.ok(Number.isInteger(child.pid) && child.pid > 0, 'Electron main PID must be observed');
+  nativeLaunchUnproven = false;
+  page = await app.firstWindow();
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   await expect(page.getByRole('button', { name: '导入 PDF', exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => typeof window.qidu?.snapshot)).toBe('function');
-  return page;
+  const native = await app.evaluate(({ app, BrowserWindow }) => {
+    const owner = BrowserWindow.getAllWindows()[0]; const p = owner.webContents.getLastWebPreferences();
+    return { userData: app.getPath('userData'), chromiumData: app.getPath('sessionData'), windowCount: BrowserWindow.getAllWindows().length,
+      preferences: { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration, webSecurity: p.webSecurity },
+      versions: process.versions, pids: app.getAppMetrics().map(metric => metric.pid), transport: globalThis.__legacyTransport };
+  });
+  entry.observedPids = [...new Set([...entry.observedPids, ...native.pids])]; entry.transport = native.transport;
+  assert.equal(resolve(native.userData), resolve(dataDir)); assert.equal(resolve(native.chromiumData), resolve(chromiumDir));
+  assert.equal(native.windowCount, 1); assert.equal(native.transport?.installedBeforeProduction, true); assert.ok(native.transport.sessionsGuarded >= 1);
+  assert.deepEqual(native.preferences, { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true });
+  await persist(); return page;
+}
+async function stopApp(reason) {
+  if (!app) return;
+  const closing = app; const entry = currentLaunch; const child = closing.process();
+  try {
+    await withDeadline('Native release/evidence/destroy/close cleanup', 15000, async signal => {
+      const budget = () => { if (signal.aborted) throw signal.reason; };
+      const collect = async () => {
+        const evidence = await closing.evaluate(({ app }) => ({ pids: app.getAppMetrics().map(metric => metric.pid),
+          transport: globalThis.__legacyTransport, ipcCalls: globalThis.__p2Reader?.ipcCalls ?? [] }));
+        entry.observedPids = [...new Set([...entry.observedPids, ...evidence.pids])];
+        entry.transport = evidence.transport; entry.transportCollectedAtCleanup = true;
+        entry.metadataCalls = evidence.transport?.calls ?? []; entry.ipcCalls = evidence.ipcCalls;
+      };
+      budget(); await collect(); budget();
+      await closing.evaluate(() => globalThis.__qiduRelease?.());
+      budget(); await collect(); budget();
+      await closing.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(win => win.destroy())); budget();
+      await closing.close(); budget();
+      while (!entry.exited || entry.observedPids.some(alive)) { budget(); await pause(100); }
+    });
+    entry.cleanupCompleted = true;
+  } catch (error) {
+    entry.closeError = errorInfo(error); entry.cleanupCompleted = false;
+    // Kill only the returned, owned main child. Never kill by name or touch another run.
+    try { if (child.exitCode === null && child.signalCode === null) child.kill(); } catch (killError) { entry.killError = errorInfo(killError); }
+    const until = Date.now() + 3000;
+    while (Date.now() < until && (!entry.exited || entry.observedPids.some(alive))) await pause(100);
+  } finally { app = undefined; page = undefined; }
+  entry.aliveAfterClose = entry.observedPids.filter(alive); entry.closeReason = reason; entry.closedAt = new Date().toISOString();
+  await persist();
+  assert.deepEqual(entry.aliveAfterClose, [], 'All observed native PIDs, including the owned main child, must be proven exited');
+  assert.equal(entry.exited, true, 'The owned Electron child exit must be collected');
+  assert.equal(entry.cleanupCompleted, true, 'The entire native cleanup must finish within its deadline');
 }
 async function dialogs(openPaths = [], savePath = '') {
   await app.evaluate(({ dialog }, { openPaths, savePath }) => {
@@ -86,8 +205,13 @@ async function failNextIPC(channel) {
     });
   }, channel);
 }
+await persist();
 try {
-  let page = await launch();
+  slot = await acquireNativeSlot(runId); report.cleanup.nativeSlot = { path: slot.path, owner: slot.owner, acquired: true, released: false };
+  isolation = await makeIsolation(runId); ({ root, dataDir, chromiumDir } = isolation); report.isolatedData = root; report.dataDir = dataDir; report.chromiumDir = chromiumDir;
+  pdfPath = join(root, 'research-fixture.pdf'); await writeFile(pdfPath, fixturePdf(), { flag: 'wx' });
+  bootstrap = await writeLegacyBootstrap(root);
+  page = await launch();
   const confirmDialog = async (accept = true) => {
     const dialog = page.locator('.qidu-confirm'); await expect(dialog).toBeVisible();
     await (accept ? dialog.locator('.confirmation-actions button').last() : dialog.getByRole('button', { name: '取消', exact: true })).click();
@@ -161,6 +285,8 @@ try {
   await page.getByLabel('全文检索', { exact: true }).fill('Repeatable evidence'); await page.getByRole('button', { name: '全文搜索', exact: true }).click();
   await expect(page.getByRole('button', { name: '阅读匹配页', exact: true })).toHaveCount(3);
   await page.getByRole('button', { name: '阅读匹配页', exact: true }).nth(1).click();
+  // This legacy suite verifies single-page geometry; continuous mode has dedicated native acceptance.
+  await page.getByRole('combobox', { name: '阅读模式', exact: true }).selectOption('single');
   await expect(page.getByLabel('页码，输入后按回车跳转')).toHaveValue('2');
   await expect(page.getByLabel('PDF内搜索', { exact: true })).toHaveValue('Repeatable evidence');
   await page.getByRole('button', { name: '返回文献库', exact: true }).click();
@@ -204,7 +330,10 @@ try {
   assert.ok(readerArea.width / readerArea.full > .94); assert.ok(readerArea.pdf / readerArea.full > .85);
   await page.screenshot({ path: join(reports, 'reader-focused.png') }); checks.push('independent reader hides library and gives PDF over 85 percent window width');
   await expect(page.getByLabel('页码，输入后按回车跳转')).toHaveValue('2');
-  await page.getByRole('button', { name: '文内搜索', exact: true }).click();
+  // Returning from the library keeps this document's previous full-text search panel.
+  const pdfSearchToggle = page.getByRole('button', { name: '文内搜索', exact: true });
+  if (await pdfSearchToggle.getAttribute('aria-expanded') !== 'true') await pdfSearchToggle.click();
+  await expect(page.getByLabel('PDF内搜索', { exact: true })).toHaveValue('Repeatable evidence');
   await page.getByLabel('PDF内搜索', { exact: true }).fill('reading workflow');
   await page.getByRole('button', { name: '搜索下一处', exact: true }).click();
   await expect(page.locator('.reader-search-mark')).not.toHaveCount(0);
@@ -260,7 +389,9 @@ try {
   await readerNote.fill('Reader-side evidence and questions.'); await expect.poll(blocksUnload).toBe(true);
   await page.getByRole('button', { name: '阅读批注', exact: true }).click(); await page.getByRole('button', { name: '阅读笔记', exact: true }).click();
   await expect(readerNote).toHaveValue('Reader-side evidence and questions.'); await page.evaluate(() => { window.confirm = () => false; });
-  await page.getByRole('button', { name: '返回文献库', exact: true }).click(); await confirmDialog(false); await expect(page.locator('.qidu-reader')).toBeVisible();
+  await page.getByRole('button', { name: '返回文献库', exact: true }).click(); await expect(page.locator('.qidu-reader')).toBeHidden();
+  await expect(page.locator('.qidu-confirm')).toHaveCount(0); await expect.poll(blocksUnload).toBe(true);
+  await page.getByRole('button', { name: /继续阅读/ }).click(); await expect(page.locator('.qidu-reader')).toBeVisible(); await expect(readerNote).toHaveValue('Reader-side evidence and questions.');
   await failNextIPC('qidu:saveNote'); await notePanel.getByRole('button', { name: '保存笔记', exact: true }).click();
   await expect(notePanel.getByRole('alert')).toContainText('Injected save failure'); await expect(readerNote).toHaveValue('Reader-side evidence and questions.');
   await expect(readerNote).toBeEnabled(); await expect.poll(blocksUnload).toBe(true); assert.equal((await page.evaluate(() => window.qidu.snapshot())).notes.length, 1);
@@ -274,7 +405,7 @@ try {
   await confirmDialog();
   await expect(readerNote).toHaveValue(''); await expect.poll(blocksUnload).toBe(false);
   const readerSavedNotes = await page.evaluate(() => window.qidu.snapshot()); assert.equal(readerSavedNotes.notes.length, 2);
-  checks.push('reader notes save freeze, tab draft retention and cancelled return');
+  checks.push('reader notes save freeze, tab draft retention and non-destructive return');
   await page.getByRole('button', { name: '返回文献库', exact: true }).click();
   await expect.poll(blocksUnload).toBe(false);
   await page.getByRole('tab', { name: '信息', exact: true }).click();
@@ -290,7 +421,7 @@ try {
   await expect.poll(blocksUnload).toBe(true); await page.evaluate(() => { window.confirm = () => true; });
   await libraryNotes.getByRole('button', { name: '取消编辑', exact: true }).click(); await confirmDialog(); await expect.poll(blocksUnload).toBe(false);
   checks.push('cleared existing library note remains a protected unsaved draft');
-  await app.close(); app = undefined; page = await launch(); settings = page.getByRole('dialog', { name: '设置', exact: true });
+  await stopApp('restart-persistence'); page = await launch(); settings = page.getByRole('dialog', { name: '设置', exact: true });
   const reopened = await page.evaluate(() => window.qidu.snapshot()); assert.equal(reopened.papers[0].lastPage, 3); assert.deepEqual(reopened.papers[0].tags, ['methods', 'reading']); assert.equal(reopened.notes.length, 2); assert.equal(reopened.annotations.length, 1); assert.equal(reopened.topicNotes.length, 1); assert.equal(reopened.textIndexes.length, 1);
   await expect(page.locator('#library-details')).toBeHidden(); await page.locator('.paper-select').click();
   await page.getByRole('button', { name: '打开文献', exact: true }).click(); await expect(page.locator('.textLayer span').first()).toBeVisible(); await expect(page.getByLabel('页码，输入后按回车跳转')).toHaveValue('3'); checks.push('restart persistence');
@@ -361,11 +492,13 @@ try {
     await page.keyboard.press('Escape'); await expect(page.locator('#library-details')).toBeHidden(); await expect(page.locator('.paper-row').first()).toBeFocused();
     await page.screenshot({ path: join(reports, 'library-compact-' + width + '.png') });
     await page.getByRole('button', { name: '阅读', exact: true }).first().click();
+    await page.getByRole('combobox', { name: '阅读模式', exact: true }).selectOption('single');
     await expect(page.locator('.reader-page')).toHaveAttribute('aria-busy', 'false');
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const paperWidth = () => page.locator('.reader-page').evaluate(el => el.getBoundingClientRect().width);
     const beforePanel = await paperWidth();
-    await page.getByRole('button', { name: '阅读笔记', exact: true }).click();
+    const notesToggle = page.getByRole('button', { name: '阅读笔记', exact: true });
+    if (await notesToggle.getAttribute('aria-expanded') !== 'true') await notesToggle.click();
     await expect.poll(paperWidth).toBe(beforePanel);
     const narrowNote = page.locator('.reader-notes').getByLabel('论文笔记正文', { exact: true }); await narrowNote.fill('Narrow-screen retained draft');
     await page.getByRole('button', { name: '阅读批注', exact: true }).click(); await page.getByRole('button', { name: '阅读笔记', exact: true }).click();
@@ -374,17 +507,45 @@ try {
     await page.getByRole('button', { name: '阅读笔记', exact: true }).click(); await expect(narrowNote).toHaveValue('Narrow-screen retained draft');
     await page.locator('.reader-notes').getByRole('button', { name: '取消编辑', exact: true }).click();
     await confirmDialog();
-    await page.getByRole('button', { name: '文献目录', exact: true }).click(); await expect(page.locator('.reader-outline')).toBeVisible();
+    const outlineToggle = page.getByRole('button', { name: '文献目录', exact: true });
+    if (await outlineToggle.getAttribute('aria-expanded') !== 'true') await outlineToggle.click();
+    await expect(page.locator('.reader-outline')).toBeVisible();
     await expect.poll(paperWidth).toBe(beforePanel);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: join(reports, 'reader-' + width + '.png') });
     await page.getByRole('button', { name: '返回文献库', exact: true }).click();
   } checks.push('1024 and 800 reader overlay keeps PDF geometry and hidden note drafts');
   assert.deepEqual(errors, []);
-  await writeFile(join(reports, 'desktop-smoke.json'), JSON.stringify({ passed: true, checks, errors, isolatedData: root }, null, 2));
-  console.log(JSON.stringify({ passed: true, checks, isolatedData: root }, null, 2));
+  workflowComplete = true;
 } catch (error) {
-  if (app) { try { const page = await app.firstWindow(); await page.screenshot({ path: join(reports, 'desktop-failure.png') }); console.error(await page.locator('body').innerText()); } catch {} }
-  await writeFile(join(reports, 'desktop-smoke.json'), JSON.stringify({ passed: false, checks, errors, error: String(error.stack ?? error), isolatedData: root }, null, 2));
+  report.error = errorInfo(error);
+  if (page) {
+    try { await withDeadline('Desktop failure diagnostics', 3000, () => Promise.all([
+      page.screenshot({ path: join(reports, 'desktop-failure.png'), timeout: 1500 }).catch(error => { report.diagnosticScreenshotError = errorInfo(error); }),
+      page.locator('body').innerText({ timeout: 1500 }).then(text => writeFile(join(reports, 'desktop-failure-body.txt'), text)).catch(error => { report.diagnosticBodyError = errorInfo(error); }),
+    ])); } catch (diagnosticError) { report.diagnosticError = errorInfo(diagnosticError); }
+  }
   console.error(error); process.exitCode = 1;
-} finally { if (app) { await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy())).catch(() => {}); await app.close(); } }
+} finally {
+  try { await stopApp('final-cleanup'); } catch (error) { report.cleanup.processError = errorInfo(error); }
+  report.cleanup.processesExited = allNativeExited();
+  try { assertTransportEvidence(); report.cleanup.transportVerified = true; }
+  catch (error) { report.cleanup.transportVerified = false; report.cleanup.transportError = errorInfo(error); }
+  if (isolation) {
+    if (report.cleanup.processesExited) {
+      try { report.cleanup.isolation = await removeIsolation(isolation); report.cleanup.isolatedRootRemoved = true; }
+      catch (error) { report.cleanup.isolatedRootRemoved = false; report.cleanup.removeError = errorInfo(error); }
+    } else { report.cleanup.isolatedRootRemoved = false; report.cleanup.isolation = { root: isolation.root, removed: false, retainedForSafety: true, reason: 'All observed native PIDs / launch exit could not be proved' }; }
+  }
+  if (slot) {
+    if (report.cleanup.processesExited) {
+      try { await slot.release(); report.cleanup.nativeSlot.released = true; }
+      catch (error) { report.cleanup.slotError = errorInfo(error); }
+    } else { report.cleanup.nativeSlot.released = false; report.cleanup.nativeSlot.retainedForSafety = true; }
+  }
+  report.finishedAt = new Date().toISOString();
+  report.passed = workflowComplete && checks.length === 32 && errors.length === 0 && consoleErrors.length === 0 && !report.cleanup.processError && report.cleanup.processesExited === true && report.cleanup.transportVerified === true && report.cleanup.isolatedRootRemoved === true && report.cleanup.nativeSlot?.released === true;
+  report.status = report.passed ? 'passed' : 'failed'; await persist();
+  console.log(JSON.stringify({ passed: report.passed, checks, isolatedData: root, errors, consoleErrors, error: report.error, cleanup: report.cleanup }, null, 2));
+  if (!report.passed) process.exitCode = 1;
+}

@@ -45,7 +45,8 @@
   opacity: 0.5;
   box-shadow: none;
 }
-.qidu-reader :is(button, input, textarea, select, [tabindex]):focus-visible {
+/* Text fields use the shared focus style, including fields with a tabindex. */
+.qidu-reader :is(button, [tabindex]):not(input, textarea, select):focus-visible {
   outline: 2px solid var(--reader-pine);
   outline-offset: 3px;
 }
@@ -374,6 +375,20 @@
 .qidu-reader .reader-placeholder p { font-size: 13px; color: var(--reader-muted); margin-top: 10px; overflow-wrap: anywhere; }
 .qidu-reader .reader-error h3 { color: #dc2626; }
 
+.qidu-reader .reader-continuous-page-label { position: absolute; top: -15px; inset-inline-start: 4px; z-index: 3; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--reader-muted); font-size: 10px; line-height: 14px; pointer-events: none; user-select: none; }
+.qidu-reader .reader-continuous-page-deferred { pointer-events: none; }
+.qidu-reader .reader-page-deferred { pointer-events: none; user-select: none; }
+/* Annotation editing and filters stay in the existing reader panel. */
+.qidu-reader .reader-annotation-filters { display: grid; gap: 7px; padding-block: 10px; border-block: 1px solid var(--reader-line); }
+.qidu-reader .reader-annotation-filters > label { font-size: 12px; font-weight: 600; }
+.qidu-reader .reader-annotation-filters input { width: 100%; min-width: 0; }
+.qidu-reader .reader-annotation-filter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.qidu-reader .reader-annotation-filter-row label { display: grid; gap: 3px; font-size: 12px; min-width: 0; }
+.qidu-reader .reader-annotation-filter-row select { width: 100%; min-width: 0; }
+.qidu-reader .reader-annotation-editor { border-color: #93c5fd; }
+.qidu-reader .reader-annotation-conflict { display: grid; gap: 8px; padding: 10px; border: 1px solid #fbbf24; border-radius: 5px; background: #fffbeb; font-size: 12px; overflow-wrap: anywhere; }
+.qidu-reader .reader-annotation-conflict button { justify-self: start; }
+.qidu-reader .reader-annotations { scroll-padding-block: 12px; }
 /* Annotation Creation */
 .qidu-reader .reader-selection {
   margin: 16px 0;

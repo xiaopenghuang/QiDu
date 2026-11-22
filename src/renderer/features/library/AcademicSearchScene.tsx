@@ -4,6 +4,7 @@ import { academicSourceLabels, type AcademicSearchSource, type AcademicSearchPag
 import { searchKeywords } from '../../../shared/search-keywords';
 import { WebAcademicSearchPanel } from './WebAcademicSearchPanel';
 import { AcademicResultCard } from './AcademicResultCard';
+import { createFocusHandoff, nextTabIndex } from './library-a11y';
 
 type SearchTab = 'search' | 'saved' | 'web';
 type SearchMode = 'title' | 'keyword';
@@ -110,21 +111,32 @@ export function AcademicSearchScene({ api, active, disabled, browserVisible = tr
     await api.applySearchResult(paper.id, result.id, paper.updatedAt, result.retrievedAt);
     return '已按确认的来源补全文献书目信息。';
   });
+  const openSource = async (result: AcademicSearchResult) => {
+    const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    let opened = false;
+    await perform('open:' + result.id, async () => {
+      await api.openSearchResult(result.id, result.retrievedAt);
+      if (context.current.active) { setTab('web'); opened = true; }
+      return '已在内置浏览器打开文献来源。';
+    }, false);
+    if (opened) focus.complete(() => context.current.active && context.current.tab === 'web' ? document.getElementById('academic-tab-web') : null);
+    else focus.cancel();
+  };
   const renderResult = (result: AcademicSearchResult, reference?: SavedReference) => <AcademicResultCard key={result.id} result={result} reference={reference}
     keywords={!reference && page?.mode === 'keyword' ? page.keywords : undefined}
     saved={saved.some(item => item.result.id === result.id || (!!result.metadata.doi && item.result.metadata.doi.toLowerCase() === result.metadata.doi.toLowerCase()))}
     papers={papers} disabled={disabled || !!action} canApply={canApply()} action={action}
-    onSave={() => void save(result)} onRemove={reference ? () => void remove(reference) : undefined}
-    onOpen={() => void perform('open:' + result.id, async () => { await api.openSearchResult(result.id, result.retrievedAt); setTab('web'); return '已在内置浏览器打开文献来源。'; }, false)}
+    onSave={() => void save(result)} onRemove={reference ? () => remove(reference) : undefined}
+    onOpen={() => void openSource(result)}
     onImport={() => void importPdf(result)} onApply={paper => void apply(result, paper)} />;
   return <main id="academic-search-scene" className={'academic-search-scene' + (tab === 'web' ? ' academic-search-scene-web' : '')} hidden={!active} aria-labelledby="academic-scene-title">
     <header className="academic-scene-topbar"><h1 id="academic-scene-title">学术搜索</h1>
     <div className="academic-tabs" role="tablist" aria-label="学术搜索方式">{tabs.map((item, index) => <button key={item.id} type="button" id={'academic-tab-' + item.id} role="tab" aria-selected={tab === item.id} aria-controls={'academic-panel-' + item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)} onKeyDown={event => {
-      const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
+      const next = nextTabIndex(index, event.key, tabs.length);
       if (next >= 0) { event.preventDefault(); setTab(tabs[next].id); document.getElementById('academic-tab-' + tabs[next].id)?.focus(); }
     }}>{item.label}{item.id === 'saved' && <span className="academic-tab-count">{saved.length}</span>}</button>)}</div></header>
+    {feedback && <p className={'academic-search-feedback' + (feedback.error ? ' error' : '')} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
     <div className="academic-internal-body" hidden={tab === 'web'}>
-      {feedback && <p className={'academic-search-feedback' + (feedback.error ? ' error' : '')} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
       <section id="academic-panel-search" role="tabpanel" aria-labelledby="academic-tab-search" hidden={tab !== 'search'}>
         <form className="academic-internal-form" onSubmit={event => { event.preventDefault(); void search(query); }}>
           <div className="academic-search-mode"><label htmlFor="academic-internal-mode">检索方式</label><select id="academic-internal-mode" value={mode} onChange={event => changeMode(event.target.value === 'keyword' ? 'keyword' : 'title')}><option value="title">按完整题名</option><option value="keyword">按关键词</option></select><label htmlFor="academic-internal-source">检索来源</label><select id="academic-internal-source" value={source} onChange={event => changeSource(event.target.value === 'crossref' ? 'crossref' : 'openalex')}><option value="openalex">OpenAlex</option><option value="crossref">Crossref</option></select></div>
@@ -141,17 +153,17 @@ export function AcademicSearchScene({ api, active, disabled, browserVisible = tr
         {page && searchState !== 'loading' && searchState !== 'error' && <>
           <div className="academic-results-heading"><h2>检索结果</h2><p role="status">{resultMode === 'title' ? <>本次找到 {page.total.toLocaleString('zh-CN')} 条题名一致的书目</> : <>本次找到 {page.total.toLocaleString('zh-CN')} 条全部关键词匹配的书目</>}</p></div>
           <p className="academic-search-note">“{page.query}” · 已核对 {sourceLabel} 前 {page.checkedCandidates ?? 0} 条候选。{resultMode === 'keyword' && <>匹配词：{page.keywords?.join(' · ')}。来源候选估算 {page.sourceTotal?.toLocaleString('zh-CN') ?? '未知'} 条，不作为匹配数。</>}结果仅覆盖本次候选。</p>
-          {page.items.length ? <div className="academic-results">{page.items.map(item => renderResult(item))}</div> : <div className="academic-state"><h3>{resultMode === 'title' ? '未在本次候选中找到题名一致的书目' : '本次候选没有包含全部关键词的书目'}</h3><p>{resultMode === 'title' ? '请核对完整题名，或前往“网页搜索”使用知网等其他学术来源继续查找。' : '可用空格调整拆词、减少限定词或切换检索来源。未匹配不代表没有相关研究。'}</p><button type="button" onClick={() => { setWebQuery(current => ({ text: page.query, revision: (current?.revision ?? 0) + 1 })); setTab('web'); }}>前往网页搜索</button></div>}
+          {page.items.length ? <div className="academic-results">{page.items.map(item => renderResult(item))}</div> : <div className="academic-state"><h3>{resultMode === 'title' ? '未在本次候选中找到题名一致的书目' : '本次候选没有包含全部关键词的书目'}</h3><p>{resultMode === 'title' ? '请核对完整题名，或前往“网页搜索”使用知网等其他学术来源继续查找。' : '可用空格调整拆词、减少限定词或切换检索来源。未匹配不代表没有相关研究。'}</p><button type="button" onClick={() => { setWebQuery(current => ({ text: page.query, revision: (current?.revision ?? 0) + 1 })); setTab('web'); document.getElementById('academic-tab-web')?.focus(); }}>前往网页搜索</button></div>}
           {resultMode === 'keyword' && page.total > page.pageSize && <nav className="academic-pagination" aria-label="检索结果分页"><button type="button" disabled={page.page <= 1} onClick={() => void search(page.query, page.page - 1, resultMode, resultSource)}>上一页</button><span>第 {page.page} 页 / 共 {Math.ceil(page.total / page.pageSize).toLocaleString('zh-CN')} 页</span><button type="button" disabled={page.page * page.pageSize >= page.total} onClick={() => void search(page.query, page.page + 1, resultMode, resultSource)}>下一页</button></nav>}
         </>}
       </section>
       <section id="academic-panel-saved" role="tabpanel" aria-labelledby="academic-tab-saved" hidden={tab !== 'saved'}>
-        <div className="academic-results-heading"><div><h2>已保存书目</h2><p>本地保存 · {saved.length} 条 · 可离线浏览</p></div><button type="button" disabled={savedState === 'loading' || !!action} onClick={() => void loadSaved()}>刷新书目</button></div>
+        <div className="academic-results-heading"><div><h2 id="academic-saved-heading" tabIndex={-1}>已保存书目</h2><p>本地保存 · {saved.length} 条 · 可离线浏览</p></div><button type="button" disabled={savedState === 'loading' || !!action} onClick={() => void loadSaved()}>刷新书目</button></div>
         <p className="academic-saved-note">这里保存的是书目信息，尚不等于本地 PDF 文献。关联并验证 PDF 后，才能在文献库阅读与批注。</p>
         {savedState === 'loading' && <p role="status">正在读取本地书目…</p>}
         {savedState === 'error' && <div className="academic-state error" role="alert"><p>{savedError}</p><button type="button" onClick={() => void loadSaved()}>重试读取书目</button></div>}
         {!!saved.length && <div className="academic-results">{saved.map(reference => renderResult(reference.result, reference))}</div>}
-        {savedState === 'ready' && !saved.length && <div className="academic-state"><h3>还没有保存的书目</h3><p>检索文献后，点击“保存书目”，将感兴趣的研究留在这里。</p><button type="button" onClick={() => setTab('search')}>开始检索</button></div>}
+        {savedState === 'ready' && !saved.length && <div className="academic-state"><h3>还没有保存的书目</h3><p>检索文献后，点击“保存书目”，将感兴趣的研究留在这里。</p><button type="button" onClick={() => { setTab('search'); document.getElementById('academic-tab-search')?.focus(); }}>开始检索</button></div>}
       </section>
     </div>
     <section id="academic-panel-web" role="tabpanel" aria-labelledby="academic-tab-web" hidden={tab !== 'web'}><WebAcademicSearchPanel api={api} active={active && tab === 'web'} disabled={disabled || !!action} browserVisible={browserVisible} searchHandoff={webQuery} onMutation={onMutation} onReturn={onReturn} /></section>

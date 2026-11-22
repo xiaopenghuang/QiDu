@@ -334,3 +334,47 @@ test('masthead repair cannot replace manual, sourced, or independently populated
   }
 });
 
+
+const cnkiOnlineFirst: BibliographicMetadata = {
+  title: '基于测井数据的煤体结构识别——以西部区块为例', titleSource: 'pdf', authors: '张三，李小四，王小五',
+  doi: '10.1234/online-first', venue: '煤田地质与勘探', year: 2026,
+  bibliography: { type: 'article-journal', authors: [{ literal: '张三' }, { literal: '李小四' }, { literal: '王小五' }],
+    volume: '', issue: '', pages: '', publisher: '', url: 'https://link.cnki.net/urlid/61.1155.P.20261119.1300.001', version: 'published', source: 'pdf' },
+};
+test('explicit PDF retry completes a matching manual CNKI citation while preserving the saved title and author text', async () => {
+  const f = setup({ extract: async () => ({ metadata: cnkiOnlineFirst, pageCount: 17, warnings: [], documentKind: 'cnki-online-first' }) });
+  Object.assign(f.paper!, { title: '我的名字', titleSource: 'manual', bibliographicTitle: cnkiOnlineFirst.title.replace('——', ' — '), authors: '张三,李小四,等' });
+  f.queue.enqueue('p1', true, false, true); await f.done;
+  assert.equal(f.paper?.title, '我的名字'); assert.equal(f.paper?.titleSource, 'manual'); assert.equal(f.paper?.bibliographicTitle, cnkiOnlineFirst.title.replace('——', ' — '));
+  assert.equal(f.paper?.authors, '张三,李小四,等'); assert.equal(f.paper?.year, 2026); assert.equal(f.paper?.venue, cnkiOnlineFirst.venue); assert.equal(f.paper?.doi, cnkiOnlineFirst.doi);
+  assert.deepEqual(f.paper?.bibliography?.authors, cnkiOnlineFirst.bibliography?.authors); assert.equal(f.queries.length, 0); f.queue.stop();
+});
+test('a manual CNKI citation with conflicting fields is left intact by a PDF retry', async () => {
+  for (const patch of [{ authors: '其他作者,等' }, { bibliographicTitle: '用户裁定的其他题名' }, { year: 2024 }, { venue: '其他期刊' }, { doi: '10.1234/manual' }]) {
+    const f = setup({ extract: async () => ({ metadata: cnkiOnlineFirst, pageCount: 17, warnings: [], documentKind: 'cnki-online-first' }) });
+    Object.assign(f.paper!, { titleSource: 'manual', bibliographicTitle: cnkiOnlineFirst.title }, patch);
+    f.queue.enqueue('p1', true, false, true); await f.done;
+    assert.equal(f.applied.length, 0); assert.equal(f.queries.length, 0); f.queue.stop();
+  }
+});
+
+
+test('saving a CNKI online-first citation keeps its pages and link and fills PDF DOI without provider lookup', async () => {
+  const f = setup({ extract: async () => ({ metadata: cnkiOnlineFirst, pageCount: 17, warnings: [], documentKind: 'cnki-online-first' }) });
+  assert.ok(cnkiOnlineFirst.bibliography);
+  Object.assign(f.paper!, { titleSource: 'manual', bibliographicTitle: cnkiOnlineFirst.title, authors: '张三,李小四,等', venue: cnkiOnlineFirst.venue,
+    bibliography: { ...cnkiOnlineFirst.bibliography, source: undefined, pages: '1-16', authors: [] } });
+  f.queue.enqueue('p1', true, true); await f.done;
+  assert.equal(f.paper?.bibliography?.pages, '1-16'); assert.equal(f.paper?.bibliography?.url, cnkiOnlineFirst.bibliography.url);
+  assert.equal(f.paper?.doi, cnkiOnlineFirst.doi); assert.equal(f.paper?.year, 2026); assert.equal(f.paper?.titleSource, 'manual');
+  assert.deepEqual(f.paper?.bibliography?.authors, cnkiOnlineFirst.bibliography.authors); assert.equal(f.queries.length, 0); f.queue.stop();
+});
+test('a different CNKI link does not let a same-title PDF fill the saved citation DOI', async () => {
+  const f = setup({ extract: async () => ({ metadata: cnkiOnlineFirst, pageCount: 17, warnings: [], documentKind: 'cnki-online-first' }) });
+  assert.ok(cnkiOnlineFirst.bibliography);
+  Object.assign(f.paper!, { titleSource: 'manual', bibliographicTitle: cnkiOnlineFirst.title, authors: '张三,李小四,等', venue: cnkiOnlineFirst.venue,
+    bibliography: { ...cnkiOnlineFirst.bibliography, pages: '1-16', url: cnkiOnlineFirst.bibliography.url.replace(/001$/, '002'), authors: [] } });
+  f.queue.enqueue('p1', true, true); await f.done;
+  assert.equal(f.paper?.doi, ''); assert.equal(f.paper?.bibliography?.pages, '1-16');
+  assert.deepEqual(f.queries, [{ doi: '', title: cnkiOnlineFirst.title }]); assert.equal(f.applied.length, 0); f.queue.stop();
+});

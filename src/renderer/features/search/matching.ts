@@ -36,21 +36,31 @@ export function assemblePdfText(items: readonly PdfTextItem[]): { text: string; 
 export function findTextMatches(text: string, query: string, limit = MAX_SEARCH_MATCHES): TextMatch[] {
   if (!query || query.length > MAX_SEARCH_QUERY || limit < 1) return [];
   const source = text.toLowerCase(); const needle = query.toLowerCase();
-  let starts: number[] | undefined; let ends: number[] | undefined;
-  if (source.length !== text.length) {
-    starts = []; ends = []; let offset = 0;
-    for (const char of text) {
-      const folded = char.toLowerCase();
-      for (let i = 0; i < folded.length; i++) { starts.push(offset); ends.push(offset + char.length); }
-      offset += char.length;
+  // Walk source code points only when an actual hit needs expansion mapping. Misses
+  // allocate no per-character arrays; a first hit does not scan the rest of the page.
+  let sourceOffset = 0; let foldedOffset = 0; let previousCodePoint = -1; let previousFoldedLength = 0;
+  const mapOffset = (offset: number, end: boolean): number => {
+    while (sourceOffset < text.length) {
+      const codePoint = text.codePointAt(sourceOffset)!;
+      const sourceLength = codePoint > 0xffff ? 2 : 1;
+      // A one-entry cache keeps repeated Unicode text allocation-free while retaining
+      // general Unicode semantics, rather than hard-coding a list of expanding letters.
+      if (codePoint !== previousCodePoint) {
+        previousFoldedLength = codePoint < 128 ? 1 : String.fromCodePoint(codePoint).toLowerCase().length;
+        previousCodePoint = codePoint;
+      }
+      const foldedLength = previousFoldedLength;
+      if (offset < foldedOffset + foldedLength) return sourceOffset + (end ? sourceLength : 0);
+      sourceOffset += sourceLength; foldedOffset += foldedLength;
     }
-  }
+    return text.length;
+  };
   const result: TextMatch[] = []; let from = 0;
   while (result.length < Math.min(MAX_SEARCH_MATCHES, Math.trunc(limit))) {
     const start = source.indexOf(needle, from);
     if (start < 0) break;
     const end = start + needle.length;
-    result.push({ start: starts?.[start] ?? start, end: ends?.[end - 1] ?? end });
+    result.push(source.length === text.length ? { start, end } : { start: mapOffset(start, false), end: mapOffset(end - 1, true) });
     from = end;
   }
   return result;

@@ -17,7 +17,7 @@ Electron userData/library：SQLite 数据库与按哈希保存的 objects/ 原�
 ## 前后端职责与独立阅读场景
 
 - [App](<../src/renderer/App.tsx>) 只负责组装桌面适配器并注入 QiduAPI。界面组件不访问 window.qidu；[LibraryWorkspace](<../src/renderer/features/library/LibraryWorkspace.tsx>) 负责文献库、学术搜索与阅读场景切换；[AcademicSearchScene](<../src/renderer/features/library/AcademicSearchScene.tsx>) 提供应用内检索、已保存书目与网页搜索标签：结果详情/分页、书目保存、本地 PDF 关联及已有文献差异确认通过窄 API 调用主进程；五个网页入口通过受控 API 驱动主进程独立 WebContentsView；renderer 仅显示工具栏并提供网页区域坐标，远程网页不获得本地 QiduAPI。库与搜索切换时保留挂载状态，隐藏库使用 hidden/inert 隔离焦点，草稿退出保护继续生效，[LibraryEditors](<../src/renderer/features/library/LibraryEditors.tsx>)/[LibraryControls](<../src/renderer/features/library/LibraryControls.tsx>) 分别负责编辑交互与库控件。
-- [PdfReader](<../src/renderer/features/reader/PdfReader.tsx>) 是独立顶层阅读区，不嵌入文献库列表、元数据侧栏或管理导航。进入阅读后隐藏管理外壳；正文默认适合宽度，目录、文内搜索、笔记与批注按需出现。
+- [ReaderWorkspace](<../src/renderer/features/reader/ReaderWorkspace.tsx>) 管理独立阅读区的最多 8 个文献标签，按 Paper id 去重、按 id+sha256 绑定 [PdfReader](<../src/renderer/features/reader/PdfReader.tsx>) 会话。返回库和切换标签保留每篇页码、缩放、检索及草稿；隐藏会话使用 hidden/inert，暂停页面画布和快捷键响应。仅活动文献挂载 PdfPage；关闭才销毁文档任务和 worker。关闭草稿需确认，保存锁覆盖切换/关闭/返回；关闭或返回先等待页码写入与快照刷新，再销毁会话或切换场景，刷新失败保留标签和草稿。已保存笔记的干净编辑器随快照同步，脏稿保留；更新已有笔记前读取已存正文核对基线，变更或删除时拒绝覆盖并提供载入版本/另存入口。此核对沿用两次 IPC，不构成跨窗口的原子比较写入。恢复备份、移入回收站先通过阅读会话 guard。原文身份变化时旧草稿停写，不绑定到替代 PDF。进入阅读后隐藏管理外壳，目录、笔记与批注按需出现；阅读会话不新增数据库表、IPC 或磁盘权限。
 - [desktop-api](<../src/renderer/services/desktop-api.ts>) 是 renderer 的传输适配器，逐方法转发共享契约；main 仍独占文件和 SQLite，preload 仍提供受控 IPC。未来替换另一适配器需单独设计文件选择、网络鉴权和部署。
 - 当前是前后端代码/职责分离与阅读界面独立，保持一个离线桌面安装，不新增 HTTP 服务。详见 [ADR 0002](<adr/0002-frontend-reader-separation.md>)。
 
@@ -36,4 +36,4 @@ Electron userData/library：SQLite 数据库与按哈希保存的 objects/ 原�
 
 ## 边界与演进
 
-先模块化单应用，不拆微服务/插件平台。LibraryService 无 Electron 依赖，可在临时目录做自动化数据测试。全文索引采用按原文哈希/页号保存的 SQLite 文本页，literal 大小写无关检索返回页码与上下文（最多 200 页命中）；当前不是 FTS 排名或分词检索。显式批量索引依次解析活动 PDF，可在文献之间取消；每文献最多 10,000 页、每页 1,000,000 字符、总量 32,000,000 字符。PDF 内搜索复用当前文档提取结果，Range 高亮是临时视觉层，不写入永久批注。引文格式、元数据提供器与 AI 后续在明确定义服务边界扩展，不在阅读组件内调用网络/模型。P1.1 采用单文档逐页渲染降低内存；滚动虚拟页/多标签在后续专业阅读里程碑实现。
+先模块化单应用，不拆微服务/插件平台。LibraryService 无 Electron 依赖，可在临时目录做自动化数据测试。全文索引采用按原文哈希/页号保存的 SQLite 文本页，literal 大小写无关检索返回页码与上下文（最多 200 页命中）；当前不是 FTS 排名或分词检索。显式批量索引依次解析活动 PDF，可在文献之间取消；每文献最多 10,000 页、每页 1,000,000 字符、总量 32,000,000 字符。PDF 内搜索复用当前文档提取结果，Range 高亮是临时视觉层，不写入永久批注。引文格式、元数据提供器与 AI 后续在明确定义服务边界扩展，不在阅读组件内调用网络/模型。P2.1 增加最多 8 个保留会话的阅读标签，仅活动文献绘制单页画布；滚动虚拟页仍待后续专业阅读里程碑。

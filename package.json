@@ -10,7 +10,7 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts src/renderer/features/reader/*.test.ts src/renderer/features/search/*.test.ts",
+    "test": "tsx --test tests/*.test.ts src/renderer/features/reader/*.test.ts src/renderer/features/search/*.test.ts && npm run test:release",
     "build": "node scripts/build.mjs",
     "start": "node scripts/start.mjs",
     "dev": "npm run build && node scripts/start.mjs",
@@ -21,9 +21,15 @@
     "test:preprint-metadata": "node scripts/smoke-preprint-metadata.mjs",
     "test:arxiv-metadata": "node scripts/smoke-arxiv-metadata.mjs",
     "test:p1-research": "node scripts/smoke-p1-research.mjs",
-    "test:p1-daily": "node scripts/smoke-p1-daily.mjs"
+    "test:p1-daily": "node scripts/smoke-p1-daily.mjs",
+    "test:p2": "node scripts/smoke-p2-professional.mjs",
+    "test:release": "node --test tests/release-helpers.test.mjs",
+    "package:win": "node scripts/package-windows.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
+    "verify:release:app": "node scripts/verify-release-app.mjs"
   },
   "dependencies": {
+    "citeproc": "2.4.63",
     "electron": "45.3.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

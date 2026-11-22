@@ -154,7 +154,7 @@ function pmlrMetadata(html: string, url: string, candidate: BibliographicMetadat
   const doi = /^10\.48550\/arxiv\./i.test(publishedDoi) ? '' : publishedDoi;
   return { title, authors: names.map(author => author.literal).join('; ').slice(0, 1000), year: publishedYear, venue, doi, titleSource: 'pmlr', bibliography: { type: 'paper-conference', authors, volume: text(volume, 100), issue: '', pages: text(pages, 100), publisher: one('citation_publisher') || bibText(bib.get('publisher')), url, version: 'published', source: 'pmlr', sourceUrl: url, retrievedAt: new Date().toISOString() } };
 }
-async function lookupOpenAlex(title: string, fetchImpl: CrossrefFetch): Promise<MetadataLookup> {
+export async function lookupOpenAlex(title: string, fetchImpl: CrossrefFetch): Promise<MetadataLookup> {
   const url = new URL('/works', 'https://api.openalex.org'); url.searchParams.set('search.title', title); url.searchParams.set('per-page', String(MAX_RESULTS));
   url.searchParams.set('select', 'id,title,doi,type,publication_year,authorships,biblio,primary_location,locations');
   let payload: unknown; const raw = await request(url, 'OpenAlex', false, fetchImpl);

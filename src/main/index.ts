@@ -10,17 +10,21 @@ import { ResearchService } from './research';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
-import type { AnnotationInput, ImportOptions, MetadataQuery, PaperPatch, TextPage } from '../shared/contracts';
+import type { Annotation, AnnotationBatchInput, AnnotationInput, AnnotationPatch, ImportOptions, MetadataQuery, PaperPatch, TextPage } from '../shared/contracts';
 import { extractPdfMetadata } from './metadata';
 import { AutomaticMetadataQueue } from './automatic-metadata';
-import { lookupBibliographicMetadata } from './metadata-sources';
+import { MetadataProviderService, validateMetadataProviderOptions } from './metadata-provider';
+import { formatCslBibliography, validateCitationExportOptions } from './csl-export';
+import { selectCitationPapers } from './citation-selection';
+import { assertCitationPreviewCurrent } from './citation-preview';
 import { validateBibliographicDetails, validateTitleSource } from './bibliography';
-import { resolveMetadataQuery } from './metadata-query-policy';
+import { resolveMetadataQuery, resolveMetadataProviderQuery } from './metadata-query-policy';
 
 // An explicit isolated directory is reserved for desktop tests / portable development.
 if (process.env.QIDU_DATA_DIR) app.setPath('userData', process.env.QIDU_DATA_DIR);
 let library: LibraryService;
 let metadataQueue: AutomaticMetadataQueue;
+let metadataProviders: MetadataProviderService;
 let window: BrowserWindow | null = null;
 let embeddedBrowser: EmbeddedAcademicBrowser | null = null;
 function browser(): EmbeddedAcademicBrowser {
@@ -168,13 +172,20 @@ function registerIPC() {
   handle('cancelImport', batchId => importBatch.cancel(id(batchId)));
   mutate('refreshMetadata', (paperId, useSavedCitation) => {
     if (useSavedCitation !== undefined && typeof useSavedCitation !== 'boolean') throw new Error('引用更新选项无效');
-    metadataQueue.enqueue(id(paperId), true, useSavedCitation === true);
+    metadataQueue.enqueue(id(paperId), true, useSavedCitation === true, useSavedCitation === false);
   });
   handle('lookupMetadata', (paperId, value) => fileOperation(async () => {
     const paper = library.snapshot().papers.find(item => item.id === id(paperId)); if (!paper) throw new Error('文献不存在或已移入回收站');
     const query = await resolveMetadataQuery(paper, value === undefined ? undefined : metadataQuery(value), async () =>
       (await extractPdfMetadata(new Uint8Array(library.readPdf(paper.id)), paper.filename)).metadata);
-    return lookupBibliographicMetadata(query);
+    return metadataProviders.lookup(query);
+  }));
+  handle('lookupMetadataWithProvider', (paperId, value, settings) => fileOperation(async () => {
+    const options = validateMetadataProviderOptions(settings);
+    const paper = library.snapshot().papers.find(item => item.id === id(paperId)); if (!paper) throw new Error('文献不存在或已移入回收站');
+    const query = await resolveMetadataProviderQuery(paper, value === undefined ? undefined : metadataQuery(value), async () =>
+      (await extractPdfMetadata(new Uint8Array(library.readPdf(paper.id)), paper.filename)).metadata, options.provider);
+    return metadataProviders.lookup(query, options);
   }));
   handle('reidentifyMetadata', paperId => fileOperation(async () => {
     const paper = library.snapshot().papers.find(item => item.id === id(paperId)); if (!paper) throw new Error('文献不存在或已移入回收站');
@@ -222,6 +233,10 @@ function registerIPC() {
   mutate('saveNote', (paperId, body, noteId) => library.saveNote(id(paperId), text(body, 1000000), noteId === undefined ? undefined : id(noteId)));
   mutate('deleteNote', noteId => library.deleteNote(id(noteId)));
   mutate('addAnnotation', item => library.addAnnotation(annotation(item)));
+  // LibraryService validates every key, source binding and optimistic snapshot before writes.
+  mutate('addAnnotationBatch', item => library.addAnnotationBatch(object(item) as unknown as AnnotationBatchInput));
+  mutate('updateAnnotation', (annotationId, patch, expected) => library.updateAnnotation(id(annotationId), object(patch) as unknown as AnnotationPatch, object(expected) as unknown as Annotation));
+  mutate('deleteAnnotationChecked', (annotationId, expected) => library.deleteAnnotationChecked(id(annotationId), object(expected) as unknown as Annotation));
   mutate('deleteAnnotation', annotationId => library.deleteAnnotation(id(annotationId)));
   handle('exportLibrary', (format, values) => fileOperation(async () => {
     const selectedIds = values === undefined ? undefined : ids(values);
@@ -230,6 +245,20 @@ function registerIPC() {
     const result = await dialog.showSaveDialog(window!, { title: '导出文献库（请选择新的文件名，不覆盖已有文件）', defaultPath: 'qidu-library.' + ext, filters: [{ name: format, extensions: [ext] }] });
     if (result.canceled || !result.filePath) return false;
     writeExportFile(result.filePath, library.exportText(format, selectedIds), format, join(app.getPath('userData'), 'library')); return true;
+  }));
+  handle('previewCitations', (values, settings) => {
+    const papers = selectCitationPapers(library.snapshot().papers, values);
+    return formatCslBibliography(papers, validateCitationExportOptions(settings));
+  });
+  handle('exportCitations', (values, settings, expected) => fileOperation(async () => {
+    const selectedIds = selectCitationPapers(library.snapshot().papers, values).map(paper => paper.id);
+    const options = validateCitationExportOptions(settings);
+    const current = () => formatCslBibliography(selectCitationPapers(library.snapshot().papers, selectedIds), options);
+    assertCitationPreviewCurrent(expected, current());
+    const result = await dialog.showSaveDialog(window!, { title: '导出已核对的 CSL 引用（不覆盖已有文件）', defaultPath: 'qidu-references.txt', filters: [{ name: 'UTF-8 文本', extensions: ['txt'] }] });
+    if (result.canceled || !result.filePath) return false;
+    const bibliography = current(); assertCitationPreviewCurrent(expected, bibliography);
+    writeExportFile(result.filePath, bibliography.text, 'text', join(app.getPath('userData'), 'library')); return true;
   }));
   handle('backup', () => fileOperation(async () => {
     const result = await dialog.showOpenDialog(window!, { title: '选择备份存放位置（将新建备份文件夹）', properties: ['openDirectory', 'createDirectory'] });
@@ -244,7 +273,7 @@ function registerIPC() {
     if (result.canceled) return false;
     const confirm = await dialog.showMessageBox(window!, { type: 'warning', title: '恢复文献库', message: '恢复将替换当前文献库，不会合并。', detail: '先校验备份与 PDF；当前库会自动保留一份恢复前备份。', buttons: ['取消', '恢复'], defaultId: 0, cancelId: 0 });
     if (confirm.response !== 1) return false;
-    metadataQueue.reset(); research.resetAutomatic();
+    metadataQueue.reset(); metadataProviders.reset(); research.resetAutomatic();
     try { library.restore(result.filePaths[0]); } finally { resumeMetadata(); }
     return true;
   }));
@@ -275,6 +304,7 @@ else {
   app.whenReady().then(() => {
     try {
       library = new LibraryService(join(app.getPath('userData'), 'library'));
+      metadataProviders = new MetadataProviderService(join(app.getPath('userData'), 'metadata-provider-cache.sqlite'));
       academicSearch = new AcademicSearchService();
       searchWorkflow = new AcademicSearchWorkflow(library);
       research = new ResearchService(app.getPath('userData'), {
@@ -294,7 +324,7 @@ else {
       metadataQueue = new AutomaticMetadataQueue({
         paper: paperId => library.snapshot().papers.find(paper => paper.id === paperId),
         extract: paper => extractPdfMetadata(new Uint8Array(library.readPdf(paper.id)), paper.filename),
-        lookup: query => lookupBibliographicMetadata(query),
+        lookup: query => metadataProviders.lookup(query),
         apply: (paperId, metadata, pages) => library.applyAutomaticMetadata(paperId, metadata, pages),
         status: (paperId, status) => {
           const online = status.online ?? library.snapshot().papers.find(paper => paper.id === paperId)?.metadataStatus?.online;
@@ -314,5 +344,5 @@ else {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0 && library) createWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   // before-quit can still be cancelled by a dirty renderer's beforeunload handler.
-  app.on('will-quit', () => { metadataQueue?.stop(); academicSearch?.close(); research?.close(); library?.close(); });
+  app.on('will-quit', () => { metadataQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); library?.close(); });
 }
