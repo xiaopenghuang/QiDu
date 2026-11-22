@@ -332,6 +332,7 @@ async function draftComment(id, text) {
     element.closest('.textLayer').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     document.dispatchEvent(new Event('selectionchange'));
   });
+  await showComments(id);
   await expect(comment(id)).toBeVisible(); await comment(id).fill(text);
 }
 async function setSearch(id, term) {

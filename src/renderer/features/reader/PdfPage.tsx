@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { TextLayer, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from 'pdfjs-dist';
-import type { Annotation } from '../../../shared/contracts';
+import type { Annotation, AnnotationRect } from '../../../shared/contracts';
+import { annotationStyle } from './annotation-edit';
 import { fitScale } from './geometry';
 import { getCanvasBackingSize } from './reader-performance';
 import { captureAnnotationSelection, type TextSelection } from './annotation-selection';
+import { hitTestPageAnnotation, normalizeAreaRect, type ReaderRotation, type ReaderTool } from './reader-preferences';
+import { registerTextLayerSelection } from './text-layer-selection';
 export type { TextSelection } from './annotation-selection';
 import type { TextMatch } from '../search/matching';
 import { measureSearchHighlights, type SearchHighlight, type SearchTextLayer } from './search-highlights';
@@ -11,6 +14,8 @@ import { measureSearchHighlights, type SearchHighlight, type SearchTextLayer } f
 export type ZoomMode = 'width' | 'page' | number;
 interface PageProps {
   document: PDFDocumentProxy; page: number; zoom: ZoomMode; available: { width: number; height: number };
+  rotation?: ReaderRotation;
+  tool?: ReaderTool;
   annotations: readonly Annotation[]; selectedId: string | null;
   annotationNavigationNonce?: number;
   aggregateSelection?: boolean;
@@ -21,9 +26,13 @@ interface PageProps {
   onSelection(selection: TextSelection | null): void; onRendered(scale: number): void;
   onPageSize?(size: { width: number; height: number }): void;
   onNavigateToMarker?(marker: HTMLElement, kind: 'annotation' | 'search'): void;
+  onAnnotationClick?(annotation: Annotation, point: { x: number; y: number }): void;
+  onAnnotationContextMenu?(annotation: Annotation, point: { x: number; y: number }): void;
+  onPageContextMenu?(page: number, point: { x: number; y: number }): void;
+  onAreaSelection?(page: number, rect: AnnotationRect, point: { x: number; y: number }): void;
 }
 
-export default function PdfPage({ document: pdf, page: pageNumber, zoom, available, annotations, selectedId, annotationNavigationNonce, searchMatches, activeSearchIndex, searchNavigationNonce, onSelection, onRendered, onPageSize, onNavigateToMarker, aggregateSelection = false, onSelectionError, renderCanvas = true, retainText = true }: PageProps) {
+export default function PdfPage({ document: pdf, page: pageNumber, zoom, available, rotation = 0, tool = 'select', annotations, selectedId, annotationNavigationNonce, searchMatches, activeSearchIndex, searchNavigationNonce, onSelection, onRendered, onPageSize, onNavigateToMarker, onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, aggregateSelection = false, onSelectionError, renderCanvas = true, retainText = true }: PageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const textHostRef = useRef<HTMLDivElement>(null);
@@ -37,6 +46,8 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
   const [canvasError, setCanvasError] = useState('');
   const searchableLayer = useRef<SearchTextLayer | null>(null);
   const [searchHighlights, setSearchHighlights] = useState<SearchHighlight[]>([]);
+  const areaDrag = useRef<{ pointerId: number; start: { x: number; y: number } } | null>(null);
+  const [areaPreview, setAreaPreview] = useState<AnnotationRect | null>(null);
   // Numeric zoom and fit-width do not rebuild a live selection when only viewport height changes.
   const fitWidth = typeof zoom === 'number' ? 0 : available.width;
   const fitHeight = zoom === 'page' ? available.height : 0;
@@ -48,10 +59,10 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
       try {
         proxy = await pdf.getPage(pageNumber);
         if (cancelled) return;
-        const base = proxy.getViewport({ scale: 1, rotation: 0 });
+        const base = proxy.getViewport({ scale: 1, rotation });
         onPageSize?.({ width: base.width, height: base.height });
         const scale = typeof zoom === 'number' ? zoom : fitScale(base, { width: fitWidth, height: fitHeight }, zoom);
-        const viewport = proxy.getViewport({ scale, rotation: 0 });
+        const viewport = proxy.getViewport({ scale, rotation });
         const stage = stageRef.current;
         if (!stage) return;
         stage.style.width = viewport.width + 'px'; stage.style.height = viewport.height + 'px';
@@ -69,12 +80,13 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
         try { proxy?.cleanup(); } catch { /* The document can already have been released. */ }
       })();
     };
-  }, [pdf, pageNumber, zoom, fitWidth, fitHeight, onRendered, onPageSize]);
+  }, [pdf, pageNumber, zoom, rotation, fitWidth, fitHeight, onRendered, onPageSize]);
 
   useEffect(() => {
     let cancelled = false;
     let task: TextLayer | undefined;
     let container: HTMLDivElement | undefined;
+    let unregisterSelection: (() => void) | undefined;
     const previous = textBarrier.current;
     textLayerRef.current = null; searchableLayer.current = null; setSearchHighlights([]);
     if (!source || !retainText) return;
@@ -91,6 +103,10 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
         task = new TextLayer({ textContentSource: content, container, viewport: source.viewport });
         await task.render();
         if (cancelled) return;
+        const endOfContent = window.document.createElement('div');
+        endOfContent.className = 'endOfContent';
+        container.append(endOfContent);
+        unregisterSelection = registerTextLayerSelection(container, endOfContent);
         searchableLayer.current = { layer: task, items: content.items.filter(item => 'str' in item) };
         setStatus(hasText ? 'ready' : 'empty');
       } catch (cause) {
@@ -99,7 +115,7 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
     })();
     textBarrier.current = work;
     return () => {
-      cancelled = true; task?.cancel(); container?.remove(); textLayerRef.current = null; searchableLayer.current = null;
+      cancelled = true; unregisterSelection?.(); task?.cancel(); container?.remove(); textLayerRef.current = null; searchableLayer.current = null;
       textBarrier.current = work.then(() => undefined, () => undefined);
     };
   }, [source, retainText]);
@@ -165,15 +181,56 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
   }, [searchNavigationNonce, activeSearchIndex, searchHighlights, onNavigateToMarker]);
 
   function captureSelection() {
-    if (aggregateSelection || status !== 'ready' || !stageRef.current) return;
+    if (aggregateSelection || tool !== 'select' || status !== 'ready' || !stageRef.current) return;
     const captured = captureAnnotationSelection(stageRef.current, window.getSelection());
     if (captured.error) onSelectionError?.(captured.error);
     else if (captured.selection) onSelection(captured.selection);
   }
 
+  function handlePageClick(event: ReactMouseEvent<HTMLDivElement>) {
+    if (tool !== 'select' || !stageRef.current || !onAnnotationClick) return;
+    const native = window.getSelection();
+    if (native && !native.isCollapsed && native.toString().trim()) return;
+    const hit = hitTestPageAnnotation(annotations, event.clientX, event.clientY, stageRef.current.getBoundingClientRect());
+    if (hit) onAnnotationClick(hit, { x: event.clientX, y: event.clientY });
+  }
+
+  function handleContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!stageRef.current) return;
+    const native = window.getSelection();
+    if (native && !native.isCollapsed && native.toString().trim()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const hit = hitTestPageAnnotation(annotations, event.clientX, event.clientY, stageRef.current.getBoundingClientRect());
+    if (hit && onAnnotationContextMenu) onAnnotationContextMenu(hit, { x: event.clientX, y: event.clientY });
+    else onPageContextMenu?.(pageNumber, { x: event.clientX, y: event.clientY });
+  }
+
+  function handleAreaPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (tool !== 'area' || event.button !== 0 || !stageRef.current) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    areaDrag.current = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY } };
+    setAreaPreview(null);
+  }
+  function handleAreaPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = areaDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId || !stageRef.current) return;
+    setAreaPreview(normalizeAreaRect(drag.start, { x: event.clientX, y: event.clientY }, stageRef.current.getBoundingClientRect()));
+  }
+  function handleAreaPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = areaDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId || !stageRef.current) return;
+    areaDrag.current = null;
+    const rect = normalizeAreaRect(drag.start, { x: event.clientX, y: event.clientY }, stageRef.current.getBoundingClientRect());
+    setAreaPreview(null);
+    if (rect) onAreaSelection?.(pageNumber, rect, { x: event.clientX, y: event.clientY });
+  }
+
   return <div className="reader-page-wrap">
     <div className="reader-page" ref={stageRef} role="region" aria-label={'PDF 第 ' + pageNumber + ' 页'} aria-busy={(retainText && status === 'loading') || (renderCanvas && canvasStatus === 'loading')} tabIndex={0}
-      data-pdf-page-rendered={canvasStatus === 'ready' ? '' : undefined} data-pdf-canvas-state={canvasStatus} data-annotation-page={pageNumber} data-annotation-text-state={retainText ? status : 'unloaded'} onPointerUp={captureSelection} onKeyUp={captureSelection}>
+      data-pdf-page-rendered={canvasStatus === 'ready' ? '' : undefined} data-pdf-canvas-state={canvasStatus} data-annotation-page={pageNumber} data-annotation-text-state={retainText ? status : 'unloaded'}
+      onPointerUp={captureSelection} onKeyUp={captureSelection} onClick={handlePageClick} onContextMenu={handleContextMenu}>
       <div className="reader-canvas-host" ref={canvasHostRef} />
       <div className="reader-text-host" ref={textHostRef} />
       {status === 'ready' && <div className="reader-search-layer" aria-hidden="true">
@@ -181,9 +238,16 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
           style={{ left: highlight.rect.x * 100 + '%', top: highlight.rect.y * 100 + '%', width: highlight.rect.width * 100 + '%', height: highlight.rect.height * 100 + '%' }} />)}
       </div>}
       {(status === 'ready' || status === 'empty') && <div className="reader-mark-layer" aria-hidden="true">
-        {annotations.flatMap(annotation => annotation.rects.map((rect, index) => <span key={annotation.id + ':' + index} data-annotation-id={annotation.id}
-          className={'reader-mark reader-mark-' + annotation.color + (selectedId === annotation.id ? ' is-selected' : '')}
-          style={{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.width * 100 + '%', height: rect.height * 100 + '%' } as CSSProperties} />))}
+        {annotations.flatMap(annotation => {
+          const style = annotationStyle(annotation);
+          return annotation.rects.map((rect, index) => <span key={annotation.id + ':' + index} data-annotation-id={annotation.id} data-annotation-style={style}
+            className={'reader-mark reader-mark-' + annotation.color + ' reader-style-' + style + (selectedId === annotation.id ? ' is-selected' : '')}
+            style={{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.width * 100 + '%', height: rect.height * 100 + '%' } as CSSProperties} />);
+        })}
+      </div>}
+      {tool === 'area' && <div className="reader-area-overlay" aria-label={'在第 ' + pageNumber + ' 页拖动框选区域批注'}
+        onPointerDown={handleAreaPointerDown} onPointerMove={handleAreaPointerMove} onPointerUp={handleAreaPointerUp} onPointerCancel={() => { areaDrag.current = null; setAreaPreview(null); }}>
+        {areaPreview && <div className="reader-area-preview" style={{ left: areaPreview.x * 100 + '%', top: areaPreview.y * 100 + '%', width: areaPreview.width * 100 + '%', height: areaPreview.height * 100 + '%' }} />}
       </div>}
     </div>
     {((retainText && status === 'loading') || (renderCanvas && canvasStatus === 'loading')) && <p className="reader-page-status" role="status">正在载入第 {pageNumber} 页…</p>}

@@ -10,16 +10,18 @@ type SearchTab = 'search' | 'saved' | 'web';
 type SearchMode = 'title' | 'keyword';
 interface Props {
   api: QiduAPI; active: boolean; disabled: boolean; browserVisible?: boolean; papers: Paper[]; libraryEpoch: number;
+  externalQuery?: { text: string; nonce: number };
   canApply(): boolean; onReturn(): void;
   onMutation<T>(work: () => Promise<T>): Promise<T>;
 }
 const tabs: { id: SearchTab; label: string }[] = [{ id: 'search', label: '文献检索' }, { id: 'saved', label: '已保存书目' }, { id: 'web', label: '网页搜索' }];
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : '操作未完成，请稍后重试。';
 
-export function AcademicSearchScene({ api, active, disabled, browserVisible = true, papers, libraryEpoch, canApply, onReturn, onMutation }: Props) {
+export function AcademicSearchScene({ api, active, disabled, browserVisible = true, papers, libraryEpoch, externalQuery, canApply, onReturn, onMutation }: Props) {
   const [tab, setTab] = useState<SearchTab>('web');
   const [webQuery, setWebQuery] = useState<{ text: string; revision: number } | undefined>();
   const [query, setQuery] = useState('');
+  const lastExternalNonce = useRef<number | undefined>(undefined);
   const [mode, setMode] = useState<SearchMode>('title');
   const [source, setSource] = useState<AcademicSearchSource>('openalex');
   const [page, setPage] = useState<AcademicSearchPage | null>(null);
@@ -57,6 +59,17 @@ export function AcademicSearchScene({ api, active, disabled, browserVisible = tr
     return () => { sequence.current++; };
   }, [active, tab]);
   useEffect(() => { if (active && context.current.tab === 'search') searchInput.current?.focus(); }, [active]);
+  useEffect(() => {
+    if (!externalQuery || externalQuery.nonce === lastExternalNonce.current) return;
+    const trimmed = externalQuery.text.trim();
+    if (!trimmed) return;
+    lastExternalNonce.current = externalQuery.nonce;
+    setTab('search');
+    setMode(trimmed.split(/\s+/).length <= 4 ? 'keyword' : 'title');
+    setQuery(trimmed);
+    setPage(null); setRequest(null); setSearchError(''); setFeedback(null);
+    requestAnimationFrame(() => searchInput.current?.focus());
+  }, [externalQuery]);
   const changeMode = (nextMode: SearchMode) => {
     sequence.current++;
     setMode(nextMode); setPage(null); setRequest(null); setSearchState('idle'); setSearchError(''); setFeedback(null);

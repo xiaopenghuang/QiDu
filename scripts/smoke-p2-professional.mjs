@@ -170,6 +170,10 @@ async function minimumZoom(id) {
   }
   await expect(select.locator('option:checked')).toHaveText('10%');
 }
+async function openAnnotationsPanel(id) {
+  const toggle = panel(id).getByRole('button', { name: '阅读批注', exact: true });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+}
 async function mouseCrossPage(id) {
   await panel(id).getByLabel('缩放模式', { exact: true }).selectOption('0.5'); await jump(id, 1);
   await textReady(id, 1); await textReady(id, 2);
@@ -183,6 +187,7 @@ async function mouseCrossPage(id) {
   for (const point of [points.start, points.end]) assert.ok(point.y > points.viewport.top && point.y < points.viewport.bottom, 'Native drag endpoints must be in viewport');
   await page.mouse.move(points.start.x, points.start.y); await page.mouse.down();
   try { await page.mouse.move(points.end.x, points.end.y, { steps: 35 }); } finally { await page.mouse.up(); }
+  await openAnnotationsPanel(id);
   await expect(selectionForm(id).getByRole('heading', { name: '第 1–2 页（2 页）的选区', exact: true })).toBeVisible();
   return { ...points, nativeText: await page.evaluate(() => window.getSelection()?.toString()), seededWithRealRange: false };
 }
@@ -323,6 +328,7 @@ if (!flags.has('--buildready') || !flags.has('--exclusive-slot')) {
       assert.ok(mouseBatch.every(item => item.kind === 'comment' && item.color === 'blue' && item.comment === 'Native mouse cross-page persisted comment.'));
       await jump(id, 1); await textReady(id, 1); await textReady(id, 2); await panel(id).locator('.reader-viewport').focus();
       const shiftSeed = await seedRange(id, 1, 2); await page.keyboard.down('Shift'); try { await page.keyboard.press('ArrowRight'); } finally { await page.keyboard.up('Shift'); }
+      await openAnnotationsPanel(id);
       await expect(selectionForm(id).getByRole('heading', { name: '第 1–2 页（2 页）的选区', exact: true })).toBeVisible();
       await selectionForm(id).getByLabel('标注颜色', { exact: true }).selectOption('pink'); await selectionForm(id).getByRole('button', { name: '保存高亮', exact: true }).click(); await expect(selectionForm(id)).toHaveCount(0);
       const shiftBatch = (await snapshot()).annotations.filter(item => !initialIds.includes(item.id) && !mouseBatch.some(saved => saved.id === item.id));
@@ -361,7 +367,7 @@ if (!flags.has('--buildready') || !flags.has('--exclusive-slot')) {
     });
     await check(planned[3], async () => {
       const id = papers[0].id; await jump(id, 1); await textReady(id, 1); await textReady(id, 2); await panel(id).locator('.reader-viewport').focus(); await seedRange(id, 1, 2);
-      await page.keyboard.down('Shift'); await page.keyboard.up('Shift'); await expect(selectionForm(id)).toBeVisible();
+      await page.keyboard.down('Shift'); await page.keyboard.up('Shift'); await openAnnotationsPanel(id); await expect(selectionForm(id)).toBeVisible();
       const draft = 'Failed save draft is not discarded on tab close cancellation.'; await selectionForm(id).getByLabel('评论', { exact: true }).fill(draft);
       const before = (await snapshot()).annotations; await holdExportGate();
       try { await selectionForm(id).getByRole('button', { name: '保存评论', exact: true }).click(); await expect(panel(id).locator('.reader-alert')).toContainText('标注未保存，选区和草稿已保留'); await expect(selectionForm(id).getByLabel('评论', { exact: true })).toHaveValue(draft); assert.deepEqual((await snapshot()).annotations, before); await expect(selectionForm(id).getByRole('button', { name: '保存评论', exact: true })).toBeFocused(); }
@@ -397,6 +403,7 @@ if (!flags.has('--buildready') || !flags.has('--exclusive-slot')) {
         retained = { away, returned: await visibleSlotEvidence(panel(id), fixtures[0].sizes, 0.1), nativeRangeStillNoncollapsed: await page.evaluate(() => !window.getSelection().isCollapsed) }; assert.equal(retained.nativeRangeStillNoncollapsed, true);
       } finally { try { await page.keyboard.up('Shift'); } finally { await wheelSession?.detach(); } }
       retained.inputMethod = 'Native Shift keydown held; trusted CDP vertical mouseWheel uses modifiers:0 (not ordinary physical Shift+wheel)';
+      await openAnnotationsPanel(id);
       await expect(selectionForm(id).getByRole('heading', { name: '第 1–3 页（3 页）的选区', exact: true })).toBeVisible(); await cancelSelection(id); await backToLibrary(id);
       await openReader(papers[2].id); const tinyId = papers[2].id;
       await minimumZoom(tinyId); await jump(tinyId, 1);

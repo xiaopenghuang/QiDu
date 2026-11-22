@@ -1,16 +1,21 @@
 import { useConfirm } from '../library/ConfirmDialog';
 import { canFocus, createFocusHandoff, nextCardTarget, type FocusHandoff } from '../library/library-a11y';
 import { ResizeHandle, usePanelWidth, useWindowWidth } from '../library/ResizablePanel';
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import { type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist';
 import { loadPdfDocument } from '../search/pdf-text';
 import { usePdfSearch } from '../search/use-pdf-search';
 import { MAX_SEARCH_MATCHES, type PdfSearchMatch } from '../search/matching';
 import viewerCss from 'pdfjs-dist/web/pdf_viewer.css?inline';
-import type { Annotation, Note, PdfReaderProps } from '../../../shared/contracts';
+import type { Annotation, AnnotationRect, AnnotationStyle, Note, PdfReaderProps } from '../../../shared/contracts';
 import { annotationFragments, annotationPageLabel, annotationSelectionError, sameAnnotationSelection, saveAnnotationSelection } from './annotation-selection';
-import { annotationEditConflict, annotationEditConflictMessage, applyAnnotationEditResult, createAnnotationEditDraft, filterAnnotations, hasAnnotationEditChanges, sameAnnotation, saveAnnotationEdit, type AnnotationEditDraft, type AnnotationFilters } from './annotation-edit';
+import { annotationEditConflict, annotationEditConflictMessage, annotationStyle, applyAnnotationEditResult, createAnnotationEditDraft, filterAnnotations, hasAnnotationEditChanges, sameAnnotation, saveAnnotationEdit, type AnnotationEditDraft, type AnnotationFilters } from './annotation-edit';
 import ReaderNotes from './ReaderNotes';
+import { ReaderIcon } from './ReaderIcons';
+import { ReaderAnnotationBubble, ReaderSelectionPopover, type FloatingPoint } from './ReaderSelectionPopover';
+import { ReaderContextMenu, type ReaderContextTarget } from './ReaderContextMenu';
+import { ReaderThumbnails } from './ReaderThumbnails';
+import { ANNOTATION_COLORS, ANNOTATION_STYLE_LABELS, formatNoteExcerpt, formatSelectionCitation, loadAnnotationRibbonOpen, loadReaderTheme, nextRotation, READER_THEMES, saveAnnotationRibbonOpen, saveReaderTheme, type ReaderRotation, type ReaderTheme, type ReaderTool, type ReaderViewMode } from './reader-preferences';
 import { shouldProtectReaderExit, unsavedReaderContent } from './reader-guards';
 import { canSaveNoteDraft, createNoteDraft, hasNoteDraftChanges, type NoteDraft } from './note-draft';
 import { readerNoteAsNew, readerNoteConflict, readerNoteConflictMessage, reconcileReaderNoteDraft, saveReaderNoteDraft } from './reader-note-version';
@@ -34,6 +39,26 @@ function parseOutline(input: unknown, depth = 0): OutlineItem[] {
   });
 }
 function errorText(error: unknown) { return error instanceof Error ? error.message : String(error); }
+function selectionBoundingPoint(): FloatingPoint | null {
+  const native = window.getSelection();
+  if (!native || native.isCollapsed || native.rangeCount === 0) return null;
+  const rect = native.getRangeAt(0).getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return null;
+  return { x: rect.left + rect.width / 2, y: rect.top, bottom: rect.bottom };
+}
+function copyTextToClipboard(value: string): void {
+  if (navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(value).catch(() => {});
+    return;
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = value;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try { document.execCommand('copy'); } finally { textarea.remove(); }
+}
 
 export interface ReaderSessionState { busy: boolean; dirty: boolean }
 export interface ReaderSessionHandle {
@@ -51,6 +76,7 @@ export interface RetainedPdfReaderProps extends PdfReaderProps {
   idPrefix?: string;
   sessionRef?: Ref<ReaderSessionHandle>;
   onSessionStateChange?(state: ReaderSessionState): void;
+  onSearchAcademic?(query: string): void;
 }
 
 /** A keyed session ensures every async completion remains bound to the original paper/hash. */
@@ -58,7 +84,7 @@ export default function PdfReader(props: RetainedPdfReaderProps) {
   return <ReaderSession key={props.paper.id + ':' + props.paper.sha256} {...props} />;
 }
 
-function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jumpToPage, initialSearch, active = true, sessionAvailable = true, workspaceBlocked = false, searchNonce, retainOnReturn = false, idPrefix, sessionRef, onSessionStateChange }: RetainedPdfReaderProps) {
+function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onSearchAcademic, jumpToPage, initialSearch, active = true, sessionAvailable = true, workspaceBlocked = false, searchNonce, retainOnReturn = false, idPrefix, sessionRef, onSessionStateChange }: RetainedPdfReaderProps) {
   const confirmAction = useConfirm();
   const activeRef = useRef(active); activeRef.current = active;
   const availableRef = useRef(sessionAvailable); availableRef.current = sessionAvailable && !workspaceBlocked;
@@ -86,7 +112,12 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
   const [page, setPage] = useState(Math.max(1, paper.lastPage || 1));
   const [pageInput, setPageInput] = useState(String(Math.max(1, paper.lastPage || 1)));
   const [zoom, setZoom] = useState<ZoomMode>('width');
-  const [readingMode, setReadingMode] = useState<'continuous' | 'single'>('continuous');
+  const [readingMode, setReadingMode] = useState<ReaderViewMode>('continuous');
+  const [rotation, setRotation] = useState<ReaderRotation>(0);
+  const [tool, setTool] = useState<ReaderTool>('select');
+  const [theme, setTheme] = useState<ReaderTheme>(() => loadReaderTheme());
+  const [showAnnotationRibbon, setShowAnnotationRibbon] = useState<boolean>(() => loadAnnotationRibbonOpen());
+  const [activeStyle, setActiveStyle] = useState<AnnotationStyle>('highlight');
   const [pageNavigation, setPageNavigation] = useState<{ page: number; nonce: number } | null>(null);
   const navigationNonce = useRef(0);
   // This identity-keyed session outlives active page canvases and keeps page-relative progress.
@@ -95,6 +126,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
   const [outline, setOutline] = useState<OutlineItem[]>([]);
   const [outlineState, setOutlineState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [showOutline, setShowOutline] = useState(false);
+  const [leftPanelTab, setLeftPanelTab] = useState<'outline' | 'thumbnails'>('outline');
   const [rightPanel, setRightPanel] = useState<'annotations' | 'notes' | null>(null);
   const [localNotes, setLocalNotes] = useState(notes);
   const latestNotesRef = useRef(notes);
@@ -108,13 +140,24 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
   const [noteError, setNoteError] = useState('');
   const [available, setAvailable] = useState({ width: 800, height: 800 });
   const [selection, setSelection] = useState<TextSelection | null>(null);
+  const [selectionAnchor, setSelectionAnchor] = useState<FloatingPoint | null>(null);
   const selectionRef = useRef<TextSelection | null>(null);
   const selectionCaptureVersion = useRef(0);
+  const [activeBubble, setActiveBubble] = useState<{ annotationId: string; anchor: FloatingPoint } | null>(null);
+  const [contextMenu, setContextMenu] = useState<ReaderContextTarget | null>(null);
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<number | null>(null);
+  const showToast = useCallback((value: string) => {
+    setToast(value);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => { setToast(''); toastTimer.current = null; }, 2200);
+  }, []);
+  useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); }, []);
   const [annotationDraft, setAnnotationDraft] = useState<AnnotationEditDraft | null>(null);
   const annotationDraftRef = useRef<AnnotationEditDraft | null>(null);
   const annotationEditorRef = useRef<HTMLTextAreaElement>(null);
   const annotationEditTrigger = useRef<{ id: string; element: HTMLButtonElement } | null>(null);
-  const [annotationFilters, setAnnotationFilters] = useState<AnnotationFilters>({ color: 'all', kind: 'all', query: '' });
+  const [annotationFilters, setAnnotationFilters] = useState<AnnotationFilters>({ color: 'all', kind: 'all', style: 'all', query: '' });
   const [comment, setComment] = useState('');
   const [color, setColor] = useState<Annotation['color']>('yellow');
   const [localAnnotations, setLocalAnnotations] = useState(annotations);
@@ -123,11 +166,13 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
   if (receivedAnnotations.current !== annotations) { receivedAnnotations.current = annotations; latestAnnotationsRef.current = annotations; }
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // PdfPage focuses a selected annotation on mount; reactivation keeps tab keyboard focus.
-  useEffect(() => { if (!active) setSelectedId(null); }, [active]);
+  useEffect(() => { if (!active) { setSelectedId(null); setActiveBubble(null); setContextMenu(null); setSelectionAnchor(null); } }, [active]);
   const [sessionBusy, setMutationBusy] = useState(false);
   const mutationBusy = sessionBusy || !sessionAvailable || workspaceBlocked;
   const scrollBlocked = sessionBusy || workspaceBlocked;
   const scrollBlockedRef = useRef(scrollBlocked); scrollBlockedRef.current = scrollBlocked;
+  const panDrag = useRef<{ pointerId: number; x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
+  const [panning, setPanning] = useState(false);
   const annotationFocus = useRef<{ focus: FocusHandoff; target: () => HTMLElement | null; started: boolean } | null>(null);
   function completeAnnotationFocus(focus: FocusHandoff, target: () => HTMLElement | null) {
     annotationFocus.current?.focus.cancel();
@@ -167,7 +212,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
   function isNavigationCurrent(request: number) {
     return mounted.current && activeRef.current && availableRef.current && !mutationLock.current && navigationGate.current!.isCurrent(request);
   }
-  function clearDraft() { selectionCaptureVersion.current++; selectionRef.current = null; setSelection(null); setComment(''); commentRef.current = ''; updateAnnotationDraft(null); }
+  function clearDraft() { selectionCaptureVersion.current++; selectionRef.current = null; setSelection(null); setSelectionAnchor(null); setComment(''); commentRef.current = ''; updateAnnotationDraft(null); }
   const apiRef = useRef(api);
   const changedRef = useRef(onChanged);
   const positionQueue = useRef<ReturnType<typeof createReaderPositionQueue> | null>(null);
@@ -299,13 +344,52 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     submitReaderPosition(page, pdf.numPages);
   }, [page, pdf, paper.id]);
 
+  const dismissPopover = useCallback((keepSelection = false) => {
+    setSelectionAnchor(null);
+    if (!keepSelection && !commentRef.current.trim() && !mutationLock.current) {
+      selectionCaptureVersion.current++;
+      selectionRef.current = null;
+      setSelection(null);
+    }
+  }, []);
+  useEffect(() => {
+    if (!active) return;
+    const viewport = viewportRef.current;
+    const onScroll = () => {
+      setSelectionAnchor(null);
+      setActiveBubble(null);
+      setContextMenu(null);
+    };
+    const onSelectionChange = () => {
+      if (!selectionRef.current || commentRef.current.trim() || mutationLock.current) return;
+      const native = window.getSelection();
+      if (native && !native.isCollapsed) return;
+      const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (activeEl?.closest('.reader-floating-popover, .reader-side-panel, .reader-context-menu')) return;
+      selectionCaptureVersion.current++;
+      selectionRef.current = null;
+      setSelection(null);
+      setSelectionAnchor(null);
+    };
+    viewport?.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      viewport?.removeEventListener('scroll', onScroll);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, [active]);
+
   const captureSelection = useCallback(async (value: TextSelection | null) => {
-    if (sameAnnotationSelection(value, selectionRef.current)) return;
+    if (sameAnnotationSelection(value, selectionRef.current)) {
+      if (value) setSelectionAnchor(selectionBoundingPoint());
+      return;
+    }
+    const anchorPoint = value ? selectionBoundingPoint() : null;
     const version = ++selectionCaptureVersion.current;
     const request = navigationGate.current!.begin();
     if (request === null || !await canDiscardDraft() || version !== selectionCaptureVersion.current || !isNavigationCurrent(request)) return;
-    clearDraft(); selectionRef.current = value; setSelection(value);
-    if (value) { setRightPanel('annotations'); setActionError(''); setMessage(''); }
+    clearDraft(); selectionRef.current = value; setSelection(value); setSelectionAnchor(anchorPoint); setActiveBubble(null); setContextMenu(null);
+    if (value) { setActionError(''); setMessage(''); }
   }, [canDiscardDraft]);
   const selectionError = useCallback((error: string) => { if (activeRef.current && availableRef.current && !mutationLock.current) setActionError(error); }, []);
   const onRendered = useCallback((scale: number) => { setRenderedScale(scale); }, []);
@@ -313,20 +397,30 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     if (scrollBlockedRef.current) return;
     setPage(current => current === value ? current : value);
     setSearchTarget(current => current && current.match.page !== value ? null : current);
+    setActiveBubble(null); setContextMenu(null);
   }, []);
   function navigatePage(nextPage: number) {
     navigationGate.current!.invalidate();
     readingAnchor.current = { page: nextPage, progress: 0, gapOffset: 0 };
     setPage(nextPage);
     setPageNavigation({ page: nextPage, nonce: ++navigationNonce.current });
-    if (readingMode === 'single') viewportRef.current?.scrollTo({ top: 0, left: 0 });
+    setActiveBubble(null); setContextMenu(null);
+    if (readingMode !== 'continuous') viewportRef.current?.scrollTo({ top: 0, left: 0 });
   }
   useEffect(() => { if (!active) { setPageNavigation(null); setSearchTarget(null); } }, [active]);
   const count = pdf?.numPages ?? Math.max(1, paper.pageCount);
-  const paperAnnotations = localAnnotations.filter(annotation => annotation.paperId === paper.id && annotation.sha256 === paper.sha256);
+  const paperAnnotations = useMemo(() => localAnnotations.filter(annotation => annotation.paperId === paper.id && annotation.sha256 === paper.sha256), [localAnnotations, paper.id, paper.sha256]);
+  const annotationCountsByPage = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const item of paperAnnotations) counts.set(item.page, (counts.get(item.page) ?? 0) + 1);
+    return counts;
+  }, [paperAnnotations]);
   const pageAnnotations = paperAnnotations.filter(annotation => annotation.page === page);
+  const spreadSecondPage = readingMode === 'two-page' && page + 1 <= count ? page + 1 : null;
+  const secondPageAnnotations = spreadSecondPage ? paperAnnotations.filter(annotation => annotation.page === spreadSecondPage) : [];
   const annotationConflict = annotationEditConflict(annotationDraft, latestAnnotationsRef.current);
   const visibleAnnotations = filterAnnotations(paperAnnotations, annotationFilters, annotationDraft?.expected.id);
+  const bubbleAnnotation = activeBubble ? paperAnnotations.find(item => item.id === activeBubble.annotationId) ?? null : null;
   // Focus a newly opened editor, not a preserved editor when its document tab reactivates.
   useEffect(() => { if (annotationDraft && rightPanel === 'annotations' && activeRef.current && availableRef.current) annotationEditorRef.current?.focus({ preventScroll: true }); }, [annotationDraft?.expected.id, rightPanel]);
 
@@ -335,14 +429,16 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     const request = pendingRequest ?? navigationGate.current!.begin();
     if (request === null || !isNavigationCurrent(request)) return;
     const nextPage = clampPage(value, pdf.numPages);
-    if (readingMode === 'single' && nextPage === page && annotationId === null) return;
+    if (readingMode !== 'continuous' && nextPage === page && annotationId === null) return;
     const allowed = await canDiscardDraft();
     if (!isNavigationCurrent(request)) return;
     if (!allowed) { setPageInput(String(page)); return; }
     navigatePage(nextPage); setSelectedId(annotationId); setSearchTarget(null); clearDraft();
   }
+  const pageStep = readingMode === 'two-page' ? 2 : 1;
   // Default marker highlights the first result on the visible page without navigating or discarding drafts.
   const currentSearchMatches = search.matches.filter(match => match.page === page);
+  const secondSearchMatches = spreadSecondPage ? search.matches.filter(match => match.page === spreadSecondPage) : [];
   const visibleSearchMatch = searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.match : currentSearchMatches[0];
   const activeSearchIndex = visibleSearchMatch ? search.matches.findIndex(match => match.page === visibleSearchMatch.page && match.start === visibleSearchMatch.start && match.end === visibleSearchMatch.end) : -1;
   const activePageSearchIndex = visibleSearchMatch ? currentSearchMatches.findIndex(match => match.start === visibleSearchMatch.start && match.end === visibleSearchMatch.end) : -1;
@@ -384,25 +480,32 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     </li>)}</ul>;
   }
 
-  async function saveAnnotation(kind: Annotation['kind']) {
+  async function saveAnnotation(kind: Annotation['kind'], override?: { style?: AnnotationStyle; color?: Annotation['color']; comment?: string }) {
     const selected = selectionRef.current;
     if (!selected || mutationLock.current || !activeRef.current || !availableRef.current || !pdf) return;
     const invalid = annotationSelectionError(selected, pdf.numPages);
     if (invalid) { setActionError(invalid); return; }
-    if (kind === 'comment' && !commentRef.current.trim()) { setActionError('请先填写评论，再保存。'); return; }
+    const effectiveComment = override?.comment !== undefined ? override.comment : commentRef.current;
+    const effectiveColor = override?.color ?? color;
+    const effectiveStyle = override?.style ?? (activeStyle === 'area' ? 'highlight' : activeStyle);
+    if (kind === 'comment' && !effectiveComment.trim()) { setActionError('请先填写评论，再保存。'); return; }
     const request = navigationGate.current!.begin();
     if (request === null) return;
     const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focus = createFocusHandoff(origin); let savedSelection = false;
     if (kind === 'highlight' && (!await canDiscardDraft() || !isNavigationCurrent(request) || selectionRef.current !== selected)) { focus.cancel(); return; }
+    if (override?.color) setColor(override.color);
+    if (override?.style && override.style !== 'area') setActiveStyle(override.style);
     setSessionBusy(true); setActionError(''); setMessage('');
     try {
-      const saved = await saveAnnotationSelection(apiRef.current, paper.id, paper.sha256, selected, kind, color, commentRef.current, pdf.numPages);
+      const saved = await saveAnnotationSelection(apiRef.current, paper.id, paper.sha256, selected, kind, effectiveColor, effectiveComment, pdf.numPages, effectiveStyle);
       if (mounted.current) {
         const ids = new Set(saved.map(item => item.id));
         updateAnnotations([...latestAnnotationsRef.current.filter(item => !ids.has(item.id)), ...saved]);
-        savedSelection = true; clearDraft(); setSelectedId(saved[0]?.id ?? null);
-        setMessage(annotationPageLabel(selected) + (kind === 'comment' ? '评论' : '高亮') + '已一次保存到本地文献库。');
+        savedSelection = true; clearDraft(); setSelectedId(null);
+        const styleLabel = kind === 'comment' ? '评论' : ANNOTATION_STYLE_LABELS[effectiveStyle];
+        setMessage(annotationPageLabel(selected) + styleLabel + '已一次保存到本地文献库。');
+        showToast('已保存' + styleLabel);
         if (activeRef.current && availableRef.current) window.getSelection()?.removeAllRanges();
       }
       try { await changedRef.current(); } catch (error) { if (mounted.current) setActionError('标注已保存，列表刷新失败：' + errorText(error)); }
@@ -414,6 +517,68 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
       } else { mutationLock.current = false; focus.cancel(); }
     }
   }
+
+  async function saveAreaAnnotation(targetPage: number, rect: AnnotationRect, point: { x: number; y: number }) {
+    if (mutationLock.current || !activeRef.current || !availableRef.current || !pdf) return;
+    setSessionBusy(true); setActionError(''); setMessage('');
+    try {
+      const saved = await apiRef.current.addAnnotation({
+        paperId: paper.id, page: targetPage, kind: 'highlight', style: 'area',
+        quote: '第 ' + targetPage + ' 页区域框选', comment: '', color, rects: [rect],
+      });
+      if (mounted.current) {
+        updateAnnotations([...latestAnnotationsRef.current.filter(item => item.id !== saved.id), saved]);
+        setSelectedId(saved.id);
+        setActiveBubble({ annotationId: saved.id, anchor: point });
+        setMessage('第 ' + targetPage + ' 页区域框选已保存。');
+        showToast('已保存区域框选');
+      }
+      try { await changedRef.current(); } catch (error) { if (mounted.current) setActionError('框选已保存，列表刷新失败：' + errorText(error)); }
+    } catch (error) { if (mounted.current) setActionError('区域框选保存失败：' + errorText(error)); }
+    finally { if (mounted.current) setSessionBusy(false); else mutationLock.current = false; }
+  }
+
+  async function quickUpdateAnnotation(annotation: Annotation, changes: { color?: Annotation['color']; style?: AnnotationStyle }) {
+    if (mutationLock.current || !activeRef.current || !availableRef.current) return;
+    const latest = latestAnnotationsRef.current.find(item => item.id === annotation.id && item.paperId === paper.id && item.sha256 === paper.sha256);
+    if (!latest) { setActionError('原批注已删除。'); setActiveBubble(null); return; }
+    const nextColor = changes.color ?? latest.color;
+    const nextStyle = changes.style ?? annotationStyle(latest);
+    if (nextColor === latest.color && nextStyle === annotationStyle(latest)) return;
+    const draft: AnnotationEditDraft = { expected: latest, kind: latest.kind, style: nextStyle, color: nextColor, comment: latest.comment };
+    setSessionBusy(true); setActionError(''); setMessage('');
+    try {
+      const saved = await saveAnnotationEdit(apiRef.current, draft, latestAnnotationsRef.current);
+      if (mounted.current) {
+        updateAnnotations(applyAnnotationEditResult(latestAnnotationsRef.current, draft, saved));
+        showToast('已更新标注');
+      }
+      try { await changedRef.current(); } catch (error) { if (mounted.current) setActionError('更新已保存，列表刷新失败：' + errorText(error)); }
+    } catch (error) {
+      if (mounted.current) setActionError('标注更新失败：' + errorText(error));
+      try { await changedRef.current(); } catch { /* retain error */ }
+    } finally { if (mounted.current) setSessionBusy(false); else mutationLock.current = false; }
+  }
+
+  function appendExcerptToNote(targetPage: number, quote: string) {
+    const excerpt = formatNoteExcerpt(targetPage, quote);
+    const current = noteDraftRef.current;
+    const nextText = current.text.trim() ? current.text.trimEnd() + '\n\n' + excerpt : excerpt;
+    updateNoteDraft({ ...current, text: nextText });
+    setRightPanel('notes');
+    setNoteMessage('已摘录到论文笔记草稿，记得保存。');
+    showToast('已摘录到笔记草稿');
+  }
+
+  function searchTermInPdf(term: string) {
+    const cleaned = term.replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!cleaned) return;
+    setShowSearch(true);
+    search.setQuery(cleaned);
+    setSearchTarget(null);
+    requestAnimationFrame(() => { searchInputRef.current?.focus(); searchInputRef.current?.select(); });
+  }
+
   function annotationReturnTarget(id: string): HTMLElement | null {
     if (!mounted.current || !activeRef.current || !availableRef.current) return null;
     const trigger = annotationEditTrigger.current;
@@ -426,7 +591,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     const latest = latestAnnotationsRef.current.find(item => item.id === annotation.id && item.paperId === paper.id && item.sha256 === paper.sha256);
     if (!latest) { setActionError('原批注已删除，无法开始编辑。'); return; }
     if (trigger && !loadLatest) annotationEditTrigger.current = { id: latest.id, element: trigger };
-    clearDraft(); updateAnnotationDraft(createAnnotationEditDraft(latest)); setRightPanel('annotations'); setSelectedId(latest.id); setActionError(''); setMessage(loadLatest ? '已载入最新已存批注。' : '');
+    clearDraft(); setActiveBubble(null); updateAnnotationDraft(createAnnotationEditDraft(latest)); setRightPanel('annotations'); setSelectedId(latest.id); setActionError(''); setMessage(loadLatest ? '已载入最新已存批注。' : '');
   }
   async function cancelAnnotationEdit() {
     const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -481,10 +646,10 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     if (annotationDraftRef.current?.expected.id === annotation.id && !await canDiscardDraft()) { focus.cancel(); return; }
     if (!await confirmAction({ title: '删除批注？', message: '这条批注将被删除，原始 PDF 不变。', confirmLabel: '删除批注', danger: true }) || !isNavigationCurrent(request)) { focus.cancel(); return; }
     let removed = false;
-    setSessionBusy(true); setActionError('');
+    setSessionBusy(true); setActionError(''); setActiveBubble(null);
     try {
       await apiRef.current.deleteAnnotationChecked(annotation.id, annotation); removed = true;
-      if (mounted.current) { updateAnnotations(latestAnnotationsRef.current.filter(item => item.id !== annotation.id)); if (annotationDraftRef.current?.expected.id === annotation.id) updateAnnotationDraft(null); setSelectedId(current => current === annotation.id ? null : current); setMessage('标注已删除。'); }
+      if (mounted.current) { updateAnnotations(latestAnnotationsRef.current.filter(item => item.id !== annotation.id)); if (annotationDraftRef.current?.expected.id === annotation.id) updateAnnotationDraft(null); setSelectedId(current => current === annotation.id ? null : current); setMessage('标注已删除。'); showToast('标注已删除'); }
       try { await changedRef.current(); } catch (error) { if (mounted.current) setActionError('标注已删除，列表刷新失败：' + errorText(error)); }
     } catch (error) { if (mounted.current) setActionError('删除失败：' + errorText(error)); }
     finally {
@@ -498,12 +663,59 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('input, textarea, select, button, a, [role="separator"], [contenteditable="true"]')) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); goToPage(page + 1); }
-    else if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); goToPage(page - 1); }
+    if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); goToPage(page + pageStep); }
+    else if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); goToPage(page - pageStep); }
     else if (event.key === 'Home') { event.preventDefault(); goToPage(1); }
     else if (event.key === 'End') { event.preventDefault(); goToPage(count); }
-    else if (event.key === 'Escape') { await cancelSelection(); }
+    else if (event.key === 'Escape') { setActiveBubble(null); setContextMenu(null); await cancelSelection(); }
   }
+  function handleViewportPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (tool !== 'hand' || event.button !== 0 || scrollBlocked) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    event.preventDefault();
+    el.setPointerCapture(event.pointerId);
+    panDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, scrollLeft: el.scrollLeft, scrollTop: el.scrollTop };
+    setPanning(true);
+  }
+  function handleViewportPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = panDrag.current;
+    const el = viewportRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || !el) return;
+    el.scrollLeft = drag.scrollLeft - (event.clientX - drag.x);
+    el.scrollTop = drag.scrollTop - (event.clientY - drag.y);
+  }
+  function handleViewportPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (panDrag.current?.pointerId === event.pointerId) { panDrag.current = null; setPanning(false); }
+  }
+  function handleViewportContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
+    const native = window.getSelection();
+    const quote = selectionRef.current ? annotationFragments(selectionRef.current).map(f => f.quote).join('\n') : (native && !native.isCollapsed ? native.toString().trim() : '');
+    if (quote) {
+      event.preventDefault();
+      setActiveBubble(null);
+      setContextMenu({ kind: 'selection', quote, x: event.clientX, y: event.clientY });
+      return;
+    }
+    event.preventDefault();
+    setActiveBubble(null);
+    setContextMenu({ kind: 'page', page, x: event.clientX, y: event.clientY });
+  }
+  function changeTheme(next: ReaderTheme) { setTheme(next); saveReaderTheme(next); }
+  function toggleAnnotationRibbon() {
+    setShowAnnotationRibbon(current => { saveAnnotationRibbonOpen(!current); return !current; });
+  }
+  function openLeftPanel(tab: 'outline' | 'thumbnails') {
+    if (showOutline && leftPanelTab === tab) setShowOutline(false);
+    else { setLeftPanelTab(tab); setShowOutline(true); }
+  }
+  function changeReadingMode(next: ReaderViewMode) {
+    if (mutationLock.current || !availableRef.current) return;
+    setPageNavigation(null); setSearchTarget(null);
+    readingAnchor.current = null;
+    setReadingMode(next);
+  }
+
   function updateNoteDraft(draft: NoteDraft) { noteDraftRef.current = draft; setNoteDraft(draft); publishState(); }
   async function canReplaceNoteDraft() {
     if (mutationLock.current || !availableRef.current) return false;
@@ -586,35 +798,118 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     } finally { if (mounted.current) setSessionBusy(false); else mutationLock.current = false; }
   }
 
-  return <section className="qidu-reader" aria-label={'阅读文献：' + paper.title} onKeyDown={handleKeyboard}>
+  const selectionCombinedQuote = selection ? annotationFragments(selection).map(f => f.quote).join('\n') : '';
+  const twoPageAvailable = { width: Math.max(240, Math.floor((available.width - 28) / 2)), height: available.height };
+
+  return <section className="qidu-reader" data-reader-theme={theme} data-reader-tool={tool} aria-label={'阅读文献：' + paper.title} onKeyDown={handleKeyboard}>
     <style>{scopedViewerCss}</style>
+    <h2 className="reader-sr-only">{paper.title}</h2>
+    <p className="reader-sr-only">{paper.authors || paper.filename}</p>
     <header className="reader-header">
-      <button type="button" disabled={sessionBusy || workspaceBlocked} aria-label="返回文献库" onClick={() => void closeReader()} className="reader-back">返回文献库</button>
-      <div className="reader-heading"><h2 title={paper.title}>{paper.title}</h2><p className="reader-sr-only">{paper.authors || paper.filename}</p></div>
-    <div className="reader-toolbar" role="toolbar" aria-label="阅读工具">
-      <div className="reader-navigation"><button type="button" disabled={mutationBusy || !pdf || page <= 1} aria-label="上一页" onClick={() => goToPage(page - 1)}>上一页</button>
-        <form onSubmit={event => { event.preventDefault(); const next = Number(pageInput); if (Number.isInteger(next) && next >= 1 && next <= count) goToPage(next); else { setPageInput(String(page)); setActionError('请输入 1 到 ' + count + ' 之间的整数页码。'); } }}>
-          <label htmlFor={domId('reader-page-number')}>页码</label><input id={domId('reader-page-number')} type="number" min={1} max={count} value={pageInput} disabled={mutationBusy || !pdf} onChange={event => setPageInput(event.target.value)} aria-label="页码，输入后按回车跳转" /><span> / {count}</span>
-        </form><button type="button" disabled={mutationBusy || !pdf || page >= count} aria-label="下一页" onClick={() => goToPage(page + 1)}>下一页</button></div>
-      <div className="reader-zoom"><button type="button" disabled={mutationBusy || !pdf || renderedScale <= 0.1} aria-label="缩小" onClick={() => { if (mutationLock.current || !availableRef.current) return; setZoom(Math.max(0.1, renderedScale / 1.2)); }}>−</button>
-        <label htmlFor={domId('reader-zoom-select')} className="reader-sr-only">缩放模式</label><select id={domId('reader-zoom-select')} disabled={mutationBusy || !pdf} value={typeof zoom === 'number' ? 'custom' : zoom} onChange={event => { if (mutationLock.current || !availableRef.current) return; const value = event.target.value; setZoom(value === 'width' || value === 'page' ? value : Number(value)); }}>
-          <option value="width">适合宽度</option><option value="page">适合整页</option>{typeof zoom === 'number' && <option value="custom">{Math.round(zoom * 100)}%</option>}
-          {[0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map(value => <option key={value} value={value}>{value * 100}%</option>)}</select>
-        <button type="button" disabled={mutationBusy || !pdf || renderedScale >= 4} aria-label="放大" onClick={() => { if (mutationLock.current || !availableRef.current) return; setZoom(Math.min(4, renderedScale * 1.2)); }}>＋</button></div>
-      <label className="reader-reading-mode"><span className="reader-sr-only">阅读模式</span><select aria-label="阅读模式" value={readingMode} disabled={mutationBusy || !pdf} onChange={event => {
-        if (mutationLock.current || !availableRef.current) return;
-        setPageNavigation(null); setSearchTarget(null);
-        readingAnchor.current = null;
-        setReadingMode(event.target.value === 'single' ? 'single' : 'continuous');
-      }}><option value="continuous">连续滚动</option><option value="single">单页</option></select></label>
-      <div className="reader-view-toggles">
-        <button ref={searchToggleRef} type="button" aria-label="文内搜索" title="文内搜索（Ctrl+F）" aria-expanded={showSearch} aria-controls={domId('reader-search')} onClick={() => { setShowSearch(value => !value); if (showSearch) searchToggleRef.current?.focus(); }}>搜索</button>
-        <button ref={outlineToggleRef} type="button" aria-label="文献目录" aria-expanded={showOutline} aria-controls={domId('reader-outline')} onClick={() => setShowOutline(value => !value)}>目录</button>
-        <button ref={annotationToggleRef} type="button" disabled={mutationBusy} aria-label="阅读批注" aria-expanded={rightPanel === 'annotations'} aria-controls={domId('reader-annotations')} onClick={() => toggleRightPanel('annotations')}>批注 <span className="reader-count">{paperAnnotations.length}</span></button>
-        <button ref={notesToggleRef} type="button" disabled={mutationBusy} aria-label="阅读笔记" aria-expanded={rightPanel === 'notes'} aria-controls={domId('reader-notes')} onClick={() => toggleRightPanel('notes')}>笔记{hasNoteDraftChanges(noteDraft) && <span className="reader-draft-dot" title="笔记有未保存修改" aria-label="有未保存修改" />}</button>
+      <div className="reader-toolbar-left">
+        <button type="button" disabled={sessionBusy || workspaceBlocked} aria-label="返回文献库" title="返回文献库" onClick={() => void closeReader()} className="reader-icon-btn reader-back">
+          <ReaderIcon name="back" size={15} />
+        </button>
+        <button ref={outlineToggleRef} type="button" className={'reader-icon-btn' + (showOutline && leftPanelTab === 'outline' ? ' is-active' : '')} aria-label="文献目录" title="文献目录" aria-expanded={showOutline} aria-controls={domId('reader-outline')} onClick={() => openLeftPanel('outline')}>
+          <ReaderIcon name="outline" size={15} />
+        </button>
+        <button type="button" className={'reader-icon-btn' + (showOutline && leftPanelTab === 'thumbnails' ? ' is-active' : '')} aria-label="页面缩略图" title="页面缩略图" aria-pressed={showOutline && leftPanelTab === 'thumbnails'} onClick={() => openLeftPanel('thumbnails')}>
+          <ReaderIcon name="thumbnails" size={15} />
+        </button>
+        <span className="reader-tb-sep" aria-hidden="true" />
+        <div className="reader-navigation">
+          <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf || page <= 1} aria-label="上一页" title="上一页" onClick={() => goToPage(page - pageStep)}><ReaderIcon name="prev" size={15} /></button>
+          <form onSubmit={event => { event.preventDefault(); const next = Number(pageInput); if (Number.isInteger(next) && next >= 1 && next <= count) goToPage(next); else { setPageInput(String(page)); setActionError('请输入 1 到 ' + count + ' 之间的整数页码。'); } }}>
+            <label htmlFor={domId('reader-page-number')}>页码</label>
+            <input id={domId('reader-page-number')} type="number" min={1} max={count} value={pageInput} disabled={mutationBusy || !pdf} onChange={event => setPageInput(event.target.value)} aria-label="页码，输入后按回车跳转" />
+            <span>/ {count}</span>
+          </form>
+          <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf || page >= count} aria-label="下一页" title="下一页" onClick={() => goToPage(page + pageStep)}><ReaderIcon name="next" size={15} /></button>
+        </div>
+        <span className="reader-tb-sep" aria-hidden="true" />
+        <div className="reader-zoom">
+          <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf || renderedScale <= 0.1} aria-label="缩小" title="缩小" onClick={() => { if (mutationLock.current || !availableRef.current) return; setZoom(Math.max(0.1, renderedScale / 1.2)); }}><ReaderIcon name="minus" size={14} /></button>
+          <label htmlFor={domId('reader-zoom-select')} className="reader-sr-only">缩放模式</label>
+          <select id={domId('reader-zoom-select')} disabled={mutationBusy || !pdf} value={typeof zoom === 'number' ? 'custom' : zoom} onChange={event => { if (mutationLock.current || !availableRef.current) return; const value = event.target.value; setZoom(value === 'width' || value === 'page' ? value : Number(value)); }}>
+            <option value="width">适合宽度</option>
+            <option value="page">适合整页</option>
+            {typeof zoom === 'number' && <option value="custom">{Math.round(zoom * 100)}%</option>}
+            {[0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map(value => <option key={value} value={value}>{value * 100}%</option>)}
+          </select>
+          <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf || renderedScale >= 4} aria-label="放大" title="放大" onClick={() => { if (mutationLock.current || !availableRef.current) return; setZoom(Math.min(4, renderedScale * 1.2)); }}><ReaderIcon name="zoomIn" size={14} /></button>
+        </div>
       </div>
-    </div>
+
+      <div className="reader-toolbar-center" role="toolbar" aria-label="阅读工具">
+        <div className="reader-segmented" role="group" aria-label="交互工具">
+          <button type="button" className={'reader-seg-btn' + (tool === 'select' ? ' is-active' : '')} aria-label="文本选择工具" title="文本选择与标注" aria-pressed={tool === 'select'} onClick={() => setTool('select')}><ReaderIcon name="select" size={14} /></button>
+          <button type="button" className={'reader-seg-btn' + (tool === 'hand' ? ' is-active' : '')} aria-label="抓手拖拽工具" title="抓手拖拽移动页面" aria-pressed={tool === 'hand'} onClick={() => setTool('hand')}><ReaderIcon name="hand" size={14} /></button>
+          <button type="button" className={'reader-seg-btn' + (tool === 'area' ? ' is-active' : '')} aria-label="区域框选批注" title="框选公式、图表区域做批注" aria-pressed={tool === 'area'} onClick={() => setTool('area')}><ReaderIcon name="area" size={14} /></button>
+        </div>
+        <label className="reader-reading-mode">
+          <span className="reader-sr-only">阅读模式</span>
+          <select aria-label="阅读模式" value={readingMode} disabled={mutationBusy || !pdf} onChange={event => {
+            const val = event.target.value;
+            changeReadingMode(val === 'single' || val === 'two-page' ? val : 'continuous');
+          }}>
+            <option value="continuous">连续滚动</option>
+            <option value="single">单页</option>
+            <option value="two-page">双页对开</option>
+          </select>
+        </label>
+        <div className="reader-icon-group">
+          <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf} aria-label="逆时针旋转 90 度" title="逆时针旋转 90°" onClick={() => setRotation(r => nextRotation(r, -90))}><ReaderIcon name="rotateLeft" size={14} /></button>
+          <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf} aria-label="顺时针旋转 90 度" title="顺时针旋转 90°" onClick={() => setRotation(r => nextRotation(r, 90))}><ReaderIcon name="rotateRight" size={14} /></button>
+        </div>
+        <div className="reader-theme-group" role="group" aria-label="阅读背景主题">
+          {READER_THEMES.map(item => (
+            <button key={item.id} type="button" className={'reader-theme-swatch' + (theme === item.id ? ' is-active' : '')} title={'背景：' + item.label} aria-label={'切换背景：' + item.label} aria-pressed={theme === item.id} onClick={() => changeTheme(item.id)}>
+              <span style={{ background: item.swatch }} />
+            </button>
+          ))}
+        </div>
+        <button type="button" className={'reader-ribbon-toggle' + (showAnnotationRibbon ? ' is-active' : '')} aria-label="注释工具栏" aria-expanded={showAnnotationRibbon} title="展开/收起注释样式栏" onClick={toggleAnnotationRibbon}>
+          <ReaderIcon name="highlight" size={14} /><span>注释</span>
+        </button>
+      </div>
+
+      <div className="reader-view-toggles">
+        <button ref={searchToggleRef} type="button" className="reader-toggle-btn" aria-label="文内搜索" title="文内搜索（Ctrl+F）" aria-expanded={showSearch} aria-controls={domId('reader-search')} onClick={() => { setShowSearch(value => !value); if (showSearch) searchToggleRef.current?.focus(); }}>
+          <ReaderIcon name="search" size={14} /><span>搜索</span>
+        </button>
+        <button ref={annotationToggleRef} type="button" className="reader-toggle-btn" disabled={mutationBusy} aria-label="阅读批注" title="批注列表" aria-expanded={rightPanel === 'annotations'} aria-controls={domId('reader-annotations')} onClick={() => toggleRightPanel('annotations')}>
+          <ReaderIcon name="comment" size={14} /><span>批注</span>{paperAnnotations.length > 0 && <span className="reader-count">{paperAnnotations.length}</span>}
+        </button>
+        <button ref={notesToggleRef} type="button" className="reader-toggle-btn" disabled={mutationBusy} aria-label="阅读笔记" title="论文笔记" aria-expanded={rightPanel === 'notes'} aria-controls={domId('reader-notes')} onClick={() => toggleRightPanel('notes')}>
+          <ReaderIcon name="note" size={14} /><span>笔记</span>{hasNoteDraftChanges(noteDraft) && <span className="reader-draft-dot" title="笔记有未保存修改" aria-label="有未保存修改" />}
+        </button>
+      </div>
     </header>
+
+    {showAnnotationRibbon && (
+      <div className="reader-annotation-ribbon" role="toolbar" aria-label="注释样式快捷栏">
+        <div className="reader-ribbon-group" role="group" aria-label="默认标注样式">
+          {(['highlight', 'underline', 'squiggly', 'strikethrough'] as const).map(style => (
+            <button key={style} type="button" className={'reader-ribbon-btn' + (tool === 'select' && activeStyle === style ? ' is-active' : '')} title={'默认样式：' + ANNOTATION_STYLE_LABELS[style]} aria-pressed={tool === 'select' && activeStyle === style} onClick={() => { setTool('select'); setActiveStyle(style); }}>
+              <ReaderIcon name={style} size={14} /><span>{ANNOTATION_STYLE_LABELS[style]}</span>
+            </button>
+          ))}
+          <button type="button" className={'reader-ribbon-btn' + (tool === 'area' ? ' is-active' : '')} title="在页面上拖动框选公式或图表" aria-pressed={tool === 'area'} onClick={() => setTool(current => current === 'area' ? 'select' : 'area')}>
+            <ReaderIcon name="area" size={14} /><span>区域框选</span>
+          </button>
+        </div>
+        <span className="reader-tb-sep" aria-hidden="true" />
+        <div className="reader-ribbon-colors" role="group" aria-label="默认标注颜色">
+          {ANNOTATION_COLORS.map(item => (
+            <button key={item.id} type="button" className={'reader-pop-swatch' + (color === item.id ? ' is-current' : '')} title={'颜色：' + item.label} aria-label={'选择颜色：' + item.label} aria-pressed={color === item.id} onClick={() => setColor(item.id)}>
+              <span style={{ background: item.swatch }} />
+            </button>
+          ))}
+        </div>
+        <span className="reader-ribbon-tip">选中文字即弹浮窗快捷标注 · 点击或右键正文标注可直接改色/换样式</span>
+      </div>
+    )}
+
     {showSearch && <form id={domId('reader-search')} className="reader-search" role="search" aria-label="PDF 内搜索" onSubmit={event => { event.preventDefault(); navigateSearch(1); }}>
       <label htmlFor={domId('reader-search-query')}>PDF 内搜索</label>
       <input ref={searchInputRef} id={domId('reader-search-query')} type="search" aria-label="PDF内搜索" aria-describedby={domId('reader-search-status')} value={search.query} maxLength={1000} disabled={mutationBusy || !pdf} placeholder="搜索中文或英文 · Ctrl+F" onChange={event => { if (mutationLock.current || !availableRef.current) return; search.setQuery(event.target.value); setSearchTarget(null); }} onKeyDown={event => {
@@ -631,29 +926,95 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
     </form>}
     {(actionError || positionError) && <div className="reader-alert" role="alert">{actionError || positionError}<button type="button" aria-label="关闭错误提示" onClick={() => { if (actionError) setActionError(''); else setPositionError(''); }}>关闭</button></div>}
     <div className="reader-body">
-      {showOutline && <div className="reader-outline-shell" style={{ width: outlineWidth.width }}><aside id={domId('reader-outline')} className="reader-outline" aria-label="PDF 目录"><div className="reader-panel-heading"><h3>文献目录</h3><button type="button" aria-label="切换阅读目录宽度" onClick={() => outlineWidth.save(outlineWidth.width < 300 ? outlineWidth.max : 220)}>宽度</button><button type="button" aria-label="关闭文献目录" onClick={() => { setShowOutline(false); outlineToggleRef.current?.focus(); }}>关闭</button></div>
-        {outlineState === 'loading' && <p className="reader-muted">正在读取目录…</p>}{outlineState === 'error' && <p className="reader-muted">目录无法读取，可通过页码浏览。</p>}
-        {outlineState === 'ready' && (outline.length ? renderOutline(outline) : <p className="reader-muted">此文献没有内嵌目录。使用页码或方向键浏览。</p>)}
+      {showOutline && <div className="reader-outline-shell" style={{ width: outlineWidth.width }}><aside id={domId('reader-outline')} className="reader-outline" aria-label="PDF 目录">
+        <div className="reader-panel-heading">
+          <div className="reader-left-tabs" role="group" aria-label="左侧导航视图">
+            <button type="button" aria-pressed={leftPanelTab === 'outline'} onClick={() => setLeftPanelTab('outline')}>目录</button>
+            <button type="button" aria-pressed={leftPanelTab === 'thumbnails'} onClick={() => setLeftPanelTab('thumbnails')}>缩略图</button>
+          </div>
+          <div className="reader-left-actions">
+            <button type="button" aria-label="切换阅读目录宽度" onClick={() => outlineWidth.save(outlineWidth.width < 300 ? outlineWidth.max : 220)}>宽度</button>
+            <button type="button" aria-label="关闭文献目录" onClick={() => { setShowOutline(false); outlineToggleRef.current?.focus(); }}>关闭</button>
+          </div>
+        </div>
+        {leftPanelTab === 'outline' ? (
+          <>
+            {outlineState === 'loading' && <p className="reader-muted">正在读取目录…</p>}
+            {outlineState === 'error' && <p className="reader-muted">目录无法读取，可通过缩略图或页码浏览。</p>}
+            {outlineState === 'ready' && (outline.length ? renderOutline(outline) : <p className="reader-muted">此文献没有内嵌目录。可切换上方“缩略图”或使用页码浏览。</p>)}
+          </>
+        ) : (
+          <ReaderThumbnails document={pdf} currentPage={page} annotationCounts={annotationCountsByPage} rotation={rotation} disabled={mutationBusy} onSelectPage={target => void goToPage(target)} />
+        )}
       </aside><ResizeHandle label="调整阅读目录宽度" controls={domId('reader-outline')} side="left" width={outlineWidth.width} min={outlineWidth.min} max={outlineWidth.max} threshold={100} onResize={outlineWidth.save} onCollapse={() => { setShowOutline(false); outlineToggleRef.current?.focus(); }} disabled={mutationBusy} /></div>}
-      <div className="reader-viewport" ref={viewportRef} inert={scrollBlocked} style={scrollBlocked ? { overflow: 'hidden' } : undefined} tabIndex={0} aria-label="PDF 阅读区域；左右方向键翻页，Home 和 End 跳转首尾页">
+
+      <div
+        className={'reader-viewport' + (tool === 'hand' ? (panning ? ' is-panning' : ' is-hand') : '')}
+        ref={viewportRef}
+        inert={scrollBlocked}
+        style={scrollBlocked ? { overflow: 'hidden' } : undefined}
+        tabIndex={0}
+        aria-label="PDF 阅读区域；左右方向键翻页，Home 和 End 跳转首尾页"
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerUp}
+        onPointerCancel={handleViewportPointerUp}
+        onContextMenu={handleViewportContextMenu}
+      >
         {loadState === 'loading' && <div className="reader-placeholder" role="status"><h3>正在打开文献…</h3><p>原始 PDF 保持不变，标注保存在本地文献库。</p></div>}
         {loadState === 'error' && <div className="reader-placeholder reader-error" role="alert"><h3>无法打开这份 PDF</h3><p>{loadError}</p><p>请检查原文是否完整；加密文献需先提供未加密的阅读副本。</p></div>}
         {active && sessionAvailable && pdf && (readingMode === 'continuous'
-          ? <ContinuousPdfPages document={pdf} viewportRef={viewportRef} readingAnchor={readingAnchor} scrollBlocked={scrollBlocked} page={page} navigation={pageNavigation} zoom={zoom} available={available}
+          ? <ContinuousPdfPages document={pdf} viewportRef={viewportRef} readingAnchor={readingAnchor} scrollBlocked={scrollBlocked} page={page} navigation={pageNavigation} zoom={zoom} rotation={rotation} tool={tool} available={available}
             annotations={paperAnnotations} selectedId={selectedId} searchMatches={search.matches} searchTerm={search.term} searchTarget={searchTarget}
-            onPageChange={onScrolledPage} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered} />
-          : <PdfPage document={pdf} page={page} zoom={zoom} available={available} annotations={pageAnnotations} selectedId={selectedId} searchMatches={currentSearchMatches} activeSearchIndex={activePageSearchIndex} searchNavigationNonce={searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.nonce : 0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered} />)}
+            onPageChange={onScrolledPage} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
+            onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
+            onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
+            onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
+            onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)} />
+          : readingMode === 'two-page'
+            ? <div className="reader-spread">
+                <PdfPage document={pdf} page={page} zoom={zoom} rotation={rotation} tool={tool} available={twoPageAvailable} annotations={pageAnnotations} selectedId={selectedId} searchMatches={currentSearchMatches} activeSearchIndex={activePageSearchIndex} searchNavigationNonce={searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.nonce : 0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
+                  onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
+                  onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
+                  onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
+                  onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)} />
+                {spreadSecondPage && <PdfPage document={pdf} page={spreadSecondPage} zoom={zoom} rotation={rotation} tool={tool} available={twoPageAvailable} annotations={secondPageAnnotations} selectedId={selectedId} searchMatches={secondSearchMatches} activeSearchIndex={-1} searchNavigationNonce={0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={() => {}}
+                  onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
+                  onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
+                  onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
+                  onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)} />}
+              </div>
+            : <PdfPage document={pdf} page={page} zoom={zoom} rotation={rotation} tool={tool} available={available} annotations={pageAnnotations} selectedId={selectedId} searchMatches={currentSearchMatches} activeSearchIndex={activePageSearchIndex} searchNavigationNonce={searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.nonce : 0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
+                onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
+                onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
+                onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
+                onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)} />)}
       </div>
+
       <div className="reader-notes-shell" hidden={rightPanel === null} style={{ width: notesWidth.width }}><ResizeHandle label="调整阅读面板宽度" controls={domId('reader-right-panel')} side="right" width={notesWidth.width} min={notesWidth.min} max={notesWidth.max} threshold={140} onResize={notesWidth.save} onCollapse={closeRightPanel} disabled={mutationBusy} />
       <aside id={domId('reader-right-panel')} className="reader-side-panel" aria-label="阅读面板">
         <div className="reader-panel-tabs" role="group" aria-label="阅读面板视图"><button type="button" disabled={mutationBusy} aria-pressed={rightPanel === 'annotations'} onClick={() => setRightPanel('annotations')}>批注</button><button type="button" disabled={mutationBusy} aria-pressed={rightPanel === 'notes'} onClick={() => setRightPanel('notes')}>论文笔记</button><button type="button" aria-label="切换阅读面板宽度" onClick={() => notesWidth.save(notesWidth.width < 420 ? notesWidth.max : 320)}>宽度</button><button type="button" disabled={mutationBusy} className="reader-panel-close" aria-label="关闭阅读面板" onClick={closeRightPanel}>关闭</button></div>
         <div id={domId('reader-annotations')} className="reader-annotations" hidden={rightPanel !== 'annotations'} aria-label="文献标注"><h3>阅读批注{hasAnnotationEditChanges(annotationDraft) && <span className="reader-count"> · 编辑未保存</span>}</h3>
-        <p className="reader-muted">选中正文后高亮，或留下评论。标注随文献保存，按页码和坐标定位。</p>
+        <p className="reader-muted">选中正文即可通过浮窗一键高亮/下划线/波浪线/删除线，或在此处记录详细评论。</p>
         {selection && <form className="reader-selection" onSubmit={event => { event.preventDefault(); void saveAnnotation('comment'); }}>
           <h4>{annotationPageLabel(selection)}的选区</h4>
           <p className="reader-muted" role="status">{annotationFragments(selection).length > 1 ? '跨页批注按页分别定位，一次事务保存全部页面。' : '按当前页文本坐标定位。'}</p>
           {annotationFragments(selection).map(fragment => <div key={fragment.page}><span className="reader-muted">第 {fragment.page} 页</span><blockquote>{fragment.quote}</blockquote></div>)}
-          <label htmlFor={domId('reader-color')}>标注颜色</label><select id={domId('reader-color')} disabled={mutationBusy} value={color} onChange={event => { if (!mutationLock.current) setColor(event.target.value as Annotation['color']); }}>{Object.entries(colorLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+          <div className="reader-selection-grid">
+            <div>
+              <label htmlFor={domId('reader-style')}>标注样式</label>
+              <select id={domId('reader-style')} disabled={mutationBusy} value={activeStyle === 'area' ? 'highlight' : activeStyle} onChange={event => { if (!mutationLock.current) setActiveStyle(event.target.value as AnnotationStyle); }}>
+                <option value="highlight">高亮</option>
+                <option value="underline">下划线</option>
+                <option value="squiggly">波浪线</option>
+                <option value="strikethrough">删除线</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor={domId('reader-color')}>标注颜色</label>
+              <select id={domId('reader-color')} disabled={mutationBusy} value={color} onChange={event => { if (!mutationLock.current) setColor(event.target.value as Annotation['color']); }}>{Object.entries(colorLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+            </div>
+          </div>
           <label htmlFor={domId('reader-comment')}>评论</label><textarea id={domId('reader-comment')} disabled={mutationBusy} value={comment} maxLength={1000000} onChange={event => { if (mutationLock.current || !availableRef.current) return; commentRef.current = event.target.value; setComment(event.target.value); publishState(); }} placeholder="记录你的理解、疑问或待验证之处" rows={4} />
           <div className="reader-selection-actions"><button type="button" disabled={mutationBusy} onClick={() => void saveAnnotation('highlight')}>保存高亮</button><button type="submit" disabled={mutationBusy || !comment.trim()}>保存评论</button><button type="button" disabled={mutationBusy} onClick={() => void cancelSelection()}>取消</button></div>
         </form>}
@@ -662,13 +1023,24 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void saveEditedAnnotation(); }
         }}>
           <h4>编辑第 {annotationDraft.expected.page} 页批注{hasAnnotationEditChanges(annotationDraft) ? ' · 未保存' : ''}</h4>
-          <p className="reader-muted">仅修改类型、颜色和评论；页码、引文和坐标保持不变。Ctrl+Enter 保存，Esc 取消。</p>
+          <p className="reader-muted">仅修改样式、类型、颜色和评论；页码、引文和坐标保持不变。Ctrl+Enter 保存，Esc 取消。</p>
           <blockquote>{annotationDraft.expected.quote}</blockquote>
           {annotationConflict && <div className="reader-annotation-conflict" role="alert" data-annotation-conflict={annotationConflict}>
             <p>{annotationEditConflictMessage(annotationConflict)}</p>
             {annotationConflict === 'changed' && <button type="button" disabled={mutationBusy} onClick={() => void editAnnotation(annotationDraft.expected, true)}>载入已存版本</button>}
           </div>}
           <label htmlFor={domId('reader-annotation-edit-kind')}>批注类型</label><select id={domId('reader-annotation-edit-kind')} disabled={mutationBusy} value={annotationDraft.kind} onChange={event => { if (!mutationLock.current && availableRef.current && annotationDraftRef.current) updateAnnotationDraft({ ...annotationDraftRef.current, kind: event.target.value as Annotation['kind'] }); }}><option value="highlight">高亮</option><option value="comment">评论</option></select>
+          {annotationDraft.style !== 'area' && (
+            <>
+              <label htmlFor={domId('reader-annotation-edit-style')}>批注样式</label>
+              <select id={domId('reader-annotation-edit-style')} disabled={mutationBusy} value={annotationDraft.style} onChange={event => { if (!mutationLock.current && availableRef.current && annotationDraftRef.current) updateAnnotationDraft({ ...annotationDraftRef.current, style: event.target.value as AnnotationStyle }); }}>
+                <option value="highlight">高亮</option>
+                <option value="underline">下划线</option>
+                <option value="squiggly">波浪线</option>
+                <option value="strikethrough">删除线</option>
+              </select>
+            </>
+          )}
           <label htmlFor={domId('reader-annotation-edit-color')}>批注颜色</label><select id={domId('reader-annotation-edit-color')} disabled={mutationBusy} value={annotationDraft.color} onChange={event => { if (!mutationLock.current && availableRef.current && annotationDraftRef.current) updateAnnotationDraft({ ...annotationDraftRef.current, color: event.target.value as Annotation['color'] }); }}>{Object.entries(colorLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
           <label htmlFor={domId('reader-annotation-edit-comment')}>评论内容</label><textarea ref={annotationEditorRef} id={domId('reader-annotation-edit-comment')} disabled={mutationBusy} value={annotationDraft.comment} maxLength={1000000} rows={4} onChange={event => { if (!mutationLock.current && availableRef.current && annotationDraftRef.current) updateAnnotationDraft({ ...annotationDraftRef.current, comment: event.target.value }); }} />
           <div className="reader-selection-actions"><button type="submit" disabled={mutationBusy || !!annotationConflict || !hasAnnotationEditChanges(annotationDraft) || (annotationDraft.kind === 'comment' && !annotationDraft.comment.trim())}>保存修改</button><button type="button" disabled={mutationBusy} onClick={() => void cancelAnnotationEdit()}>取消编辑</button></div>
@@ -678,14 +1050,18 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
           <label htmlFor={domId('reader-annotation-query')}>查找批注</label><input id={domId('reader-annotation-query')} type="search" placeholder="查找引文或评论" maxLength={1000} value={annotationFilters.query} onChange={event => setAnnotationFilters(current => ({ ...current, query: event.target.value }))} />
           <div className="reader-annotation-filter-row"><label>颜色<select aria-label="按批注颜色筛选" value={annotationFilters.color} onChange={event => setAnnotationFilters(current => ({ ...current, color: event.target.value as AnnotationFilters['color'] }))}><option value="all">全部颜色</option>{Object.entries(colorLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label>类型<select aria-label="按批注类型筛选" value={annotationFilters.kind} onChange={event => setAnnotationFilters(current => ({ ...current, kind: event.target.value as AnnotationFilters['kind'] }))}><option value="all">全部类型</option><option value="highlight">高亮</option><option value="comment">评论</option></select></label></div>
+          <label className="reader-annotation-style-filter">样式<select aria-label="按批注样式筛选" value={annotationFilters.style ?? 'all'} onChange={event => setAnnotationFilters(current => ({ ...current, style: event.target.value as AnnotationFilters['style'] }))}><option value="all">全部样式</option>{Object.entries(ANNOTATION_STYLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <p className="reader-muted" role="status" aria-live="polite">显示 {visibleAnnotations.length} / {paperAnnotations.length} 条{annotationDraft ? ' · 当前编辑批注始终保留可见' : ''}</p>
         </div>
-        {paperAnnotations.length === 0 ? <p className="reader-muted">尚无标注。把值得回看的句子留在这里。</p> : visibleAnnotations.length === 0 ? <p className="reader-muted">没有符合条件的批注。请调整筛选或查找词。</p> : <ol className="reader-annotation-list">
-          {visibleAnnotations.map(annotation => <li key={annotation.id} data-annotation-list-id={annotation.id} className={selectedId === annotation.id ? 'is-selected' : ''}>
-            <div className="reader-annotation-meta"><span className={'reader-color-dot reader-mark-' + annotation.color} aria-hidden="true" /><span>第 {annotation.page} 页 · {annotation.kind === 'comment' ? '评论' : '高亮'} · {colorLabels[annotation.color]}{annotationDraft?.expected.id === annotation.id ? ' · 编辑中' : ''}</span></div>
-            <blockquote>{annotation.quote}</blockquote>{annotation.comment && <p className="reader-comment-text">{annotation.comment}</p>}
-            <div className="reader-annotation-actions"><button type="button" disabled={mutationBusy || !pdf || annotation.page > count} onClick={() => goToPage(annotation.page, annotation.id)} aria-label={'跳转第 ' + annotation.page + ' 页标注：' + annotation.quote.slice(0, 30)}>跳转原文</button><button type="button" disabled={mutationBusy || annotationDraft?.expected.id === annotation.id} onClick={event => void editAnnotation(annotation, false, event.currentTarget)} aria-label={'编辑第 ' + annotation.page + ' 页批注：' + annotation.quote.slice(0, 30)}>编辑</button><button type="button" disabled={mutationBusy} onClick={() => void deleteAnnotation(annotation)} aria-label={'删除第 ' + annotation.page + ' 页标注：' + annotation.quote.slice(0, 30)}>删除</button></div>
-          </li>)}
+        {paperAnnotations.length === 0 ? <p className="reader-muted">尚无标注。选中正文或在页面上框选区域即可留下批注。</p> : visibleAnnotations.length === 0 ? <p className="reader-muted">没有符合条件的批注。请调整筛选或查找词。</p> : <ol className="reader-annotation-list">
+          {visibleAnnotations.map(annotation => {
+            const style = annotationStyle(annotation);
+            return <li key={annotation.id} data-annotation-list-id={annotation.id} className={selectedId === annotation.id ? 'is-selected' : ''}>
+              <div className="reader-annotation-meta"><span className={'reader-color-dot reader-mark-' + annotation.color} aria-hidden="true" /><span>第 {annotation.page} 页 · {ANNOTATION_STYLE_LABELS[style]}{annotation.kind === 'comment' ? ' · 评论' : ''} · {colorLabels[annotation.color]}{annotationDraft?.expected.id === annotation.id ? ' · 编辑中' : ''}</span></div>
+              <blockquote>{annotation.quote}</blockquote>{annotation.comment && <p className="reader-comment-text">{annotation.comment}</p>}
+              <div className="reader-annotation-actions"><button type="button" disabled={mutationBusy || !pdf || annotation.page > count} onClick={() => goToPage(annotation.page, annotation.id)} aria-label={'跳转第 ' + annotation.page + ' 页标注：' + annotation.quote.slice(0, 30)}>跳转原文</button><button type="button" disabled={mutationBusy || annotationDraft?.expected.id === annotation.id} onClick={event => void editAnnotation(annotation, false, event.currentTarget)} aria-label={'编辑第 ' + annotation.page + ' 页批注：' + annotation.quote.slice(0, 30)}>编辑</button><button type="button" disabled={mutationBusy} onClick={() => void deleteAnnotation(annotation)} aria-label={'删除第 ' + annotation.page + ' 页标注：' + annotation.quote.slice(0, 30)}>删除</button></div>
+            </li>;
+          })}
         </ol>}
         </div>
         <div id={domId('reader-notes')} className="reader-notes" hidden={rightPanel !== 'notes'}>
@@ -700,6 +1076,75 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, jum
         </div>
       </aside></div>
     </div>
-    <footer className="reader-footer"><span>第 {page} / {count} 页</span><span>{readingMode === 'continuous' ? '上下滚动跨页 · 选中文字做标注' : '左右方向键翻页 · 选中文字做标注'}</span><span className="reader-position" role="status">{positionState === 'saving' ? '正在保存位置…' : positionState === 'error' ? '位置未保存' : '位置已保存'}</span><span>{Math.round(renderedScale * 100)}%</span></footer>
+
+    {active && selection && selectionAnchor && !contextMenu && (
+      <ReaderSelectionPopover
+        anchor={selectionAnchor}
+        activeColor={color}
+        busy={mutationBusy}
+        onCopy={() => { copyTextToClipboard(selectionCombinedQuote); dismissPopover(false); window.getSelection()?.removeAllRanges(); showToast('已复制选中文本'); }}
+        onCopyCitation={() => { copyTextToClipboard(formatSelectionCitation(paper, selection.page, selectionCombinedQuote)); dismissPopover(false); window.getSelection()?.removeAllRanges(); showToast('已复制带出处引文'); }}
+        onQuickSave={(style, chosenColor) => void saveAnnotation('highlight', { style, color: chosenColor })}
+        onSaveComment={(text, style, chosenColor) => void saveAnnotation('comment', { comment: text, style, color: chosenColor })}
+        onExcerptToNote={() => { appendExcerptToNote(selection.page, selectionCombinedQuote); dismissPopover(false); window.getSelection()?.removeAllRanges(); }}
+        onSearchInPdf={() => { searchTermInPdf(selectionCombinedQuote); dismissPopover(false); window.getSelection()?.removeAllRanges(); }}
+        onSearchAcademic={onSearchAcademic ? () => { onSearchAcademic(selectionCombinedQuote.slice(0, 200)); dismissPopover(false); window.getSelection()?.removeAllRanges(); } : undefined}
+        onOpenPanelComment={() => { dismissPopover(true); setRightPanel('annotations'); requestAnimationFrame(() => document.getElementById(domId('reader-comment'))?.focus()); }}
+        onDismiss={keep => { dismissPopover(keep); if (!keep) window.getSelection()?.removeAllRanges(); }}
+      />
+    )}
+
+    {active && bubbleAnnotation && activeBubble && !contextMenu && (
+      <ReaderAnnotationBubble
+        annotation={bubbleAnnotation}
+        anchor={activeBubble.anchor}
+        busy={mutationBusy}
+        onChangeColor={nextColor => void quickUpdateAnnotation(bubbleAnnotation, { color: nextColor })}
+        onChangeStyle={nextStyle => void quickUpdateAnnotation(bubbleAnnotation, { style: nextStyle })}
+        onEdit={() => void editAnnotation(bubbleAnnotation)}
+        onCopyQuote={() => { copyTextToClipboard(bubbleAnnotation.quote); showToast('已复制引文'); }}
+        onExcerptToNote={() => { appendExcerptToNote(bubbleAnnotation.page, bubbleAnnotation.quote); setActiveBubble(null); }}
+        onDelete={() => void deleteAnnotation(bubbleAnnotation)}
+        onClose={() => { setActiveBubble(null); if (!annotationDraftRef.current) setSelectedId(null); }}
+      />
+    )}
+
+    {active && contextMenu && (
+      <ReaderContextMenu
+        target={contextMenu}
+        busy={mutationBusy}
+        tool={tool}
+        viewMode={readingMode}
+        theme={theme}
+        onClose={() => setContextMenu(null)}
+        onCopyText={value => { copyTextToClipboard(value); showToast('已复制文本'); }}
+        onCopyCitation={() => { copyTextToClipboard(formatSelectionCitation(paper, selection?.page ?? page, selectionCombinedQuote || (contextMenu.kind === 'selection' ? contextMenu.quote : ''))); showToast('已复制带出处引文'); }}
+        onQuickSaveSelection={(style, chosenColor) => void saveAnnotation('highlight', { style, color: chosenColor })}
+        onOpenSelectionComment={() => { setRightPanel('annotations'); requestAnimationFrame(() => document.getElementById(domId('reader-comment'))?.focus()); }}
+        onExcerptToNote={(targetPage, quote) => appendExcerptToNote(targetPage || selection?.page || page, quote)}
+        onSearchInPdf={searchTermInPdf}
+        onSearchAcademic={onSearchAcademic ? term => onSearchAcademic(term.slice(0, 200)) : undefined}
+        onUpdateAnnotationColor={(item, nextColor) => void quickUpdateAnnotation(item, { color: nextColor })}
+        onUpdateAnnotationStyle={(item, nextStyle) => void quickUpdateAnnotation(item, { style: nextStyle })}
+        onEditAnnotation={item => void editAnnotation(item)}
+        onDeleteAnnotation={item => void deleteAnnotation(item)}
+        onChangeTool={next => setTool(next)}
+        onChangeViewMode={changeReadingMode}
+        onChangeTheme={changeTheme}
+        onRotate={delta => setRotation(r => nextRotation(r, delta))}
+        onFitZoom={mode => setZoom(mode)}
+        onOpenLeftPanel={tab => { setLeftPanelTab(tab); setShowOutline(true); }}
+        onOpenRightPanel={panel => setRightPanel(panel)}
+      />
+    )}
+
+    {toast && <div className="reader-toast" role="status" aria-live="polite">{toast}</div>}
+
+    <footer className="reader-footer">
+      <span>第 {spreadSecondPage ? page + '–' + spreadSecondPage : page} / {count} 页{rotation !== 0 ? ' · ' + rotation + '°' : ''}</span>
+      <span>{tool === 'hand' ? '抓手模式：拖动平移页面' : tool === 'area' ? '区域框选：在页面上拖动画框批注' : '选中文字弹浮窗标注 · 右键更多操作'}</span>
+      <span className="reader-position" role="status">{positionState === 'saving' ? '正在保存位置…' : positionState === 'error' ? '位置未保存' : '位置已保存'}</span>
+      <span>{Math.round(renderedScale * 100)}%</span>
+    </footer>
   </section>;
 }

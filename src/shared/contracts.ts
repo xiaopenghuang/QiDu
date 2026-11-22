@@ -29,9 +29,10 @@ export interface Collection { id: string; name: string }
 export interface Note { id: string; paperId: string; text: string; createdAt: string; updatedAt: string }
 /** Coordinates normalized to unrotated page viewport (0..1), PDF hash binds source. */
 export interface AnnotationRect { x: number; y: number; width: number; height: number }
+export type AnnotationStyle = 'highlight' | 'underline' | 'squiggly' | 'strikethrough' | 'area';
 export interface Annotation {
   id: string; paperId: string; sha256: string; page: number;
-  kind: 'highlight' | 'comment'; quote: string; comment: string;
+  kind: 'highlight' | 'comment'; style?: AnnotationStyle; quote: string; comment: string;
   color: 'yellow' | 'green' | 'blue' | 'pink'; rects: AnnotationRect[]; createdAt: string;
 }
 export interface TopicNote { id: string; collectionId: string; title: string; text: string; createdAt: string; updatedAt: string }
@@ -46,7 +47,7 @@ export type AnnotationInput = Omit<Annotation, 'id' | 'sha256' | 'createdAt'>;
 /** Cross-page fragments share one immutable source identity and commit atomically. */
 export interface AnnotationBatchInput { paperId: string; sha256: string; selections: Array<Omit<AnnotationInput, 'paperId'>> }
 /** An edit never changes location, original quote or source binding. */
-export interface AnnotationPatch { color: Annotation['color']; comment: string; kind: Annotation['kind'] }
+export interface AnnotationPatch { color: Annotation['color']; comment: string; kind: Annotation['kind']; style?: AnnotationStyle }
 export interface BibliographicMetadata { title: string; authors: string; year: number | null; venue: string; doi: string; titleSource?: TitleSource; bibliography?: BibliographicDetails }
 /** warnings block automatic adoption; notices explain usable but incomplete/versioned results. */
 export interface MetadataLookup { candidates: BibliographicMetadata[]; query: string; source: MetadataSource; warnings?: string[]; notices?: string[] }

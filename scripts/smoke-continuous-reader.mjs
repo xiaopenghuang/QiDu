@@ -400,6 +400,7 @@ async function selectRange(id, n) {
     document.dispatchEvent(new Event('selectionchange'));
     return { quote: selection.toString(), top: rect.top, bottom: rect.bottom, viewportTop: bounds.top, viewportBottom: bounds.bottom };
   });
+  await showComments(id);
   await expect(panel(id).locator('.reader-selection h4')).toHaveText('第 ' + n + ' 页的选区'); return geometry;
 }
 async function saveComment(id, n, text) {

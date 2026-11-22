@@ -250,3 +250,28 @@ test('legacy add/delete and highlight comments remain compatible; edited annotat
   f.library.deleteAnnotation(upgraded.id); f.library.deleteAnnotation(upgraded.id);
   f.library.deleteAnnotationChecked(added[0].id, added[0]); assert.deepEqual(f.library.snapshot().annotations, []);
 });
+
+test('annotation styles persist across restart/backup, normalize highlight default, and reject invalid styles', t => {
+  const f = fixture(t, 3);
+  const underlined = f.library.addAnnotation({ paperId: f.paper.id, ...selection(1), style: 'underline', color: 'blue' });
+  assert.equal(underlined.style, 'underline');
+  const squigglyBatch = f.library.addAnnotationBatch(batch(f.paper, [
+    { ...selection(1), style: 'squiggly', color: 'pink' },
+    { ...selection(2), style: 'strikethrough', color: 'green' },
+  ]));
+  assert.deepEqual(squigglyBatch.map(a => a.style), ['squiggly', 'strikethrough']);
+  const area = f.library.addAnnotation({ paperId: f.paper.id, ...selection(3), style: 'area', quote: '第 3 页区域框选' });
+  assert.equal(area.style, 'area');
+  // Updating back to default highlight removes optional style key for legacy compatibility.
+  const reset = f.library.updateAnnotation(underlined.id, { kind: 'highlight', color: 'yellow', comment: '', style: 'highlight' }, underlined);
+  assert.equal(Object.hasOwn(reset, 'style'), false);
+  // Updating color without specifying style preserves existing non-highlight style.
+  const recolored = f.library.updateAnnotation(area.id, { kind: 'highlight', color: 'green', comment: '' }, area);
+  assert.equal(recolored.style, 'area');
+  assert.equal(recolored.color, 'green');
+  assert.throws(() => f.library.addAnnotation({ paperId: f.paper.id, ...selection(1), style: 'neon' as Annotation['style'] }));
+  assert.throws(() => f.library.updateAnnotation(recolored.id, { kind: 'highlight', color: 'blue', comment: '', style: 'neon' as Annotation['style'] }, recolored));
+  const backup = join(f.temp, 'style-backup'); f.library.backup(backup);
+  const restored = f.restored(join(f.temp, 'style-restored')); restored.restore(backup);
+  assert.deepEqual(restored.snapshot().annotations, f.restart().snapshot().annotations);
+});

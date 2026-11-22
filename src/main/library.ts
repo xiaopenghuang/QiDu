@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Annotation, AnnotationBatchInput, AnnotationInput, AnnotationPatch, AnnotationRect, BibliographicMetadata, Collection, ImportOptions, ImportReport, LegacyImportReport, LibrarySnapshot, MetadataStatus, Note, Paper, PaperBatchAction, PaperPatch, TextIndexStatus, TextPage, TextSearchHit, TopicNote } from '../shared/contracts';
+import type { Annotation, AnnotationBatchInput, AnnotationInput, AnnotationPatch, AnnotationRect, AnnotationStyle, BibliographicMetadata, Collection, ImportOptions, ImportReport, LegacyImportReport, LibrarySnapshot, MetadataStatus, Note, Paper, PaperBatchAction, PaperPatch, TextIndexStatus, TextPage, TextSearchHit, TopicNote } from '../shared/contracts';
 import type { AcademicSearchResult, SavedReference } from '../shared/academic-search';
 import { validateAcademicSearchResult, validateSavedReference } from './academic-search-validation';
 import { parseLegacyData } from './legacy';
@@ -23,6 +23,8 @@ const PAPER_OPTIONAL_KEYS = ['bibliographicTitle', 'metadataStatus', ...BIBLIOGR
 const PATCH_KEYS = ['title', 'authors', 'year', 'venue', 'doi', 'tags', 'collectionId', 'starred', 'status', 'bibliographicTitle', ...BIBLIOGRAPHIC_KEYS];
 const NOTE_KEYS = ['id', 'paperId', 'text', 'createdAt', 'updatedAt'];
 const ANNOTATION_KEYS = ['id', 'paperId', 'sha256', 'page', 'kind', 'quote', 'comment', 'color', 'rects', 'createdAt'];
+const ANNOTATION_OPTIONAL_KEYS = ['style'];
+const ANNOTATION_STYLES: readonly AnnotationStyle[] = ['highlight', 'underline', 'squiggly', 'strikethrough', 'area'];
 interface StoredPaper { paper: Paper; deletedAt: string | null }
 interface Asset { sha256: string; size: number }
 interface LegacySource { sha256: string; importedAt: string }
@@ -146,18 +148,24 @@ function validateRect(value: unknown): AnnotationRect {
   if (x + width > 1 + 1e-9 || y + height > 1 + 1e-9) throw new Error('标注坐标超出页面');
   return { x, y, width, height };
 }
+function validateAnnotationStyle(value: unknown): AnnotationStyle | undefined {
+  if (value === undefined) return undefined;
+  const style = enumValue(value, ANNOTATION_STYLES, '标注样式');
+  return style === 'highlight' ? undefined : style;
+}
 function validateAnnotation(value: unknown): Annotation {
-  const a = record(value, '标注'); keys(a, ANNOTATION_KEYS, '标注');
+  const a = record(value, '标注'); keys(a, ANNOTATION_KEYS, '标注', false, ANNOTATION_OPTIONAL_KEYS);
   const rects = array(a.rects, '标注坐标');
   if (rects.length === 0 || rects.length > 500) throw new Error('标注必须包含 1..500 个坐标');
+  const style = Object.hasOwn(a, 'style') ? validateAnnotationStyle(a.style) : undefined;
   return { id: id(a.id), paperId: id(a.paperId), sha256: hash(a.sha256), page: integer(a.page, '标注页码', 1, 1000000),
-    kind: enumValue(a.kind, ['highlight', 'comment'], '标注类型'), quote: text(a.quote, '引用文本', 100000), comment: text(a.comment, '评论', 1000000),
+    kind: enumValue(a.kind, ['highlight', 'comment'], '标注类型'), ...(style ? { style } : {}), quote: text(a.quote, '引用文本', 100000), comment: text(a.comment, '评论', 1000000),
     color: enumValue(a.color, ['yellow', 'green', 'blue', 'pink'], '标注颜色'), rects: rects.map(validateRect), createdAt: timestamp(a.createdAt) };
 }
 // New edit/batch endpoints require exact own keys, including nested anchors.
 // Legacy annotation validation remains unchanged for existing calls and backups.
-function annotationKeys(value: object, allowed: readonly string[], label: string): void {
-  if (Reflect.ownKeys(value).some(key => typeof key !== 'string' || !allowed.includes(key)) || allowed.some(key => !Object.hasOwn(value, key))) throw new Error(label + ' 字段不合法');
+function annotationKeys(value: object, allowed: readonly string[], label: string, optional: readonly string[] = []): void {
+  if (Reflect.ownKeys(value).some(key => typeof key !== 'string' || (!allowed.includes(key) && !optional.includes(key))) || allowed.some(key => !Object.hasOwn(value, key))) throw new Error(label + ' 字段不合法');
 }
 function annotationArray(value: unknown, label: string, max: number): unknown[] {
   const items = array(value, label);
@@ -167,14 +175,16 @@ function annotationArray(value: unknown, label: string, max: number): unknown[] 
   return items;
 }
 function validateCheckedAnnotation(value: unknown): Annotation {
-  const a = record(value, '标注'); annotationKeys(a, ANNOTATION_KEYS, '标注');
+  const a = record(value, '标注'); annotationKeys(a, ANNOTATION_KEYS, '标注', ANNOTATION_OPTIONAL_KEYS);
   for (const rect of annotationArray(a.rects, '标注坐标', 500)) annotationKeys(record(rect, '坐标'), ['x', 'y', 'width', 'height'], '坐标');
   return validateAnnotation(a);
 }
-function validateAnnotationPatch(value: unknown): AnnotationPatch {
-  const patch = record(value, '标注修改'); annotationKeys(patch, ['color', 'comment', 'kind'], '标注修改');
+function validateAnnotationPatch(value: unknown): AnnotationPatch & { hasStyle: boolean } {
+  const patch = record(value, '标注修改'); annotationKeys(patch, ['color', 'comment', 'kind'], '标注修改', ANNOTATION_OPTIONAL_KEYS);
   const kind = enumValue(patch.kind, ['highlight', 'comment'], '标注类型');
-  return { color: enumValue(patch.color, ['yellow', 'green', 'blue', 'pink'], '标注颜色'), comment: text(patch.comment, '评论', 1000000, kind === 'comment'), kind };
+  const hasStyle = Object.hasOwn(patch, 'style');
+  const style = hasStyle ? enumValue(patch.style, ANNOTATION_STYLES, '标注样式') : undefined;
+  return { color: enumValue(patch.color, ['yellow', 'green', 'blue', 'pink'], '标注颜色'), comment: text(patch.comment, '评论', 1000000, kind === 'comment'), kind, ...(hasStyle ? { style } : {}), hasStyle };
 }
 function digest(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex'); }
 function validatePdf(bytes: Uint8Array): void {
@@ -575,7 +585,7 @@ export class LibraryService {
   }
   deleteNote(noteId: string): void { this.ensureOpen(); this.db.prepare('DELETE FROM notes WHERE id = ?').run(id(noteId)); }
   addAnnotation(input: AnnotationInput): Annotation {
-    const data = record(input, '标注输入'); keys(data, ANNOTATION_KEYS.filter(key => !['id', 'sha256', 'createdAt'].includes(key)), '标注输入');
+    const data = record(input, '标注输入'); keys(data, ANNOTATION_KEYS.filter(key => !['id', 'sha256', 'createdAt'].includes(key)), '标注输入', false, ANNOTATION_OPTIONAL_KEYS);
     const p = this.paper(id(data.paperId));
     const annotation = validateAnnotation({ ...data, id: randomUUID(), sha256: p.sha256, createdAt: new Date().toISOString() });
     if (p.pageCount > 0 && annotation.page > p.pageCount) throw new Error('标注页码超出文献页数');
@@ -588,8 +598,8 @@ export class LibraryService {
     const paperId = id(data.paperId), sha256 = hash(data.sha256), selections = annotationArray(data.selections, '跨页选区', 20);
     const createdAt = new Date().toISOString();
     const annotations = Array.from(selections, value => {
-      const selection = record(value, '选区'); annotationKeys(selection, ['page', 'kind', 'quote', 'comment', 'color', 'rects'], '选区');
-      const patch = validateAnnotationPatch({ kind: selection.kind, color: selection.color, comment: selection.comment });
+      const selection = record(value, '选区'); annotationKeys(selection, ['page', 'kind', 'quote', 'comment', 'color', 'rects'], '选区', ANNOTATION_OPTIONAL_KEYS);
+      const { hasStyle: _hasStyle, ...patch } = validateAnnotationPatch({ kind: selection.kind, color: selection.color, comment: selection.comment, ...(Object.hasOwn(selection, 'style') ? { style: selection.style } : {}) });
       return validateCheckedAnnotation({ ...selection, ...patch, id: randomUUID(), paperId, sha256, createdAt });
     });
     unique(annotations, annotation => String(annotation.page), '选区页码');
@@ -616,10 +626,13 @@ export class LibraryService {
     return current;
   }
   updateAnnotation(annotationId: string, patch: AnnotationPatch, expected: Annotation): Annotation {
-    this.ensureOpen(); const annotationKey = id(annotationId), changes = validateAnnotationPatch(patch), previous = validateCheckedAnnotation(expected);
+    this.ensureOpen(); const annotationKey = id(annotationId), { hasStyle, style, ...changes } = validateAnnotationPatch(patch), previous = validateCheckedAnnotation(expected);
     if (previous.id !== annotationKey) throw new Error('预期标注 ID 不匹配');
     return this.transaction(() => {
-      const current = this.checkedAnnotation(annotationKey, previous), annotation: Annotation = { ...current, ...changes };
+      const current = this.checkedAnnotation(annotationKey, previous);
+      const nextStyle = hasStyle ? (style === 'highlight' ? undefined : style) : current.style;
+      const { style: _previousStyle, ...base } = current;
+      const annotation: Annotation = validateAnnotation({ ...base, ...changes, ...(nextStyle ? { style: nextStyle } : {}) });
       this.db.prepare('UPDATE annotations SET payload = ? WHERE id = ?').run(JSON.stringify(annotation), annotationKey);
       return annotation;
     });

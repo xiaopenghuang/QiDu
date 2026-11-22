@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationBatchInput, AnnotationRect, QiduAPI } from '../../../shared/contracts';
+import type { Annotation, AnnotationBatchInput, AnnotationRect, AnnotationStyle, QiduAPI } from '../../../shared/contracts';
 import { normalizeSelectionRects } from './geometry';
 
 export interface PageTextSelection { page: number; quote: string; rects: AnnotationRect[] }
@@ -24,15 +24,16 @@ export function annotationSelectionError(selection: TextSelection, pageCount: nu
   if (fragments.some(fragment => fragment.rects.some(rect => ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.height <= 0 || rect.x + rect.width > 1.000001 || rect.y + rect.height > 1.000001))) return '选区坐标无效，请重新选择。';
   return '';
 }
-export function annotationBatchInput(paperId: string, sha256: string, selection: TextSelection, kind: Annotation['kind'], color: Annotation['color'], comment: string): AnnotationBatchInput {
-  return { paperId, sha256, selections: annotationFragments(selection).map(fragment => ({ ...fragment, rects: fragment.rects.map(rect => ({ ...rect })), kind, color, comment: kind === 'comment' ? comment.trim() : '' })) };
+export function annotationBatchInput(paperId: string, sha256: string, selection: TextSelection, kind: Annotation['kind'], color: Annotation['color'], comment: string, style?: AnnotationStyle): AnnotationBatchInput {
+  const extraStyle = style && style !== 'highlight' ? { style } : {};
+  return { paperId, sha256, selections: annotationFragments(selection).map(fragment => ({ ...fragment, rects: fragment.rects.map(rect => ({ ...rect })), kind, ...extraStyle, color, comment: kind === 'comment' ? comment.trim() : '' })) };
 }
 /** Never loop individual writes: one fragment retains the legacy call, multiple fragments use one atomic IPC. */
-export async function saveAnnotationSelection(api: Pick<QiduAPI, 'addAnnotation' | 'addAnnotationBatch'>, paperId: string, sha256: string, selection: TextSelection, kind: Annotation['kind'], color: Annotation['color'], comment: string, pageCount: number): Promise<Annotation[]> {
+export async function saveAnnotationSelection(api: Pick<QiduAPI, 'addAnnotation' | 'addAnnotationBatch'>, paperId: string, sha256: string, selection: TextSelection, kind: Annotation['kind'], color: Annotation['color'], comment: string, pageCount: number, style?: AnnotationStyle): Promise<Annotation[]> {
   const error = annotationSelectionError(selection, pageCount);
   if (error) throw new Error(error);
   if (kind === 'comment' && !comment.trim()) throw new Error('请先填写评论，再保存。');
-  const input = annotationBatchInput(paperId, sha256, selection, kind, color, comment);
+  const input = annotationBatchInput(paperId, sha256, selection, kind, color, comment, style);
   if (input.selections.length === 1) return [await api.addAnnotation({ paperId, ...input.selections[0] })];
   return api.addAnnotationBatch(input);
 }
@@ -83,7 +84,7 @@ export function captureAnnotationSelection(root: HTMLElement, native: Selection 
       text.push(fragment.toString()); rectangles.push(...Array.from(fragment.getClientRects()));
     }
     const quote = text.join(' ').replace(/\s+/g, ' ').trim();
-    const rects = normalizeSelectionRects(rectangles, stage.getBoundingClientRect());
+    const rects = normalizeSelectionRects(rectangles, stage.getBoundingClientRect(), { mergeLines: true });
     if (quote && !rects.length) return { selection: null, error: '第 ' + page + ' 页选区坐标不可用，请重新选择；本次没有保存任何批注。' };
     if (quote) fragments.push({ page, quote, rects });
   }

@@ -84,6 +84,7 @@ function paperPatch(value: unknown): PaperPatch {
 function annotation(value: unknown): AnnotationInput {
   const item = object(value); id(item.paperId); integer(item.page);
   if (!['highlight', 'comment'].includes(String(item.kind)) || !['yellow', 'green', 'blue', 'pink'].includes(String(item.color))) throw new Error('批注类型无效');
+  if (Object.hasOwn(item, 'style') && !['highlight', 'underline', 'squiggly', 'strikethrough', 'area'].includes(String(item.style))) throw new Error('批注样式无效');
   text(item.quote, 100000); text(item.comment, 1000000);
   if (!Array.isArray(item.rects) || item.rects.length < 1 || item.rects.length > 500) throw new Error('批注坐标无效');
   for (const rect of item.rects) {

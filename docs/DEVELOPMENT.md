@@ -1,5 +1,17 @@
 # 开发记录
 
+## 2026-11-23 · 阅读器专业化视觉重构与交互升级
+
+- 对标小绿鲸 / Zotero 7 等现代科研阅读器重构阅读器顶部布局并补齐高频本地阅读功能（保持 SQLite 真源、原始 PDF 不变及全部既有无障碍/回归契约）：
+  - **现代双层紧凑顶栏**：顶部标签栏最左侧新增固定「首页」入口（点击返回文献库并保留会话），文档标签采用无割裂连接式圆角标签页，右侧紧跟紧凑 `+` 打开文献入口；主工具栏移除重复的文献大标题和厚重文字边框按钮，重构为左（返回/目录/缩略图/翻页/缩放）· 中（文本选择/抓手拖拽/区域框选分段器、连续/单页/双页对开、90° 旋转、4 种阅读背景主题、注释栏开关）· 右（搜索/批注/笔记）图标化分区，并支持展开细长二级「注释样式快捷栏」。
+  - **选区悬浮工具条与正文批注气泡**（[ReaderSelectionPopover.tsx](<../src/renderer/features/reader/ReaderSelectionPopover.tsx>)）：选中正文仅就近弹出悬浮工具条（不再自动撑开右侧批注栏；点击空白处、按 `Esc`、滚动页面或执行复制/摘录/检索后立即收起，同时保留未保存评论草稿保护）；支持一键复制、4 色一键高亮、下划线、波浪线、删除线、就地快捷评论（`Ctrl+Enter`）、摘录到论文笔记、复制带出处引文、文内搜索选中词与跳转内置学术搜索；直接点击正文已有标注弹出快捷气泡，可一键换色、切换样式、编辑、复制、摘录或删除（基于坐标命中检测，不阻挡文本选择）。
+  - **多栏 PDF 精准选区与连续行高亮**：新增 [text-layer-selection.ts](<../src/renderer/features/reader/text-layer-selection.ts>) 实现 PDF.js 官方 `endOfContent` 选区边界保护（释放鼠标时将落在 `endOfContent` 的 Range 端点锚回父节点原位），修复 Elsevier 等双栏学术 PDF 拖动摘要经过空白区时整页跳选的 Chromium 问题；在 [geometry.ts](<../src/renderer/features/reader/geometry.ts>) 实现同行相邻词块坐标合并（保留行间与分栏间距），取消新建标注自动套用选中外框并柔化选中态样式，消除逐词碎块与蓝色方框；修复 [reader-tabs.css](<../src/renderer/features/reader/reader-tabs.css>) 中「首页」按钮受全局 `button` 最小高度影响导致的顶栏错位。
+  - **右键上下文菜单**（[ReaderContextMenu.tsx](<../src/renderer/features/reader/ReaderContextMenu.tsx>)）：区分「已有标注」「文本选区」「页面空白」三种上下文，集中提供换色/改样式/编辑/删除、标注与摘录/检索、工具与视图切换、旋转及护眼主题切换。
+  - **标注样式与视图扩展**：[contracts.ts](<../src/shared/contracts.ts>)、[library.ts](<../src/main/library.ts>) 与 [index.ts](<../src/main/index.ts>) 新增向后兼容的可选 `style`（`highlight` / `underline` / `squiggly` / `strikethrough` / `area`），默认 `highlight` 保持原有 10 键存储格式与 schema 5 / 备份兼容；新增区域框选批注、左侧懒加载页面缩略图导航（[ReaderThumbnails.tsx](<../src/renderer/features/reader/ReaderThumbnails.tsx>)）、双页对开视图、90° 旋转、抓手拖拽平移及清爽白/暖纸黄/护眼绿/夜间深色 4 种阅读背景。
+- **验证与截图复核**：
+  - `npm run check`、`QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1 npm test`、`npm run build` 全部通过：**902 项 TS/PDF 单测 + 22 项发布/PS 测试 = 924 项通过、0 失败、0 跳过**（含新增同行词块合并单测 [geometry.test.ts](<../src/renderer/features/reader/geometry.test.ts>)、样式持久化与 [reader-preferences.test.ts](<../src/renderer/features/reader/reader-preferences.test.ts>)）。
+  - 全部 4 套既有原生 Electron 回归零退化通过（P2 专项 9 组、连续阅读 13 组、多文档标签 27 组、桌面主流程 32 项）；新增 [smoke-reader-pro.mjs](<../scripts/smoke-reader-pro.mjs>) 6 组专业阅读原生验收与 5 张实机截图复核通过（含顶栏对齐度量、选区不自动弹侧栏、点击空白/`Esc` 收起浮窗、逐词合并平滑行高亮与双栏空白防跳选，见 [验收报告](<../reports/reader-pro-20261123/acceptance.json>)），零页面/控制台错误，原始 PDF 哈希不变。
+
 ## 2026-11-22 · P2 专业能力收尾与 Windows 离线发布验收
 
 - 接续前序中断的 P2 收尾工作，完整核实并验收 P2.3–P2.6 全部新增能力：

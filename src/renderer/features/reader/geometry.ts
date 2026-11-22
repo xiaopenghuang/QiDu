@@ -4,8 +4,57 @@ export interface ClientRectLike { left: number; top: number; right: number; bott
 export interface PageBounds { left: number; top: number; width: number; height: number }
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
+/**
+ * Merge horizontally adjacent/overlapping word boxes on the same visual line into smooth line strips
+ * while keeping distinct lines and multi-column gutters separate.
+ */
+function mergeLineRects(rects: readonly AnnotationRect[], page: PageBounds): AnnotationRect[] {
+  if (rects.length <= 1) return [...rects];
+  const sorted = [...rects].sort((a, b) => {
+    const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+    const minH = Math.min(a.height, b.height);
+    if (overlapY >= minH * 0.5) return a.x - b.x;
+    return (a.y + a.height / 2) - (b.y + b.height / 2);
+  });
+
+  const merged: AnnotationRect[] = [];
+  for (const rect of sorted) {
+    let targetIndex = -1;
+    for (let i = merged.length - 1; i >= 0; i--) {
+      const existing = merged[i];
+      const overlapY = Math.min(existing.y + existing.height, rect.y + rect.height) - Math.max(existing.y, rect.y);
+      const minH = Math.min(existing.height, rect.height);
+      const maxH = Math.max(existing.height, rect.height);
+      if (overlapY < minH * 0.45 || maxH > minH * 2.2) continue;
+
+      const gapX = Math.max(rect.x - (existing.x + existing.width), existing.x - (rect.x + rect.width));
+      const lineHeightPx = maxH * page.height;
+      const maxWordGapPx = Math.min(lineHeightPx * 1.35, page.width * 0.024);
+      if (gapX * page.width <= maxWordGapPx) {
+        targetIndex = i;
+        break;
+      }
+    }
+    if (targetIndex >= 0) {
+      const existing = merged[targetIndex];
+      const x = Math.min(existing.x, rect.x);
+      const y = Math.min(existing.y, rect.y);
+      const right = Math.max(existing.x + existing.width, rect.x + rect.width);
+      const bottom = Math.max(existing.y + existing.height, rect.y + rect.height);
+      merged[targetIndex] = { x, y, width: right - x, height: bottom - y };
+    } else {
+      merged.push({ ...rect });
+    }
+  }
+  return merged;
+}
+
 /** The rendered viewport is always rotation: 0; no text matching is used. */
-export function normalizeSelectionRects(rectangles: readonly ClientRectLike[], page: PageBounds): AnnotationRect[] {
+export function normalizeSelectionRects(
+  rectangles: readonly ClientRectLike[],
+  page: PageBounds,
+  options?: { mergeLines?: boolean },
+): AnnotationRect[] {
   if (page.width <= 0 || page.height <= 0) return [];
   const result: AnnotationRect[] = [];
   for (const rect of rectangles) {
@@ -19,7 +68,7 @@ export function normalizeSelectionRects(rectangles: readonly ClientRectLike[], p
     // DOM Range may include the same span and its child text rectangle.
     if (!result.some(existing => Math.abs(existing.x - x) < 0.0001 && Math.abs(existing.y - y) < 0.0001 && Math.abs(existing.width - candidate.width) < 0.0001 && Math.abs(existing.height - candidate.height) < 0.0001)) result.push(candidate);
   }
-  return result;
+  return options?.mergeLines ? mergeLineRects(result, page) : result;
 }
 
 export function clampPage(page: number, count: number): number {

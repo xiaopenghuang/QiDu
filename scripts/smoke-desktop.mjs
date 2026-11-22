@@ -356,6 +356,7 @@ try {
     element.closest('.textLayer').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     document.dispatchEvent(new Event('selectionchange'));
   });
+  await page.getByRole('button', { name: '阅读批注', exact: true }).click();
   await expect(page.getByRole('button', { name: '保存高亮', exact: true })).toBeVisible();
   await page.getByLabel('评论', { exact: true }).fill('Coordinate evidence note');
   assert.equal(await blocksUnload(), true, 'desktop close must protect annotation comment draft');

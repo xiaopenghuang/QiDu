@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { annotationSelectionPage, captureAnnotationSelection, extendRetainedAnnotationRange } from './annotation-selection';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { Annotation } from '../../../shared/contracts';
+import type { Annotation, AnnotationRect } from '../../../shared/contracts';
 import type { PdfSearchMatch } from '../search/matching';
 import PdfPage, { type TextSelection, type ZoomMode } from './PdfPage';
+import type { ReaderRotation, ReaderTool } from './reader-preferences';
 import { clampPage } from './geometry';
 import {
   createContinuousLayout, DEFAULT_PAGE_SIZE, getAnchorOffset, getContinuousHeight, getPageAnchor, getPageAtOffset,
@@ -21,6 +22,8 @@ export interface ContinuousPdfPagesProps {
   navigation: Navigation | null;
   scrollBlocked: boolean;
   zoom: ZoomMode;
+  rotation?: ReaderRotation;
+  tool?: ReaderTool;
   available: { width: number; height: number };
   annotations: readonly Annotation[];
   selectedId: string | null;
@@ -31,11 +34,15 @@ export interface ContinuousPdfPagesProps {
   onSelection(selection: TextSelection | null): void;
   onSelectionError?(error: string): void;
   onRendered(scale: number): void;
+  onAnnotationClick?(annotation: Annotation, point: { x: number; y: number }): void;
+  onAnnotationContextMenu?(annotation: Annotation, point: { x: number; y: number }): void;
+  onPageContextMenu?(page: number, point: { x: number; y: number }): void;
+  onAreaSelection?(page: number, rect: AnnotationRect, point: { x: number; y: number }): void;
 }
 
 type MarkerKind = 'annotation' | 'search';
 interface PageSizeCache { sizes: Map<number, PdfPageSize>; estimate: PdfPageSize | null }
-const pageSizeCaches = new WeakMap<PDFDocumentProxy, PageSizeCache>();
+const pageSizeCaches = new WeakMap<PDFDocumentProxy, Map<ReaderRotation, PageSizeCache>>();
 const noAnnotations: readonly Annotation[] = [];
 const noMatches: readonly PdfSearchMatch[] = [];
 
@@ -90,20 +97,22 @@ function ContinuousPage({ top, height, width, onPageSize, onRendered, onNavigate
 }
 
 export default function ContinuousPdfPages({
-  document: pdf, viewportRef, readingAnchor, scrollBlocked, page, navigation, zoom, available, annotations, selectedId,
+  document: pdf, viewportRef, readingAnchor, scrollBlocked, page, navigation, zoom, rotation = 0, tool = 'select', available, annotations, selectedId,
   searchMatches, searchTerm, searchTarget, onPageChange, onSelection, onSelectionError, onRendered,
+  onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection,
 }: ContinuousPdfPagesProps) {
   const cache = useMemo(() => {
-    const previous = pageSizeCaches.get(pdf);
-    if (previous) return previous;
-    const next: PageSizeCache = { sizes: new Map(), estimate: null };
-    pageSizeCaches.set(pdf, next);
-    return next;
-  }, [pdf]);
+    let byRotation = pageSizeCaches.get(pdf);
+    if (!byRotation) { byRotation = new Map(); pageSizeCaches.set(pdf, byRotation); }
+    let previous = byRotation.get(rotation);
+    if (!previous) { previous = { sizes: new Map(), estimate: null }; byRotation.set(rotation, previous); }
+    return previous;
+  }, [pdf, rotation]);
   const [sizeVersion, setSizeVersion] = useState(0);
   const { width, height } = available;
-  const layout = useMemo(() => createContinuousLayout(pdf.numPages, cache.sizes, cache.estimate ?? DEFAULT_PAGE_SIZE, { width, height }, zoom),
-    [pdf, cache, sizeVersion, width, height, zoom]);
+  const fallbackSize = rotation === 90 || rotation === 270 ? { width: DEFAULT_PAGE_SIZE.height, height: DEFAULT_PAGE_SIZE.width } : DEFAULT_PAGE_SIZE;
+  const layout = useMemo(() => createContinuousLayout(pdf.numPages, cache.sizes, cache.estimate ?? fallbackSize, { width, height }, zoom),
+    [pdf, cache, sizeVersion, width, height, zoom, fallbackSize]);
   const annotationsByPage = useMemo(() => byPage(annotations), [annotations]);
   const matchesByPage = useMemo(() => byPage(searchMatches), [searchMatches]);
   const selectedPage = selectedId ? annotations.find(annotation => annotation.id === selectedId)?.page : undefined;
@@ -116,6 +125,7 @@ export default function ContinuousPdfPages({
   const [selectionAnchor, setSelectionAnchor] = useState<number | null>(null);
   const selectionEnvelope = useRef<{ anchor: number; range: { first: number; last: number } } | null>(null);
   const gesture = useRef<{ anchor: number | null; pointer: boolean; shift: boolean }>({ anchor: null, pointer: false, shift: false });
+  const toolRef = useRef(tool); toolRef.current = tool;
   const selectionObserver = useRef({ onSelection, onSelectionError }); selectionObserver.current = { onSelection, onSelectionError };
   // Keep the origin and intervening pages mounted during native drag/Shift selection, not the whole document.
   useEffect(() => {
@@ -126,12 +136,13 @@ export default function ContinuousPdfPages({
       gesture.current.anchor = anchor; setSelectionAnchor(anchor);
     };
     const capture = () => {
+      if (toolRef.current !== 'select') return;
       const result = captureAnnotationSelection(root, window.getSelection());
       if (result.error) selectionObserver.current.onSelectionError?.(result.error);
       else if (result.selection) selectionObserver.current.onSelection(result.selection);
     };
     const pointerDown = (event: PointerEvent) => {
-      if (event.button !== 0 || scrollBlockedRef.current) return;
+      if (toolRef.current !== 'select' || event.button !== 0 || scrollBlockedRef.current) return;
       const target = event.target;
       const anchor = target instanceof Node ? annotationSelectionPage(root, target) : null;
       if (anchor === null) return;
@@ -353,12 +364,13 @@ export default function ContinuousPdfPages({
       </div>);
       continue;
     }
-    pages.push(<ContinuousPage key={pageNumber} document={pdf} page={pageNumber} zoom={zoom} available={available} renderCanvas={renderCanvas} retainText={retainText}
+    pages.push(<ContinuousPage key={pageNumber} document={pdf} page={pageNumber} zoom={zoom} rotation={rotation} tool={tool} available={available} renderCanvas={renderCanvas} retainText={retainText}
       top={getPageOffset(layout, pageNumber)} height={layout.heights[pageNumber - 1]} width={size.width * pageScale(size, available, zoom)}
       annotations={annotationsByPage.get(pageNumber) ?? noAnnotations} selectedId={selectedPage === pageNumber ? selectedId : null}
       annotationNavigationNonce={navigation?.nonce} searchMatches={matches} activeSearchIndex={activeSearchIndex}
       searchNavigationNonce={targetIndex >= 0 ? search?.nonce ?? 0 : 0}
-      onPageSize={recordSize} onRendered={reportRendered} onNavigateToMarker={navigateToMarker} onSelection={onSelection} aggregateSelection />);
+      onPageSize={recordSize} onRendered={reportRendered} onNavigateToMarker={navigateToMarker} onSelection={onSelection}
+      onAnnotationClick={onAnnotationClick} onAnnotationContextMenu={onAnnotationContextMenu} onPageContextMenu={onPageContextMenu} onAreaSelection={onAreaSelection} aggregateSelection />);
   }
   const lastOffset = getPageOffset(layout, layout.count);
   // Use the same 24px top and bottom inset as .reader-viewport and fitScale.

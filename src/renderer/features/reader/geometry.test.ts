@@ -17,6 +17,25 @@ test('selection coordinates do not change across scale or scroll offsets', () =>
   const second = normalizeSelectionRects([{ left: 20, top: -40, right: 500, bottom: 8 }], { left: -100, top: -200, width: 1200, height: 1600 });
   assert.deepEqual(second, first);
 });
+test('per-word rectangles on the same line merge cleanly while preserving separate lines and column gutters', () => {
+  const line1Words = [
+    { left: 140, top: 280, right: 190, bottom: 294 },
+    { left: 194, top: 280, right: 252, bottom: 294 },
+    { left: 256, top: 281, right: 300, bottom: 294 },
+  ];
+  const line2Words = [
+    { left: 140, top: 298, right: 210, bottom: 312 },
+    { left: 215, top: 298, right: 280, bottom: 312 },
+  ];
+  const rightColumnSameY = [{ left: 380, top: 280, right: 460, bottom: 294 }];
+  const merged = normalizeSelectionRects([...line1Words, ...rightColumnSameY, ...line2Words], page, { mergeLines: true });
+  assert.equal(merged.length, 3, 'two left-column lines + one right-column line remain 3 distinct strips');
+  assert.ok(Math.abs(merged[0].x - 40 / 600) < 1e-6);
+  assert.ok(Math.abs(merged[0].width - 160 / 600) < 1e-6);
+  assert.ok(Math.abs(merged[1].x - 280 / 600) < 1e-6);
+  assert.ok(Math.abs(merged[2].y - 98 / 800) < 1e-6);
+  assert.ok(Math.abs(merged[2].width - 140 / 600) < 1e-6);
+});
 test('page navigation restores and clamps valid integer pages', () => {
   assert.equal(clampPage(9.8, 4), 4); assert.equal(clampPage(-5, 4), 1);
   assert.equal(clampPage(NaN, 4), 1); assert.equal(clampPage(3, 4), 3);

@@ -1,15 +1,18 @@
-import type { Annotation, AnnotationPatch, QiduAPI } from '../../../shared/contracts';
+import type { Annotation, AnnotationPatch, AnnotationStyle, QiduAPI } from '../../../shared/contracts';
 
-export interface AnnotationEditDraft extends AnnotationPatch { expected: Annotation }
+export function annotationStyle(annotation: Pick<Annotation, 'style'>): AnnotationStyle {
+  return annotation.style ?? 'highlight';
+}
+export interface AnnotationEditDraft extends AnnotationPatch { style: AnnotationStyle; expected: Annotation }
 export type AnnotationEditConflict = 'changed' | 'deleted';
 export function createAnnotationEditDraft(annotation: Annotation): AnnotationEditDraft {
-  return { expected: { ...annotation, rects: annotation.rects.map(rect => ({ ...rect })) }, kind: annotation.kind, color: annotation.color, comment: annotation.comment };
+  return { expected: { ...annotation, rects: annotation.rects.map(rect => ({ ...rect })) }, kind: annotation.kind, style: annotationStyle(annotation), color: annotation.color, comment: annotation.comment };
 }
 export function hasAnnotationEditChanges(draft: AnnotationEditDraft | null): boolean {
-  return !!draft && (draft.kind !== draft.expected.kind || draft.color !== draft.expected.color || draft.comment !== draft.expected.comment);
+  return !!draft && (draft.kind !== draft.expected.kind || draft.style !== annotationStyle(draft.expected) || draft.color !== draft.expected.color || draft.comment !== draft.expected.comment);
 }
 export function sameAnnotation(left: Annotation, right: Annotation): boolean {
-  return left.id === right.id && left.paperId === right.paperId && left.sha256 === right.sha256 && left.page === right.page && left.kind === right.kind && left.color === right.color && left.quote === right.quote && left.comment === right.comment && left.createdAt === right.createdAt && left.rects.length === right.rects.length && left.rects.every((rect, index) => {
+  return left.id === right.id && left.paperId === right.paperId && left.sha256 === right.sha256 && left.page === right.page && left.kind === right.kind && annotationStyle(left) === annotationStyle(right) && left.color === right.color && left.quote === right.quote && left.comment === right.comment && left.createdAt === right.createdAt && left.rects.length === right.rects.length && left.rects.every((rect, index) => {
     const other = right.rects[index]; return rect.x === other.x && rect.y === other.y && rect.width === other.width && rect.height === other.height;
   });
 }
@@ -24,7 +27,8 @@ export function annotationEditConflictMessage(conflict: AnnotationEditConflict):
 export function annotationEditPatch(draft: AnnotationEditDraft): AnnotationPatch {
   if (draft.kind === 'comment' && !draft.comment.trim()) throw new Error('评论类型必须填写评论内容。');
   // Preserve comment text even when switching to highlight; changing type never silently discards a draft.
-  return { kind: draft.kind, color: draft.color, comment: draft.comment.trim() };
+  const includeStyle = draft.style !== annotationStyle(draft.expected) || draft.style !== 'highlight';
+  return { kind: draft.kind, color: draft.color, comment: draft.comment.trim(), ...(includeStyle ? { style: draft.style } : {}) };
 }
 export async function saveAnnotationEdit(api: Pick<QiduAPI, 'updateAnnotation'>, draft: AnnotationEditDraft, annotations: readonly Annotation[]): Promise<Annotation> {
   const conflict = annotationEditConflict(draft, annotations);
@@ -35,9 +39,10 @@ export async function saveAnnotationEdit(api: Pick<QiduAPI, 'updateAnnotation'>,
 export function applyAnnotationEditResult(annotations: readonly Annotation[], draft: AnnotationEditDraft, saved: Annotation): Annotation[] {
   return annotations.map(item => item.id === saved.id && (sameAnnotation(item, draft.expected) || sameAnnotation(item, saved)) ? saved : item);
 }
-export interface AnnotationFilters { color: Annotation['color'] | 'all'; kind: Annotation['kind'] | 'all'; query: string }
+export interface AnnotationFilters { color: Annotation['color'] | 'all'; kind: Annotation['kind'] | 'all'; style?: AnnotationStyle | 'all'; query: string }
 export function filterAnnotations(annotations: readonly Annotation[], filters: AnnotationFilters, editingId: string | null = null): Annotation[] {
   const query = filters.query.trim().toLocaleLowerCase();
-  return annotations.filter(item => item.id === editingId || ((filters.color === 'all' || item.color === filters.color) && (filters.kind === 'all' || item.kind === filters.kind) && (!query || (item.quote + '\n' + item.comment).toLocaleLowerCase().includes(query))))
+  const styleFilter = filters.style ?? 'all';
+  return annotations.filter(item => item.id === editingId || ((filters.color === 'all' || item.color === filters.color) && (filters.kind === 'all' || item.kind === filters.kind) && (styleFilter === 'all' || annotationStyle(item) === styleFilter) && (!query || (item.quote + '\n' + item.comment).toLocaleLowerCase().includes(query))))
     .sort((left, right) => left.page - right.page || left.createdAt.localeCompare(right.createdAt));
 }

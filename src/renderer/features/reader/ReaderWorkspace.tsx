@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent } from 'react';
 import type { Annotation, Collection, Note, Paper, QiduAPI } from '../../../shared/contracts';
 import ReaderLibraryPanel from './ReaderLibraryPanel';
+import { ReaderIcon } from './ReaderIcons';
 import { useConfirm } from '../library/ConfirmDialog';
 import { createFocusHandoff, type FocusHandoff } from '../library/library-a11y';
 import PdfReader, { type ReaderSessionHandle, type ReaderSessionState } from './PdfReader';
@@ -15,7 +16,7 @@ export interface ReaderWorkspaceProps {
   papers: Paper[]; collections?: Collection[]; annotations: Annotation[]; notes: Note[]; api: QiduAPI;
   onChanged(): Promise<void>; visible: boolean;
   request?: { paperId: string; nonce: number; page?: number; search?: string };
-  epoch: number; onReturn(focus?: FocusHandoff): void; onBusyChange?(busy: boolean): void; onTabsChange?(count: number): void;
+  epoch: number; onReturn(focus?: FocusHandoff): void; onSearchAcademic?(query: string): void; onBusyChange?(busy: boolean): void; onTabsChange?(count: number): void;
 }
 interface ReaderTab {
   paperId: string; sha256: string; paper: Paper;
@@ -24,7 +25,7 @@ interface ReaderTab {
 
 /** Keep this component mounted: hiding the workspace is a non-destructive return. */
 const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(function ReaderWorkspace(
-  { papers, collections = [], annotations, notes, api, onChanged, visible, request, epoch, onReturn, onBusyChange, onTabsChange }, ref,
+  { papers, collections = [], annotations, notes, api, onChanged, visible, request, epoch, onReturn, onSearchAcademic, onBusyChange, onTabsChange }, ref,
 ) {
   const confirmAction = useConfirm();
   const [state, setState] = useState<ReaderTabsState<ReaderTab>>({ tabs: [], activeId: null });
@@ -187,13 +188,26 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
     } finally { if (!returned) focus.cancel(); }
   }
 
+  async function searchAcademicFromReader(query: string) {
+    const trimmed = query.trim();
+    if (!trimmed || !onSearchAcademic || isBusy()) return;
+    setOperation(true);
+    try {
+      try { await Promise.all([...handles.current.values()].map(handle => handle.flushPosition())); } catch {
+        setNotice('阅读位置保存失败，阅读标签与草稿已保留。');
+        return;
+      }
+      try { await onChanged(); } catch { /* allow navigation even if snapshot refresh fails */ }
+      setNotice('');
+      onSearchAcademic(trimmed);
+    } finally { setOperation(false); }
+  }
+
   return <section className="reader-workspace" data-reader-workspace hidden={!visible} inert={!visible} aria-label="文献阅读工作区" aria-busy={busy}>
     <div className="reader-workspace-bar">
-      <button type="button" ref={libraryToggle} className="reader-library-toggle" data-reader-library-toggle
-        aria-label={libraryOpen ? '关闭文献列表' : '打开文献'} aria-expanded={libraryOpen} aria-controls="reader-library-panel" disabled={busy}
-        onClick={() => setLibraryOpen(value => !value)} onBlur={event => {
-          if (event.relatedTarget instanceof Node && !libraryArea.current?.contains(event.relatedTarget)) closeLibrary(false);
-        }}><span aria-hidden="true">＋</span> 打开文献</button>
+      <button type="button" className="reader-home-tab" aria-label="首页（文献库）" title="返回文献库首页（保留已打开标签）" disabled={busy} onClick={() => void returnToLibrary()}>
+        <ReaderIcon name="home" size={14} /><span>首页</span>
+      </button>
       <div className="reader-document-tabs" role="tablist" aria-label="已打开的文献" aria-orientation="horizontal">
         {state.tabs.map((tab, index) => {
           const selected = state.activeId === tab.paperId; const key = readerSessionKey(tab);
@@ -211,6 +225,11 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
               title={'关闭：' + paper.title} aria-label={'关闭：' + paper.title} onClick={() => void closeTab(tab.paperId)}>×</button>
           </div>;
         })}
+        <button type="button" ref={libraryToggle} className="reader-library-toggle" data-reader-library-toggle
+          title={libraryOpen ? '关闭文献列表' : '打开更多文献'} aria-label={libraryOpen ? '关闭文献列表' : '打开文献'} aria-expanded={libraryOpen} aria-controls="reader-library-panel" disabled={busy}
+          onClick={() => setLibraryOpen(value => !value)} onBlur={event => {
+            if (event.relatedTarget instanceof Node && !libraryArea.current?.contains(event.relatedTarget)) closeLibrary(false);
+          }}><ReaderIcon name="plus" size={14} /></button>
       </div>
       <span className="reader-document-count" aria-label={'已打开 ' + state.tabs.length + ' 份文献，上限 ' + MAX_READER_TABS}>{state.tabs.length} / {MAX_READER_TABS}</span>
     </div>
@@ -234,7 +253,8 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
           data-reader-panel data-paper-id={tab.paperId} data-reader-active={active ? 'true' : 'false'} hidden={!selected} inert={!active}>
           {!currentPaper && <p className="reader-workspace-stale" role="alert">此阅读会话的原文已更新或移除。草稿保留供复制，保存已停用。</p>}
           <PdfReader paper={currentPaper ?? tab.paper} annotations={annotations} notes={notes} api={api} onChanged={onChanged}
-            onClose={() => void returnToLibrary()} active={active} sessionAvailable={Boolean(currentPaper)} retainOnReturn idPrefix={panelId}
+            onClose={() => void returnToLibrary()} onSearchAcademic={onSearchAcademic ? query => void searchAcademicFromReader(query) : undefined}
+            active={active} sessionAvailable={Boolean(currentPaper)} retainOnReturn idPrefix={panelId}
             workspaceBlocked={operationBusy} jumpToPage={tab.navigation} initialSearch={tab.search} searchNonce={tab.searchNonce}
             sessionRef={handle => { if (handle) handles.current.set(key, handle); else handles.current.delete(key); }}
             onSessionStateChange={next => reportState(key, next)} />
