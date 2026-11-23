@@ -34,7 +34,10 @@ export type ReaderIconName =
   | 'theme'
   | 'twoPage'
   | 'continuous'
-  | 'singlePage';
+  | 'singlePage'
+  | 'historyBack'
+  | 'historyForward'
+  | 'help';
 
 const paths: Record<ReaderIconName, ReactNode> = {
   home: <path d="M3 10.5 12 3l9 7.5M5.5 9.5V20h5v-5.5h3V20h5V9.5" />,
@@ -71,6 +74,9 @@ const paths: Record<ReaderIconName, ReactNode> = {
   twoPage: <><rect x="3" y="4.5" width="8" height="15" rx="1.2" /><rect x="13" y="4.5" width="8" height="15" rx="1.2" /></>,
   continuous: <><rect x="5.5" y="2.5" width="13" height="8" rx="1.2" /><rect x="5.5" y="13.5" width="13" height="8" rx="1.2" /></>,
   singlePage: <rect x="5.5" y="3.5" width="13" height="17" rx="1.5" />,
+  historyBack: <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />,
+  historyForward: <path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />,
+  help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.6-2.3 2.1-2.3 3.4M12 17.2h.01" /></>,
 };
 
 export function ReaderIcon({ name, size = 16 }: { name: ReaderIconName; size?: number }) {

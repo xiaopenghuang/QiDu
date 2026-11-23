@@ -59,6 +59,41 @@ export function nextRotation(current: ReaderRotation, delta: 90 | -90): ReaderRo
   return (((current + delta) % 360) + 360) % 360 as ReaderRotation;
 }
 
+export function zoomByWheelDelta(currentScale: number, deltaY: number): number {
+  if (!Number.isFinite(currentScale) || currentScale <= 0 || !Number.isFinite(deltaY) || deltaY === 0) {
+    return Math.min(4, Math.max(0.1, Number.isFinite(currentScale) ? currentScale : 1));
+  }
+  const factor = deltaY < 0 ? 1.12 : 1 / 1.12;
+  const next = Math.round(currentScale * factor * 100) / 100;
+  return Math.min(4, Math.max(0.1, next));
+}
+
+export interface PageHistoryState {
+  entries: number[];
+  index: number;
+}
+
+const MAX_HISTORY_ENTRIES = 30;
+
+export function createPageHistory(initialPage: number): PageHistoryState {
+  return { entries: [Math.max(1, Math.trunc(initialPage) || 1)], index: 0 };
+}
+
+export function pushPageHistory(state: PageHistoryState, page: number): PageHistoryState {
+  const target = Math.max(1, Math.trunc(page) || 1);
+  if (state.entries[state.index] === target) return state;
+  const truncated = state.entries.slice(0, state.index + 1);
+  truncated.push(target);
+  const entries = truncated.length > MAX_HISTORY_ENTRIES ? truncated.slice(truncated.length - MAX_HISTORY_ENTRIES) : truncated;
+  return { entries, index: entries.length - 1 };
+}
+
+export function stepPageHistory(state: PageHistoryState, delta: -1 | 1): { state: PageHistoryState; page: number | null } {
+  const nextIndex = state.index + delta;
+  if (nextIndex < 0 || nextIndex >= state.entries.length) return { state, page: null };
+  return { state: { entries: state.entries, index: nextIndex }, page: state.entries[nextIndex] };
+}
+
 export function formatSelectionCitation(paper: Pick<Paper, 'title' | 'bibliographicTitle' | 'authors' | 'year'>, page: number, quote: string): string {
   const cleanQuote = quote.trim();
   const title = (paper.bibliographicTitle?.trim() || paper.title).trim();

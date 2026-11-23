@@ -4,6 +4,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { Annotation, AnnotationRect } from '../../../shared/contracts';
 import type { PdfSearchMatch } from '../search/matching';
 import PdfPage, { type TextSelection, type ZoomMode } from './PdfPage';
+import type { PdfPageLink } from './pdf-links';
 import type { ReaderRotation, ReaderTool } from './reader-preferences';
 import { clampPage } from './geometry';
 import {
@@ -12,7 +13,7 @@ import {
 } from './continuous-pages';
 import './continuous-pages.css';
 
-interface Navigation { page: number; nonce: number }
+interface Navigation { page: number; progress?: number; nonce: number }
 interface SearchTarget { match: PdfSearchMatch; term: string; nonce: number }
 export interface ContinuousPdfPagesProps {
   document: PDFDocumentProxy;
@@ -38,6 +39,8 @@ export interface ContinuousPdfPagesProps {
   onAnnotationContextMenu?(annotation: Annotation, point: { x: number; y: number }): void;
   onPageContextMenu?(page: number, point: { x: number; y: number }): void;
   onAreaSelection?(page: number, rect: AnnotationRect, point: { x: number; y: number }): void;
+  onPdfLinkClick?(link: PdfPageLink): void;
+  linkTargetFlash?: { page: number; y: number; nonce: number } | null;
 }
 
 type MarkerKind = 'annotation' | 'search';
@@ -99,7 +102,7 @@ function ContinuousPage({ top, height, width, onPageSize, onRendered, onNavigate
 export default function ContinuousPdfPages({
   document: pdf, viewportRef, readingAnchor, scrollBlocked, page, navigation, zoom, rotation = 0, tool = 'select', available, annotations, selectedId,
   searchMatches, searchTerm, searchTarget, onPageChange, onSelection, onSelectionError, onRendered,
-  onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection,
+  onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, linkTargetFlash = null,
 }: ContinuousPdfPagesProps) {
   const cache = useMemo(() => {
     let byRotation = pageSizeCaches.get(pdf);
@@ -262,7 +265,10 @@ export default function ContinuousPdfPages({
       current.search = search;
       if (nextNavigation || nextSearch) {
         const targetPage = clampPage(nextNavigation?.page ?? nextSearch?.match.page ?? page, pdf.numPages);
-        element.scrollTop = getPageOffset(layout, targetPage);
+        const progress = nextNavigation?.progress ?? 0;
+        element.scrollTop = progress > 0
+          ? getAnchorOffset(layout, { page: targetPage, progress, gapOffset: 0 })
+          : getPageOffset(layout, targetPage);
         if (nextNavigation) element.scrollLeft = 0;
         if (nextSearch && nextSearch.match.page === targetPage) {
           current.pendingMarker = { page: targetPage, kind: 'search', target: nextSearch.nonce, offset: element.scrollTop };
@@ -370,7 +376,8 @@ export default function ContinuousPdfPages({
       annotationNavigationNonce={navigation?.nonce} searchMatches={matches} activeSearchIndex={activeSearchIndex}
       searchNavigationNonce={targetIndex >= 0 ? search?.nonce ?? 0 : 0}
       onPageSize={recordSize} onRendered={reportRendered} onNavigateToMarker={navigateToMarker} onSelection={onSelection}
-      onAnnotationClick={onAnnotationClick} onAnnotationContextMenu={onAnnotationContextMenu} onPageContextMenu={onPageContextMenu} onAreaSelection={onAreaSelection} aggregateSelection />);
+      onAnnotationClick={onAnnotationClick} onAnnotationContextMenu={onAnnotationContextMenu} onPageContextMenu={onPageContextMenu} onAreaSelection={onAreaSelection}
+      onPdfLinkClick={onPdfLinkClick} linkTargetFlash={linkTargetFlash?.page === pageNumber ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} aggregateSelection />);
   }
   const lastOffset = getPageOffset(layout, layout.count);
   // Use the same 24px top and bottom inset as .reader-viewport and fitScale.

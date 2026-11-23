@@ -117,6 +117,7 @@ class FakeBridge implements QiduAPI {
   setEasyScholarKey(key: string): Promise<ResearchSettings> { return this.result('setEasyScholarKey', [key], settings); }
   journalRanking(id: string, refresh?: boolean): Promise<JournalRankingResult> { return this.result('journalRanking', [id, refresh], ranking); }
   openResearchResource(resource: ResearchResource, id?: string): Promise<void> { return this.result('openResearchResource', [resource, id], undefined); }
+  openExternalUrl(url: string): Promise<void> { return this.result('openExternalUrl', [url], undefined); }
   lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
   lookupMetadataWithProvider(id: string, query?: import('../src/shared/contracts').MetadataQuery, options?: import('../src/shared/metadata-provider').MetadataProviderOptions): Promise<import('../src/shared/metadata-provider').MetadataProviderResult> { return this.result('lookupMetadataWithProvider', [id, query, options], providerLookup); }
   reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
@@ -194,6 +195,7 @@ const cases = {
   setEasyScholarKey: { args: ['key'], value: settings, invoke: api => api.setEasyScholarKey('key') },
   journalRanking: { args: ['paper-1', true], value: ranking, invoke: api => api.journalRanking('paper-1', true) },
   openResearchResource: { args: ['letpub', 'paper-1'], value: undefined, invoke: api => api.openResearchResource('letpub', 'paper-1') },
+  openExternalUrl: { args: ['https://doi.org/10.1016/j.ress.2025.111309'], value: undefined, invoke: api => api.openExternalUrl('https://doi.org/10.1016/j.ress.2025.111309') },
   lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
   lookupMetadataWithProvider: { args: ['paper-1', lookupQuery, providerOptions], value: providerLookup, invoke: api => api.lookupMetadataWithProvider('paper-1', lookupQuery, providerOptions) },
   reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },

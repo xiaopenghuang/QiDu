@@ -162,6 +162,14 @@ function registerIPC() {
   handle('setEasyScholarKey', async key => { const settings = await research.setKey(key); resumeRankings(); return settings; });
   handle('journalRanking', (paperId, refresh) => research.ranking(paperId, refresh));
   handle('openResearchResource', (resource, paperId) => research.openResource(resource, paperId));
+  handle('openExternalUrl', raw => {
+    const value = text(raw, 2048).trim();
+    if (!value || /[\u0000-\u001f\u007f]/.test(value)) throw new Error('外部链接格式无效');
+    let parsed: URL;
+    try { parsed = new URL(value); } catch { throw new Error('外部链接格式无效'); }
+    if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) throw new Error('仅允许打开 http、https 或 mailto 链接');
+    return shell.openExternal(parsed.href);
+  });
   handle('importPdfs', value => fileOperation(async () => {
     const options = importOptions(value);
     const result = await dialog.showOpenDialog(window!, { title: '导入 PDF 文献', filters: [{ name: 'PDF 文献', extensions: ['pdf'] }], properties: ['openFile', 'multiSelections'] });
@@ -289,7 +297,20 @@ function resumeRankings() {
   }
 }
 function createWindow() {
-  window = new BrowserWindow({ title: '栖读 · 文献工作台', width: 1440, height: 920, minWidth: 800, minHeight: 600, backgroundColor: '#eef2ed', show: false, webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
+  window = new BrowserWindow({
+    title: '栖读 · 文献工作台',
+    width: 1440,
+    height: 920,
+    minWidth: 800,
+    minHeight: 600,
+    backgroundColor: '#f4f3ef',
+    titleBarStyle: 'hidden',
+    ...(process.platform !== 'darwin'
+      ? { titleBarOverlay: { color: '#00000000', symbolColor: '#4a4842', height: 34 } }
+      : { trafficLightPosition: { x: 12, y: 10 } }),
+    show: false,
+    webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true },
+  });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== entryUrl) event.preventDefault(); });
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

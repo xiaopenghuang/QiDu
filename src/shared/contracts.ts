@@ -101,6 +101,8 @@ export interface QiduAPI {
   journalRanking(paperId: string, refresh?: boolean): Promise<JournalRankingResult>;
   onJournalRankingUpdated(listener: (ranking: JournalRanking) => void): () => void;
   openResearchResource(resource: ResearchResource, paperId?: string): Promise<void>;
+  /** Open a validated http(s)/mailto URL (e.g. DOI link inside a PDF) in the system browser. */
+  openExternalUrl(url: string): Promise<void>;
   lookupMetadata(id: string, query?: MetadataQuery): Promise<MetadataLookup>;
   lookupMetadataWithProvider(id: string, query?: MetadataQuery, options?: MetadataProviderOptions): Promise<MetadataProviderResult>;
   reidentifyMetadata(id: string): Promise<MetadataLookup>;

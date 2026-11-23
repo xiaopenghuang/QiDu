@@ -14,6 +14,8 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function makeFixturePdf(pages = 6) {
   const objects = [null, '<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R >>', '', '<< /Type /Outlines /First 4 0 R /Last 4 0 R /Count 1 >>', '<< /Title (Section 1 Introduction) /Parent 3 0 R /Dest [5 0 R /Fit] >>'];
   const kids = [];
+  const page6Obj = 5 + (pages - 1) * 2;
+  const linkAnnotObj = 5 + pages * 2 + 2;
   for (let p = 1; p <= pages; p++) {
     const pageObj = 5 + (p - 1) * 2;
     const contentObj = pageObj + 1;
@@ -26,7 +28,7 @@ function makeFixturePdf(pages = 6) {
         'BT /F1 11 Tf 56 708 Td (Line B: Underline annotation target sentence on page 1.) Tj ET',
         'BT /F1 11 Tf 56 680 Td (Line C: Squiggly annotation target sentence on page 1.) Tj ET',
         'BT /F1 11 Tf 56 652 Td (Line D: Strikethrough annotation target sentence on page 1.) Tj ET',
-        'BT /F1 11 Tf 56 624 Td (Line E: Domain adaptation search keyword needle for reader pro.) Tj ET',
+        'BT /F1 11 Tf 56 624 Td (Line E: Domain adaptation search keyword needle for reader pro [1].) Tj ET',
         // Abstract block (upper right, like Elsevier) followed by whitespace gap and 2-column body below
         'BT /F1 11 Tf 210 580 Td (ABSTRACT) Tj ET',
         'BT /F1 10 Tf 210 560 Td (Abstract) Tj 42 0 Td (first) Tj 22 0 Td (sentence) Tj 46 0 Td (for) Tj 18 0 Td (drag) Tj 26 0 Td (selection) Tj 46 0 Td (check.) Tj ET',
@@ -36,15 +38,21 @@ function makeFixturePdf(pages = 6) {
         'BT /F1 10 Tf 56 460 Td (Left column body text must not be selected when dragging Abstract.) Tj ET',
         'BT /F1 10 Tf 320 480 Td (Right column body text must stay unselected too.) Tj ET',
       ].join('\n')
-      : [
-        'BT /F1 18 Tf 56 760 Td (Physics-informed domain adaptation framework - Page ' + p + ') Tj',
-        '/F1 12 Tf 0 -36 Td (Line A: Selectable highlight evidence for floating popover verification.) Tj',
-        '0 -28 Td (Line B: Underline annotation target sentence on page ' + p + '.) Tj',
-        '0 -28 Td (Line C: Squiggly annotation target sentence on page ' + p + '.) Tj',
-        '0 -28 Td (Line D: Strikethrough annotation target sentence on page ' + p + '.) Tj',
-        '0 -28 Td (Line E: Domain adaptation search keyword needle for reader pro.) Tj ET',
-      ].join('\n');
-    objects[pageObj] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ' + (5 + pages * 2) + ' 0 R >> >> /Contents ' + contentObj + ' 0 R >>';
+      : p === pages
+        ? [
+          'BT /F1 18 Tf 56 760 Td (References - Page ' + p + ') Tj ET',
+          'BT /F1 11 Tf 56 320 Td ([1] Gou L. et al. Hybrid deep learning for wellhead pressure forecasting, 2025.) Tj ET',
+        ].join('\n')
+        : [
+          'BT /F1 18 Tf 56 760 Td (Physics-informed domain adaptation framework - Page ' + p + ') Tj',
+          '/F1 12 Tf 0 -36 Td (Line A: Selectable highlight evidence for floating popover verification.) Tj',
+          '0 -28 Td (Line B: Underline annotation target sentence on page ' + p + '.) Tj',
+          '0 -28 Td (Line C: Squiggly annotation target sentence on page ' + p + '.) Tj',
+          '0 -28 Td (Line D: Strikethrough annotation target sentence on page ' + p + '.) Tj',
+          '0 -28 Td (Line E: Domain adaptation search keyword needle for reader pro.) Tj ET',
+        ].join('\n');
+    const annotsEntry = p === 1 ? ' /Annots [' + linkAnnotObj + ' 0 R]' : '';
+    objects[pageObj] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ' + (5 + pages * 2) + ' 0 R >> >> /Contents ' + contentObj + ' 0 R' + annotsEntry + ' >>';
     objects[contentObj] = '<< /Length ' + Buffer.byteLength(lines) + ' >>\nstream\n' + lines + '\nendstream';
   }
   objects[2] = '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + pages + ' >>';
@@ -52,6 +60,7 @@ function makeFixturePdf(pages = 6) {
   const infoObj = fontObj + 1;
   objects[fontObj] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
   objects[infoObj] = '<< /Title (Physics-informed domain adaptation framework) /Author (M. Kavianpour; P. Kavianpour) >>';
+  objects[linkAnnotObj] = '<< /Type /Annot /Subtype /Link /Rect [370 618 420 638] /Border [0 0 0] /Dest [' + page6Obj + ' 0 R /XYZ 56 320 null] >>';
   let pdf = '%PDF-1.7\n';
   const offsets = [0];
   for (let i = 1; i < objects.length; i++) {
@@ -126,6 +135,22 @@ try {
   await expect.poll(async () => (await page.evaluate(() => window.qidu.snapshot())).papers.filter(p => p.pageCount === 6).length, { timeout: 30000 }).toBe(1);
   const closeImport = page.getByRole('button', { name: '关闭导入报告', exact: true });
   if (await closeImport.isVisible()) await closeImport.click();
+
+  // 0. Library UI polish: differentiated nav icons, sort, density toggle, quick star, Ctrl+K search shortcut
+  await expect(page.getByLabel('排序文献', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '紧凑视图', exact: true })).toBeVisible();
+  await page.locator('.paper-star-btn').first().click();
+  await expect.poll(async () => (await page.evaluate(() => window.qidu.snapshot())).papers[0].starred).toBe(true);
+  await page.keyboard.press('Control+k');
+  await expect(page.getByLabel('检索文献、笔记和批注', { exact: true })).toBeFocused();
+  await page.locator('.paper-row').first().focus();
+  const shot0 = join(reportDir, '00-polished-library-workspace.png');
+  await page.screenshot({ path: shot0 });
+  report.screenshots.push(shot0);
+  await page.getByRole('button', { name: '紧凑视图', exact: true }).click();
+  await expect(page.locator('.paper-list')).toHaveClass(/is-compact/);
+  await page.getByRole('button', { name: '舒适视图', exact: true }).click();
+  report.checks.push('library-sort-density-quick-star-and-ctrl-k');
 
   await page.locator('.paper-row').first().getByRole('button', { name: '阅读', exact: true }).click();
   await expect(page.locator('[data-annotation-page="1"] .textLayer span').first()).toBeVisible({ timeout: 30000 });
@@ -239,11 +264,60 @@ try {
 
   await selectLine('Line D:');
   await expect(popover).toBeVisible();
-  await popover.getByRole('button', { name: '删除线标注', exact: true }).click();
+  await popover.getByRole('button', { name: '快捷评论', exact: true }).click();
+  await popover.getByLabel('快捷评论输入', { exact: true }).fill('Key ablation result to cite in section 3');
+  await popover.getByLabel('快捷评论样式', { exact: true }).selectOption('strikethrough');
+  await popover.getByRole('button', { name: '保存', exact: true }).click();
   await expect.poll(async () => (await page.evaluate(() => window.qidu.snapshot())).annotations.length).toBe(4);
-  report.checks.push('quiet-popover-dismiss-line-merge-and-multicolumn-selection');
+  // Sticky comment pin must appear on page for commented annotation
+  await expect(page.locator('[data-annotation-comment-pin]')).toHaveCount(1);
+  report.checks.push('quiet-popover-dismiss-line-merge-multicolumn-and-comment-pin');
 
-  // 3. Area box drag annotation + direct click existing annotation quick bubble (recolor)
+  // 2b. Page jump history (Alt+Left/Right + toolbar buttons), Ctrl+wheel zoom, and shortcuts cheat sheet
+  const pageInput = page.getByLabel('页码，输入后按回车跳转', { exact: true });
+  await pageInput.fill('4');
+  await pageInput.press('Enter');
+  await expect(pageInput).toHaveValue('4');
+  await page.getByRole('button', { name: '后退到上一个阅读位置', exact: true }).click();
+  await expect(pageInput).toHaveValue('1');
+  await page.getByRole('button', { name: '前进到下一个阅读位置', exact: true }).click();
+  await expect(pageInput).toHaveValue('4');
+  await page.getByRole('button', { name: '后退到上一个阅读位置', exact: true }).click();
+  await expect(pageInput).toHaveValue('1');
+  await page.getByRole('button', { name: '阅读快捷键说明', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '阅读快捷键说明', exact: true })).toBeVisible();
+  const shotShortcuts = join(reportDir, '06-reader-shortcuts-and-comment-pin.png');
+  await page.screenshot({ path: shotShortcuts });
+  report.screenshots.push(shotShortcuts);
+  await page.getByRole('button', { name: '关闭快捷键说明', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '阅读快捷键说明', exact: true })).toHaveCount(0);
+
+  // 2c. Click embedded PDF citation Link annotation [1] -> jumps to Page 6 reference target & Alt+Left returns to Page 1!
+  const page1Stage = page.locator('[data-annotation-page="1"]');
+  await expect(page1Stage).toHaveAttribute('data-pdf-link-count', '1');
+  const stageBox = await page1Stage.boundingBox();
+  assert.ok(stageBox);
+  // Link rect is [370 618 420 638] on [0 0 595 842] => center x = 395/595, y = (842 - 628)/842
+  await page.mouse.click(stageBox.x + (395 / 595) * stageBox.width, stageBox.y + ((842 - 628) / 842) * stageBox.height);
+  await expect(pageInput).toHaveValue('6', { timeout: 10000 });
+  await expect(page.locator('.reader-toast')).toContainText('已跳转至第 6 页');
+  await page.getByRole('button', { name: '后退到上一个阅读位置', exact: true }).click();
+  await expect(pageInput).toHaveValue('1', { timeout: 10000 });
+  report.checks.push('page-jump-history-pdf-citation-link-and-shortcuts-popover');
+
+  // 3. Area box drag annotation + direct click existing annotation quick bubble (recolor) + polished confirm dialog screenshot
+  await page.locator('[data-annotation-comment-pin]').first().click();
+  const commentBubble = page.getByRole('dialog', { name: '批注快捷操作', exact: true });
+  await expect(commentBubble).toBeVisible();
+  await commentBubble.getByRole('button', { name: '快捷删除批注', exact: true }).click();
+  const confirmModal = page.locator('dialog.qidu-confirm');
+  await expect(confirmModal).toBeVisible();
+  const shotConfirm = join(reportDir, '07-polished-confirm-dialog.png');
+  await page.screenshot({ path: shotConfirm });
+  report.screenshots.push(shotConfirm);
+  await confirmModal.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(confirmModal).toHaveCount(0);
+
   await page.getByRole('button', { name: '区域框选批注', exact: true }).click();
   const pageBox = await page.locator('[data-annotation-page="1"]').boundingBox();
   const vpBox = await page.locator('.reader-viewport').boundingBox();

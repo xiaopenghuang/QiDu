@@ -49,6 +49,7 @@ const api: QiduAPI = {
     return () => { ipcRenderer.removeListener('qidu:journalRankingUpdated', receive); };
   },
   openResearchResource: (resource, paperId) => ipcRenderer.invoke('qidu:openResearchResource', resource, paperId),
+  openExternalUrl: url => ipcRenderer.invoke('qidu:openExternalUrl', url),
   lookupMetadata: (id, query) => ipcRenderer.invoke('qidu:lookupMetadata', id, query),
   lookupMetadataWithProvider: (id, query, options) => ipcRenderer.invoke('qidu:lookupMetadataWithProvider', id, query, options),
   reidentifyMetadata: id => ipcRenderer.invoke('qidu:reidentifyMetadata', id),

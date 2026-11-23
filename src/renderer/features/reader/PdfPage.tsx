@@ -6,6 +6,7 @@ import { fitScale } from './geometry';
 import { getCanvasBackingSize } from './reader-performance';
 import { captureAnnotationSelection, type TextSelection } from './annotation-selection';
 import { hitTestPageAnnotation, normalizeAreaRect, type ReaderRotation, type ReaderTool } from './reader-preferences';
+import { extractPageLinks, hitTestPageLink, pdfLinkTooltip, type PdfPageLink } from './pdf-links';
 import { registerTextLayerSelection } from './text-layer-selection';
 export type { TextSelection } from './annotation-selection';
 import type { TextMatch } from '../search/matching';
@@ -30,9 +31,11 @@ interface PageProps {
   onAnnotationContextMenu?(annotation: Annotation, point: { x: number; y: number }): void;
   onPageContextMenu?(page: number, point: { x: number; y: number }): void;
   onAreaSelection?(page: number, rect: AnnotationRect, point: { x: number; y: number }): void;
+  onPdfLinkClick?(link: PdfPageLink): void;
+  linkTargetFlash?: { y: number; nonce: number } | null;
 }
 
-export default function PdfPage({ document: pdf, page: pageNumber, zoom, available, rotation = 0, tool = 'select', annotations, selectedId, annotationNavigationNonce, searchMatches, activeSearchIndex, searchNavigationNonce, onSelection, onRendered, onPageSize, onNavigateToMarker, onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, aggregateSelection = false, onSelectionError, renderCanvas = true, retainText = true }: PageProps) {
+export default function PdfPage({ document: pdf, page: pageNumber, zoom, available, rotation = 0, tool = 'select', annotations, selectedId, annotationNavigationNonce, searchMatches, activeSearchIndex, searchNavigationNonce, onSelection, onRendered, onPageSize, onNavigateToMarker, onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, linkTargetFlash = null, aggregateSelection = false, onSelectionError, renderCanvas = true, retainText = true }: PageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const textHostRef = useRef<HTMLDivElement>(null);
@@ -48,6 +51,9 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
   const [searchHighlights, setSearchHighlights] = useState<SearchHighlight[]>([]);
   const areaDrag = useRef<{ pointerId: number; start: { x: number; y: number } } | null>(null);
   const [areaPreview, setAreaPreview] = useState<AnnotationRect | null>(null);
+  const [pageLinks, setPageLinks] = useState<PdfPageLink[]>([]);
+  const [hoveredLink, setHoveredLink] = useState<PdfPageLink | null>(null);
+  const pointerDownPos = useRef<{ x: number; y: number } | null>(null);
   // Numeric zoom and fit-width do not rebuild a live selection when only viewport height changes.
   const fitWidth = typeof zoom === 'number' ? 0 : available.width;
   const fitHeight = zoom === 'page' ? available.height : 0;
@@ -154,6 +160,16 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
   }, [source, renderCanvas]);
 
   useEffect(() => {
+    let cancelled = false;
+    setPageLinks([]); setHoveredLink(null);
+    if (!source || (!retainText && !renderCanvas)) return;
+    void source.page.getAnnotations({ intent: 'display' }).then(raw => {
+      if (!cancelled && Array.isArray(raw)) setPageLinks(extractPageLinks(raw, source.viewport));
+    }).catch(() => { if (!cancelled) setPageLinks([]); });
+    return () => { cancelled = true; };
+  }, [source, retainText, renderCanvas]);
+
+  useEffect(() => {
     if (status !== 'ready' && status !== 'empty') return;
     if (!selectedId) return;
     const target = Array.from(stageRef.current?.querySelectorAll<HTMLElement>('[data-annotation-id]') ?? []).find(element => element.dataset.annotationId === selectedId);
@@ -187,12 +203,39 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
     else if (captured.selection) onSelection(captured.selection);
   }
 
+  function handlePagePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button === 0) pointerDownPos.current = { x: event.clientX, y: event.clientY };
+  }
+
+  function handlePageMouseMove(event: ReactMouseEvent<HTMLDivElement>) {
+    if (tool !== 'select' || !pageLinks.length || !stageRef.current || event.buttons !== 0) {
+      if (hoveredLink) setHoveredLink(null);
+      return;
+    }
+    const hit = hitTestPageLink(pageLinks, event.clientX, event.clientY, stageRef.current.getBoundingClientRect());
+    setHoveredLink(current => current?.id === hit?.id ? current : hit);
+  }
+
   function handlePageClick(event: ReactMouseEvent<HTMLDivElement>) {
-    if (tool !== 'select' || !stageRef.current || !onAnnotationClick) return;
+    if (tool !== 'select' || !stageRef.current) return;
+    const down = pointerDownPos.current;
+    pointerDownPos.current = null;
+    if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
     const native = window.getSelection();
     if (native && !native.isCollapsed && native.toString().trim()) return;
-    const hit = hitTestPageAnnotation(annotations, event.clientX, event.clientY, stageRef.current.getBoundingClientRect());
-    if (hit) onAnnotationClick(hit, { x: event.clientX, y: event.clientY });
+    const stageRect = stageRef.current.getBoundingClientRect();
+    const hitAnnotation = onAnnotationClick ? hitTestPageAnnotation(annotations, event.clientX, event.clientY, stageRect) : null;
+    if (hitAnnotation && onAnnotationClick) {
+      onAnnotationClick(hitAnnotation, { x: event.clientX, y: event.clientY });
+      return;
+    }
+    if (onPdfLinkClick && pageLinks.length) {
+      const hitLink = hitTestPageLink(pageLinks, event.clientX, event.clientY, stageRect);
+      if (hitLink) {
+        event.preventDefault();
+        onPdfLinkClick(hitLink);
+      }
+    }
   }
 
   function handleContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
@@ -228,11 +271,19 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
   }
 
   return <div className="reader-page-wrap">
-    <div className="reader-page" ref={stageRef} role="region" aria-label={'PDF 第 ' + pageNumber + ' 页'} aria-busy={(retainText && status === 'loading') || (renderCanvas && canvasStatus === 'loading')} tabIndex={0}
-      data-pdf-page-rendered={canvasStatus === 'ready' ? '' : undefined} data-pdf-canvas-state={canvasStatus} data-annotation-page={pageNumber} data-annotation-text-state={retainText ? status : 'unloaded'}
-      onPointerUp={captureSelection} onKeyUp={captureSelection} onClick={handlePageClick} onContextMenu={handleContextMenu}>
+    <div className={'reader-page' + (hoveredLink ? ' is-link-hover' : '')} ref={stageRef} role="region" aria-label={'PDF 第 ' + pageNumber + ' 页'} aria-busy={(retainText && status === 'loading') || (renderCanvas && canvasStatus === 'loading')} tabIndex={0}
+      title={hoveredLink ? pdfLinkTooltip(hoveredLink) : undefined}
+      data-pdf-page-rendered={canvasStatus === 'ready' ? '' : undefined} data-pdf-canvas-state={canvasStatus} data-annotation-page={pageNumber} data-annotation-text-state={retainText ? status : 'unloaded'} data-pdf-link-count={pageLinks.length || undefined}
+      onPointerDown={handlePagePointerDown} onPointerUp={captureSelection} onKeyUp={captureSelection} onMouseMove={handlePageMouseMove} onMouseLeave={() => setHoveredLink(null)} onClick={handlePageClick} onContextMenu={handleContextMenu}>
       <div className="reader-canvas-host" ref={canvasHostRef} />
       <div className="reader-text-host" ref={textHostRef} />
+      {hoveredLink && <div className="reader-link-layer" aria-hidden="true">
+        {hoveredLink.rects.map((rect, index) => (
+          <span key={hoveredLink.id + ':' + index} className={'reader-link-hover-rect' + (hoveredLink.kind === 'external' ? ' is-external' : '')}
+            style={{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.width * 100 + '%', height: rect.height * 100 + '%' }} />
+        ))}
+      </div>}
+      {linkTargetFlash && <div key={'flash:' + linkTargetFlash.nonce} className="reader-link-target-flash" aria-hidden="true" style={{ top: Math.max(0, Math.min(96, linkTargetFlash.y * 100 - 1)) + '%' }} />}
       {status === 'ready' && <div className="reader-search-layer" aria-hidden="true">
         {searchHighlights.map((highlight, index) => <span key={highlight.match + ':' + index} data-search-match={highlight.match} className={'reader-search-mark' + (highlight.match === activeSearchIndex ? ' is-active' : '')}
           style={{ left: highlight.rect.x * 100 + '%', top: highlight.rect.y * 100 + '%', width: highlight.rect.width * 100 + '%', height: highlight.rect.height * 100 + '%' }} />)}
@@ -245,6 +296,30 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
             style={{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.width * 100 + '%', height: rect.height * 100 + '%' } as CSSProperties} />);
         })}
       </div>}
+      {(status === 'ready' || status === 'empty') && annotations.some(item => item.comment.trim().length > 0 && item.rects.length > 0) && (
+        <div className="reader-pin-layer">
+          {annotations.filter(item => item.comment.trim().length > 0 && item.rects.length > 0).map(annotation => {
+            const anchor = annotation.rects[0];
+            const leftPct = Math.min(98, (anchor.x + anchor.width) * 100);
+            const topPct = Math.max(0.5, anchor.y * 100);
+            return (
+              <button
+                key={'pin:' + annotation.id}
+                type="button"
+                className={'reader-comment-pin reader-pin-' + annotation.color + (selectedId === annotation.id ? ' is-selected' : '')}
+                data-annotation-comment-pin={annotation.id}
+                style={{ left: leftPct + '%', top: topPct + '%' }}
+                title={'批注评论：' + annotation.comment.slice(0, 180)}
+                aria-label={'查看第 ' + annotation.page + ' 页批注评论'}
+                onClick={event => {
+                  event.stopPropagation();
+                  onAnnotationClick?.(annotation, { x: event.clientX, y: event.clientY });
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
       {tool === 'area' && <div className="reader-area-overlay" aria-label={'在第 ' + pageNumber + ' 页拖动框选区域批注'}
         onPointerDown={handleAreaPointerDown} onPointerMove={handleAreaPointerMove} onPointerUp={handleAreaPointerUp} onPointerCancel={() => { areaDrag.current = null; setAreaPreview(null); }}>
         {areaPreview && <div className="reader-area-preview" style={{ left: areaPreview.x * 100 + '%', top: areaPreview.y * 100 + '%', width: areaPreview.width * 100 + '%', height: areaPreview.height * 100 + '%' }} />}

@@ -1,13 +1,13 @@
 .qidu-reader {
-  --reader-pine: #1e40af;
-  --reader-pine-soft: #eff6ff;
-  --reader-ink: #0f172a;
-  --reader-muted: #64748b;
-  --reader-line: #e2e8f0;
+  --reader-pine: #1f4e43;
+  --reader-pine-soft: #ebf3f0;
+  --reader-ink: #1c1b18;
+  --reader-muted: #78756d;
+  --reader-line: #e5e3dc;
   --reader-surface: #ffffff;
-  --reader-subtle: #f8fafc;
+  --reader-subtle: #faf9f6;
   --reader-paper: #ffffff;
-  --reader-mist: #eef2f6;
+  --reader-mist: #eae9e4;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -64,15 +64,15 @@
 }
 
 .qidu-reader[data-reader-theme="dark"] {
-  --reader-pine: #60a5fa;
-  --reader-pine-soft: rgba(59, 130, 246, 0.16);
-  --reader-ink: #e2e8f0;
-  --reader-muted: #94a3b8;
-  --reader-line: #334155;
-  --reader-surface: #1e293b;
-  --reader-subtle: #172030;
-  --reader-paper: #1e2430;
-  --reader-mist: #0f172a;
+  --reader-pine: #68b8a4;
+  --reader-pine-soft: rgba(104, 184, 164, 0.16);
+  --reader-ink: #e7e5e0;
+  --reader-muted: #9f9c94;
+  --reader-line: #343330;
+  --reader-surface: #22211e;
+  --reader-subtle: #1b1a18;
+  --reader-paper: #242320;
+  --reader-mist: #161513;
 }
 
 .qidu-reader[data-reader-theme="dark"] .reader-canvas-host {
@@ -136,7 +136,8 @@
 
 .qidu-reader h2,
 .qidu-reader h3 {
-  font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, Georgia, serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-weight: 600;
 }
 
 /* Primary Modern Icon Toolbar (Row 2) */
@@ -150,6 +151,21 @@
   padding: 4px 12px;
   border-bottom: 1px solid var(--reader-line);
   background: var(--reader-surface);
+}
+
+.qidu-reader .reader-progress-track {
+  position: relative;
+  flex: 0 0 auto;
+  height: 2px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.qidu-reader .reader-progress-fill {
+  height: 100%;
+  background: var(--reader-pine);
+  opacity: 0.72;
+  transition: width 0.2s ease;
 }
 
 .qidu-reader .reader-toolbar-left,
@@ -198,7 +214,7 @@
 .qidu-reader .reader-icon-btn.is-active,
 .qidu-reader .reader-icon-btn[aria-expanded="true"] {
   background: var(--reader-pine-soft);
-  border-color: rgba(30, 64, 175, 0.25);
+  border-color: rgba(31, 78, 67, 0.24);
   color: var(--reader-pine);
 }
 
@@ -362,7 +378,7 @@
 .qidu-reader .reader-ribbon-toggle.is-active,
 .qidu-reader .reader-toggle-btn[aria-expanded="true"] {
   background: var(--reader-pine-soft);
-  border-color: rgba(30, 64, 175, 0.28);
+  border-color: rgba(31, 78, 67, 0.26);
   color: var(--reader-pine);
   font-weight: 600;
 }
@@ -375,7 +391,7 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 99px;
-  background: rgba(30, 64, 175, 0.1);
+  background: rgba(31, 78, 67, 0.11);
   font-size: 10.5px;
   color: var(--reader-pine);
   font-variant-numeric: tabular-nums;
@@ -457,6 +473,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 7px 16px;
+  font-size: 12.5px;
   color: #991b1b;
   background: #fef2f2;
   border-bottom: 1px solid #fecaca;
@@ -465,6 +482,20 @@
 
 .qidu-reader .reader-alert button {
   flex-shrink: 0;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: #991b1b;
+  font-size: 12px;
+}
+
+.qidu-reader .reader-alert button:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: transparent;
+  color: #7f1d1d;
 }
 
 /* Body & Sidebars */
@@ -908,6 +939,91 @@
   filter: saturate(1.16) brightness(0.97);
 }
 
+/* Sticky Comment Pin Badges */
+.qidu-reader .reader-pin-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.qidu-reader .reader-comment-pin {
+  position: absolute;
+  pointer-events: auto;
+  width: 14px;
+  height: 14px;
+  min-height: 14px;
+  padding: 0;
+  margin: 0;
+  transform: translate(-35%, -45%);
+  border: 1.5px solid #ffffff;
+  border-radius: 50% 50% 50% 2px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.qidu-reader .reader-comment-pin:hover,
+.qidu-reader .reader-comment-pin.is-selected {
+  transform: translate(-35%, -45%) scale(1.22);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+}
+
+.qidu-reader .reader-pin-yellow { background: #eab308; }
+.qidu-reader .reader-pin-green { background: #16a34a; }
+.qidu-reader .reader-pin-blue { background: #2563eb; }
+.qidu-reader .reader-pin-pink { background: #ec4899; }
+
+/* Keyboard Shortcuts Cheat Sheet */
+.qidu-reader .reader-shortcuts-popover {
+  position: fixed;
+  top: 84px;
+  right: 16px;
+  z-index: 46;
+  width: min(320px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 10px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.qidu-reader .reader-shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 13px;
+}
+
+.qidu-reader .reader-shortcuts-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.qidu-reader .reader-shortcuts-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.qidu-reader .reader-shortcuts-list dt {
+  color: #334155;
+  white-space: nowrap;
+}
+
+.qidu-reader .reader-shortcuts-list dd {
+  margin: 0;
+  color: #64748b;
+  text-align: right;
+}
+
 /* Area Box Selection Overlay */
 .qidu-reader .reader-area-overlay {
   position: absolute;
@@ -964,23 +1080,23 @@
 }
 
 .qidu-reader .reader-pop-btn:hover:not(:disabled) {
-  background: #f1f5f9;
-  color: #1e40af;
+  background: #f2f1ed;
+  color: #1f4e43;
 }
 
 .qidu-reader .reader-pop-btn.is-active {
-  background: #eff6ff;
-  color: #1e40af;
+  background: #ebf3f0;
+  color: #1f4e43;
 }
 
 .qidu-reader .reader-pop-btn.reader-pop-accent {
-  color: #4f46e5;
+  color: #1f4e43;
   font-weight: 600;
 }
 
 .qidu-reader .reader-pop-btn.reader-pop-accent:hover:not(:disabled) {
-  background: #eef2ff;
-  color: #4338ca;
+  background: #ebf3f0;
+  color: #173c33;
 }
 
 .qidu-reader .reader-pop-btn.reader-pop-danger:hover:not(:disabled) {
@@ -1036,7 +1152,7 @@
 
 .qidu-reader .reader-pop-swatch.is-current,
 .qidu-reader .reader-pop-swatch.is-current:hover:not(:disabled) {
-  border-color: #1e40af;
+  border-color: #1f4e43;
 }
 
 .qidu-reader .reader-pop-comment-form {
@@ -1084,14 +1200,14 @@
   min-height: 26px;
   padding: 0 12px;
   font-size: 12px;
-  background: #1e40af;
-  border-color: #1e40af;
+  background: #1f4e43;
+  border-color: #1f4e43;
   color: #ffffff;
 }
 
 .qidu-reader .reader-pop-primary:hover:not(:disabled) {
-  background: #1e3a8a;
-  border-color: #1e3a8a;
+  background: #173c33;
+  border-color: #173c33;
   color: #ffffff;
 }
 
@@ -1156,9 +1272,9 @@
 
 .qidu-reader .reader-ctx-styles button.is-active,
 .qidu-reader .reader-ctx-themes button.is-active {
-  background: #eff6ff;
-  border-color: #bfdbfe;
-  color: #1e40af;
+  background: #ebf3f0;
+  border-color: #bfd7ce;
+  color: #1f4e43;
 }
 
 .qidu-reader .reader-theme-dot {
@@ -1191,14 +1307,14 @@
 }
 
 .qidu-reader .reader-context-menu [role="menuitem"]:hover:not(:disabled) {
-  background: #f1f5f9;
-  color: #1e40af;
+  background: #f2f1ed;
+  color: #1f4e43;
 }
 
 .qidu-reader .reader-context-menu [role="menuitem"].is-checked {
-  color: #1e40af;
+  color: #1f4e43;
   font-weight: 600;
-  background: #eff6ff;
+  background: #ebf3f0;
 }
 
 .qidu-reader .reader-context-menu [role="menuitem"].is-danger {
@@ -1217,13 +1333,16 @@
   bottom: 42px;
   transform: translateX(-50%);
   z-index: 45;
-  padding: 6px 14px;
+  padding: 7px 15px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 99px;
-  background: rgba(15, 23, 42, 0.88);
-  color: #ffffff;
+  background: rgba(15, 23, 42, 0.9);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
   font-size: 12px;
   font-weight: 500;
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.2);
+  letter-spacing: 0.01em;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.24), 0 2px 6px rgba(15, 23, 42, 0.1);
   pointer-events: none;
 }
 
@@ -1337,7 +1456,7 @@
 }
 
 .qidu-reader .reader-annotation-editor {
-  border-color: #93c5fd;
+  border-color: #bfd7ce;
 }
 
 .qidu-reader .reader-annotation-conflict {
@@ -1385,7 +1504,7 @@
 .qidu-reader blockquote {
   margin: 8px 0 10px;
   padding: 6px 10px;
-  border-left: 3px solid #3b82f6;
+  border-left: 2.5px solid var(--reader-pine);
   background: var(--reader-subtle);
   border-radius: 0 4px 4px 0;
   font-size: 12px;
@@ -1432,14 +1551,14 @@
 
 .qidu-reader .reader-selection-actions button[type="submit"],
 .qidu-reader .reader-note-actions button[type="submit"] {
-  background: #1e40af;
-  border-color: #1e40af;
+  background: #1f4e43;
+  border-color: #1f4e43;
   color: #fff;
 }
 
 .qidu-reader .reader-selection-actions button[type="submit"]:hover:not(:disabled),
 .qidu-reader .reader-note-actions button[type="submit"]:hover:not(:disabled) {
-  background: #1e3a8a;
+  background: #173c33;
   color: #fff;
 }
 
@@ -1469,7 +1588,7 @@
 }
 
 .qidu-reader .reader-annotation-list>li.is-selected {
-  border-color: #60a5fa;
+  border-color: #9ec4b6;
   background: var(--reader-pine-soft);
 }
 
@@ -1722,5 +1841,59 @@
   .qidu-reader .reader-search input {
     flex: 1;
     min-width: 160px;
+  }
+}
+
+/* Native PDF Link Annotations (citations, figures, equations, DOIs) */
+.qidu-reader .reader-page.is-link-hover,
+.qidu-reader .reader-page.is-link-hover .textLayer,
+.qidu-reader .reader-page.is-link-hover .textLayer span {
+  cursor: pointer;
+}
+
+.qidu-reader .reader-link-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.qidu-reader .reader-link-hover-rect {
+  position: absolute;
+  border-radius: 2px;
+  background: rgba(31, 78, 67, 0.11);
+  border-bottom: 1.5px solid rgba(31, 78, 67, 0.65);
+  transition: opacity 0.1s ease;
+}
+
+.qidu-reader .reader-link-hover-rect.is-external {
+  background: rgba(29, 78, 216, 0.09);
+  border-bottom-color: rgba(29, 78, 216, 0.6);
+}
+
+@keyframes reader-link-flash {
+  0% { opacity: 0; transform: scaleY(0.85); }
+  18% { opacity: 1; transform: scaleY(1); }
+  72% { opacity: 0.85; transform: scaleY(1); }
+  100% { opacity: 0; transform: scaleY(1); }
+}
+
+.qidu-reader .reader-link-target-flash {
+  position: absolute;
+  left: 3%;
+  right: 3%;
+  height: 28px;
+  border-radius: 4px;
+  background: rgba(31, 78, 67, 0.14);
+  border-left: 3px solid var(--reader-pine);
+  pointer-events: none;
+  z-index: 4;
+  animation: reader-link-flash 1.6s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qidu-reader .reader-link-target-flash {
+    animation: none;
+    opacity: 0.7;
   }
 }

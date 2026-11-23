@@ -1,8 +1,8 @@
 .reader-workspace {
-  --reader-tabs-ink: #0f172a;
-  --reader-tabs-muted: #64748b;
-  --reader-tabs-line: #dbe2ec;
-  --reader-tabs-blue: #1e40af;
+  --reader-tabs-ink: #1c1b18;
+  --reader-tabs-muted: #78756d;
+  --reader-tabs-line: #dad8d0;
+  --reader-tabs-blue: #1f4e43;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -11,22 +11,30 @@
   min-height: 0;
   overflow: hidden;
   color: var(--reader-tabs-ink);
-  background: #edf1f7;
+  background: #ecebe6;
 }
 .reader-workspace[hidden], .reader-workspace [hidden] { display: none !important; }
 
-/* Browser / GreenWhale style top tab strip */
+/* Scholarly Warm Stone integrated 34px window title bar + tab strip */
 .reader-workspace-bar {
   display: flex;
   flex: 0 0 auto;
   align-items: flex-end;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  height: 36px;
-  min-height: 36px;
-  padding: 5px 10px 0;
+  height: 34px;
+  min-height: 34px;
+  padding: 4px 144px 0 8px;
   border-bottom: 1px solid var(--reader-tabs-line);
-  background: #edf1f7;
+  background: #ecebe6;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.reader-home-tab,
+.reader-document-tab-shell,
+.reader-document-tab-shell > button,
+.reader-library-toggle {
+  -webkit-app-region: no-drag;
 }
 .reader-home-tab {
   display: inline-flex;
@@ -34,27 +42,27 @@
   justify-content: center;
   gap: 5px;
   flex: 0 0 auto;
-  height: 26px;
-  min-height: 26px;
+  height: 24px;
+  min-height: 24px;
   margin-bottom: 2px;
-  padding: 0 9px;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   box-shadow: none;
-  color: #334155;
-  font: 550 12.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #4a4842;
+  font: 550 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
 .reader-home-tab:hover:not(:disabled) {
-  background: #dfe7f2;
+  background: #e1dfd8;
   border-color: transparent;
   box-shadow: none;
   color: var(--reader-tabs-blue);
 }
 .reader-home-tab:active:not(:disabled) {
-  background: #d3dfee;
+  background: #d7d5cd;
 }
 .reader-home-tab:disabled { opacity: 0.45; cursor: not-allowed; }
 .reader-home-tab:focus-visible { outline: 2px solid var(--reader-tabs-blue); outline-offset: 1px; }
@@ -65,7 +73,7 @@
   gap: 3px;
   flex: 1 1 auto;
   min-width: 0;
-  height: 31px;
+  height: 29px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -76,14 +84,14 @@
 
 .reader-document-tab-shell {
   display: flex;
-  flex: 0 1 232px;
-  max-width: 232px;
-  min-width: 118px;
-  height: 30px;
+  flex: 0 1 224px;
+  max-width: 224px;
+  min-width: 112px;
+  height: 28px;
   align-items: center;
   border: 1px solid transparent;
   border-bottom: 0;
-  border-radius: 7px 7px 0 0;
+  border-radius: 6px 6px 0 0;
   background: transparent;
   margin-bottom: 0;
   transition: background 0.12s ease;
@@ -94,7 +102,7 @@
 .reader-document-tab-shell.is-active {
   border-color: var(--reader-tabs-line);
   background: #ffffff;
-  height: 31px;
+  height: 29px;
   margin-bottom: -1px;
   padding-bottom: 1px;
   box-shadow: 0 -1px 3px rgba(15, 23, 42, 0.04);
@@ -106,8 +114,8 @@
   background: transparent;
   box-shadow: none;
   color: var(--reader-tabs-muted);
-  min-height: 28px;
-  height: 28px;
+  min-height: 26px;
+  height: 26px;
 }
 .reader-document-tab-shell > [role="tab"] {
   display: flex;
@@ -175,14 +183,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  min-height: 26px;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
   margin: 0 2px 2px 4px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   box-shadow: none;
   color: #475569;
@@ -190,14 +198,14 @@
   transition: background 0.12s ease, color 0.12s ease;
 }
 .reader-library-toggle:hover:not(:disabled) {
-  background: #dfe7f2;
+  background: #e1dfd8;
   border-color: transparent;
   box-shadow: none;
   color: var(--reader-tabs-blue);
 }
 .reader-library-toggle[aria-expanded="true"] {
-  border-color: #bfdbfe;
-  background: #eff6ff;
+  border-color: #bfd7ce;
+  background: #ebf3f0;
   color: var(--reader-tabs-blue);
 }
 .reader-library-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -210,17 +218,24 @@
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  height: 26px;
+  height: 24px;
   margin-bottom: 2px;
   color: var(--reader-tabs-muted);
   font: 11px/1 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   padding: 0 4px;
-  opacity: 0.8;
+  opacity: 0.78;
+}
+.reader-document-count.is-single {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
-.reader-workspace-notice { flex: 0 0 auto; margin: 0; padding: 7px 14px; border-bottom: 1px solid #bfdbfe; background: #eff6ff; color: #1e40af; font-size: 12.5px; }
+.reader-workspace-notice { flex: 0 0 auto; margin: 0; padding: 7px 14px; border-bottom: 1px solid #bfd7ce; background: #ebf3f0; color: #1f4e43; font-size: 12.5px; }
 .reader-workspace-notice.is-empty { padding: 0; border: 0; height: 0; overflow: hidden; }
 .reader-workspace-panels, .reader-document-panel { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .reader-workspace-stale { flex: 0 0 auto; margin: 0; padding: 8px 16px; background: #fff7ed; color: #9a3412; font-size: 13px; }
@@ -230,7 +245,7 @@
 .reader-workspace-empty button { border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: var(--reader-tabs-blue); padding: 8px 16px; font-weight: 500; cursor: pointer; }
 
 @media (max-width: 800px) {
-  .reader-workspace-bar { padding-inline: 6px; gap: 4px; }
+  .reader-workspace-bar { padding: 4px 144px 0 6px; gap: 4px; }
   .reader-document-tab-shell { max-width: 184px; min-width: 108px; }
   .reader-home-tab span { display: none; }
   .reader-home-tab { padding: 0 7px; }
@@ -252,10 +267,10 @@
 .reader-library-papers li + li { margin-top: 3px; }
 .reader-library-papers button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-width: 0; padding: 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--reader-tabs-ink); text-align: left; font: inherit; cursor: pointer; }
 .reader-library-papers button:hover:not(:disabled) { background: #f1f5f9; }
-.reader-library-papers button[data-current="true"] { background: #eff6ff; border-color: #bfdbfe; }
+.reader-library-papers button[data-current="true"] { background: #ebf3f0; border-color: #bfd7ce; }
 .reader-library-papers button:disabled { opacity: 0.5; cursor: not-allowed; }
 .reader-library-paper-title { font-weight: 600; overflow-wrap: anywhere; }
 .reader-library-paper-meta { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--reader-tabs-muted); font-size: 12px; }
 .reader-library-opened { color: var(--reader-tabs-blue); font-size: 11px; }
 .reader-library-empty, .reader-library-message { margin: 0; padding: 12px 16px; color: var(--reader-tabs-muted); }
-.reader-library-message { background: #eff6ff; color: #1e40af; }
+.reader-library-message { background: #ebf3f0; color: #1f4e43; }

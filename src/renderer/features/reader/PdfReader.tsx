@@ -15,11 +15,12 @@ import { ReaderIcon } from './ReaderIcons';
 import { ReaderAnnotationBubble, ReaderSelectionPopover, type FloatingPoint } from './ReaderSelectionPopover';
 import { ReaderContextMenu, type ReaderContextTarget } from './ReaderContextMenu';
 import { ReaderThumbnails } from './ReaderThumbnails';
-import { ANNOTATION_COLORS, ANNOTATION_STYLE_LABELS, formatNoteExcerpt, formatSelectionCitation, loadAnnotationRibbonOpen, loadReaderTheme, nextRotation, READER_THEMES, saveAnnotationRibbonOpen, saveReaderTheme, type ReaderRotation, type ReaderTheme, type ReaderTool, type ReaderViewMode } from './reader-preferences';
+import { ANNOTATION_COLORS, ANNOTATION_STYLE_LABELS, createPageHistory, formatNoteExcerpt, formatSelectionCitation, loadAnnotationRibbonOpen, loadReaderTheme, nextRotation, pushPageHistory, READER_THEMES, saveAnnotationRibbonOpen, saveReaderTheme, stepPageHistory, zoomByWheelDelta, type PageHistoryState, type ReaderRotation, type ReaderTheme, type ReaderTool, type ReaderViewMode } from './reader-preferences';
 import { shouldProtectReaderExit, unsavedReaderContent } from './reader-guards';
 import { canSaveNoteDraft, createNoteDraft, hasNoteDraftChanges, type NoteDraft } from './note-draft';
 import { readerNoteAsNew, readerNoteConflict, readerNoteConflictMessage, reconcileReaderNoteDraft, saveReaderNoteDraft } from './reader-note-version';
 import PdfPage, { type TextSelection, type ZoomMode } from './PdfPage';
+import { resolvePdfDestination, type PdfPageLink } from './pdf-links';
 import ContinuousPdfPages from './ContinuousPdfPages';
 import type { PageAnchor } from './continuous-pages';
 import { createReaderPositionQueue } from './reader-position';
@@ -115,14 +116,23 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   const [readingMode, setReadingMode] = useState<ReaderViewMode>('continuous');
   const [rotation, setRotation] = useState<ReaderRotation>(0);
   const [tool, setTool] = useState<ReaderTool>('select');
+  const [spacePanning, setSpacePanning] = useState(false);
+  const effectiveTool: ReaderTool = spacePanning ? 'hand' : tool;
   const [theme, setTheme] = useState<ReaderTheme>(() => loadReaderTheme());
   const [showAnnotationRibbon, setShowAnnotationRibbon] = useState<boolean>(() => loadAnnotationRibbonOpen());
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [pageHistory, setPageHistory] = useState<PageHistoryState>(() => createPageHistory(Math.max(1, paper.lastPage || 1)));
+  const pageHistoryRef = useRef(pageHistory); pageHistoryRef.current = pageHistory;
   const [activeStyle, setActiveStyle] = useState<AnnotationStyle>('highlight');
-  const [pageNavigation, setPageNavigation] = useState<{ page: number; nonce: number } | null>(null);
+  const [pageNavigation, setPageNavigation] = useState<{ page: number; progress?: number; nonce: number } | null>(null);
+  const [linkTargetFlash, setLinkTargetFlash] = useState<{ page: number; y: number; nonce: number } | null>(null);
+  const linkFlashNonce = useRef(0);
+  const linkFlashTimer = useRef<number | null>(null);
   const navigationNonce = useRef(0);
   // This identity-keyed session outlives active page canvases and keeps page-relative progress.
   const readingAnchor = useRef<PageAnchor | null>(null);
   const [renderedScale, setRenderedScale] = useState(1);
+  const renderedScaleRef = useRef(1); renderedScaleRef.current = renderedScale;
   const [outline, setOutline] = useState<OutlineItem[]>([]);
   const [outlineState, setOutlineState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [showOutline, setShowOutline] = useState(false);
@@ -152,7 +162,10 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => { setToast(''); toastTimer.current = null; }, 2200);
   }, []);
-  useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); }, []);
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    if (linkFlashTimer.current !== null) window.clearTimeout(linkFlashTimer.current);
+  }, []);
   const [annotationDraft, setAnnotationDraft] = useState<AnnotationEditDraft | null>(null);
   const annotationDraftRef = useRef<AnnotationEditDraft | null>(null);
   const annotationEditorRef = useRef<HTMLTextAreaElement>(null);
@@ -166,7 +179,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   if (receivedAnnotations.current !== annotations) { receivedAnnotations.current = annotations; latestAnnotationsRef.current = annotations; }
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // PdfPage focuses a selected annotation on mount; reactivation keeps tab keyboard focus.
-  useEffect(() => { if (!active) { setSelectedId(null); setActiveBubble(null); setContextMenu(null); setSelectionAnchor(null); } }, [active]);
+  useEffect(() => { if (!active) { setSelectedId(null); setActiveBubble(null); setContextMenu(null); setSelectionAnchor(null); setSpacePanning(false); setShowShortcuts(false); } }, [active]);
   const [sessionBusy, setMutationBusy] = useState(false);
   const mutationBusy = sessionBusy || !sessionAvailable || workspaceBlocked;
   const scrollBlocked = sessionBusy || workspaceBlocked;
@@ -276,15 +289,56 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   }, [showSearch, pdf]);
   useEffect(() => {
     if (!active) return;
-    const openSearch = (event: globalThis.KeyboardEvent) => {
+    const viewport = viewportRef.current;
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (mutationLock.current || !availableRef.current || !activeRef.current) return;
+      event.preventDefault();
+      setZoom(zoomByWheelDelta(renderedScaleRef.current, event.deltaY));
+    };
+    const onGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
       if (!activeRef.current) return;
+      const target = event.target;
+      const inEditable = target instanceof HTMLElement && !!target.closest('input, textarea, select, [contenteditable="true"]');
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault(); setShowSearch(true);
         searchInputRef.current?.focus(); searchInputRef.current?.select();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (event.key === '=' || event.key === '+') {
+          if (mutationLock.current || !availableRef.current) return;
+          event.preventDefault(); setZoom(Math.min(4, Math.round(renderedScaleRef.current * 1.15 * 100) / 100)); return;
+        }
+        if (event.key === '-') {
+          if (mutationLock.current || !availableRef.current) return;
+          event.preventDefault(); setZoom(Math.max(0.1, Math.round((renderedScaleRef.current / 1.15) * 100) / 100)); return;
+        }
+        if (event.key === '0' && !inEditable) {
+          if (mutationLock.current || !availableRef.current) return;
+          event.preventDefault(); setZoom('width'); return;
+        }
+      }
+      if (event.code === 'Space' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (target instanceof HTMLElement && target.closest('input, textarea, select, button, a, [contenteditable="true"]')) return;
+        event.preventDefault();
+        setSpacePanning(true);
       }
     };
-    window.addEventListener('keydown', openSearch);
-    return () => window.removeEventListener('keydown', openSearch);
+    const onGlobalKeyUp = (event: globalThis.KeyboardEvent) => {
+      if (event.code === 'Space') setSpacePanning(false);
+    };
+    const onBlur = () => setSpacePanning(false);
+    viewport?.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onGlobalKeyDown);
+    window.addEventListener('keyup', onGlobalKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      viewport?.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onGlobalKeyDown);
+      window.removeEventListener('keyup', onGlobalKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [active]);
 
   useEffect(() => {
@@ -399,13 +453,30 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     setSearchTarget(current => current && current.match.page !== value ? null : current);
     setActiveBubble(null); setContextMenu(null);
   }, []);
-  function navigatePage(nextPage: number) {
+  function navigatePage(nextPage: number, progress = 0) {
     navigationGate.current!.invalidate();
-    readingAnchor.current = { page: nextPage, progress: 0, gapOffset: 0 };
+    readingAnchor.current = { page: nextPage, progress, gapOffset: 0 };
     setPage(nextPage);
-    setPageNavigation({ page: nextPage, nonce: ++navigationNonce.current });
+    setPageNavigation({ page: nextPage, progress, nonce: ++navigationNonce.current });
     setActiveBubble(null); setContextMenu(null);
-    if (readingMode !== 'continuous') viewportRef.current?.scrollTo({ top: 0, left: 0 });
+    if (readingMode !== 'continuous') {
+      const viewport = viewportRef.current;
+      if (viewport) {
+        if (progress > 0) {
+          requestAnimationFrame(() => {
+            const targetEl = viewport.querySelector<HTMLElement>('[data-annotation-page="' + nextPage + '"]');
+            if (targetEl) {
+              const targetTop = targetEl.offsetTop + targetEl.offsetHeight * progress;
+              viewport.scrollTo({ top: Math.max(0, targetTop), left: 0 });
+            } else {
+              viewport.scrollTo({ top: Math.max(0, viewport.scrollHeight * progress), left: 0 });
+            }
+          });
+        } else {
+          viewport.scrollTo({ top: 0, left: 0 });
+        }
+      }
+    }
   }
   useEffect(() => { if (!active) { setPageNavigation(null); setSearchTarget(null); } }, [active]);
   const count = pdf?.numPages ?? Math.max(1, paper.pageCount);
@@ -424,16 +495,25 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   // Focus a newly opened editor, not a preserved editor when its document tab reactivates.
   useEffect(() => { if (annotationDraft && rightPanel === 'annotations' && activeRef.current && availableRef.current) annotationEditorRef.current?.focus({ preventScroll: true }); }, [annotationDraft?.expected.id, rightPanel]);
 
-  async function goToPage(value: number, annotationId: string | null = null, pendingRequest?: number) {
+  async function goToPage(value: number, annotationId: string | null = null, pendingRequest?: number, recordHistory = true, progress = 0) {
     if (!pdf || mutationLock.current || !activeRef.current || !availableRef.current) return;
     const request = pendingRequest ?? navigationGate.current!.begin();
     if (request === null || !isNavigationCurrent(request)) return;
     const nextPage = clampPage(value, pdf.numPages);
-    if (readingMode !== 'continuous' && nextPage === page && annotationId === null) return;
+    if (readingMode !== 'continuous' && nextPage === page && annotationId === null && progress === 0) return;
     const allowed = await canDiscardDraft();
     if (!isNavigationCurrent(request)) return;
     if (!allowed) { setPageInput(String(page)); return; }
-    navigatePage(nextPage); setSelectedId(annotationId); setSearchTarget(null); clearDraft();
+    if (recordHistory) {
+      setPageHistory(current => pushPageHistory(pushPageHistory(current, page), nextPage));
+    }
+    navigatePage(nextPage, progress); setSelectedId(annotationId); setSearchTarget(null); clearDraft();
+  }
+  async function stepHistory(delta: -1 | 1) {
+    const stepped = stepPageHistory(pageHistoryRef.current, delta);
+    if (stepped.page === null) return;
+    setPageHistory(stepped.state);
+    await goToPage(stepped.page, null, undefined, false);
   }
   const pageStep = readingMode === 'two-page' ? 2 : 1;
   // Default marker highlights the first result on the visible page without navigating or discarding drafts.
@@ -457,21 +537,68 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     }
     setSearchTarget(current => ({ match, term: search.term, nonce: (current?.nonce ?? 0) + 1 }));
   }
+  function triggerLinkTargetFlash(targetPage: number, targetY: number) {
+    const nonce = ++linkFlashNonce.current;
+    setLinkTargetFlash({ page: targetPage, y: targetY, nonce });
+    if (linkFlashTimer.current !== null) window.clearTimeout(linkFlashTimer.current);
+    linkFlashTimer.current = window.setTimeout(() => {
+      setLinkTargetFlash(current => current?.nonce === nonce ? null : current);
+      linkFlashTimer.current = null;
+    }, 1800);
+  }
   async function jumpToOutline(item: OutlineItem) {
     if (!pdf || !item.dest || mutationLock.current || !activeRef.current || !availableRef.current) return;
     const request = navigationGate.current!.begin();
     if (request === null) return;
     const document = pdf;
     try {
-      const dest: unknown = typeof item.dest === 'string' ? await document.getDestination(item.dest) : item.dest;
+      const resolved = await resolvePdfDestination(document, item.dest, rotation);
       if (!isNavigationCurrent(request)) return;
-      if (!Array.isArray(dest) || !dest.length) throw new Error('目录目标不可用');
-      const ref: unknown = dest[0]; let index: number;
-      if (typeof ref === 'number' && Number.isInteger(ref)) index = ref;
-      else if (ref && typeof ref === 'object' && 'num' in ref && 'gen' in ref && typeof ref.num === 'number' && typeof ref.gen === 'number') index = await document.getPageIndex({ num: ref.num, gen: ref.gen });
-      else throw new Error('目录目标不是有效页码');
-      if (isNavigationCurrent(request)) await goToPage(index + 1, null, request);
+      if (!resolved) throw new Error('目录目标不可用');
+      await goToPage(resolved.page, null, request, true, resolved.progress);
+      if (resolved.targetY !== undefined) triggerLinkTargetFlash(resolved.page, resolved.targetY);
     } catch (error) { if (isNavigationCurrent(request)) setActionError('无法跳转目录：' + errorText(error)); }
+  }
+  async function handlePdfLinkClick(link: PdfPageLink) {
+    if (!pdf || mutationLock.current || !activeRef.current || !availableRef.current) return;
+    if (link.kind === 'external' && link.url) {
+      try {
+        await apiRef.current.openExternalUrl(link.url);
+        showToast('已在浏览器打开外部链接');
+      } catch (error) {
+        setActionError('无法打开外部链接：' + errorText(error));
+      }
+      return;
+    }
+    if (link.kind === 'action') {
+      if (link.action === 'NextPage') await goToPage(page + pageStep);
+      else if (link.action === 'PrevPage') await goToPage(page - pageStep);
+      else if (link.action === 'FirstPage') await goToPage(1);
+      else if (link.action === 'LastPage') await goToPage(count);
+      else if (link.action === 'GoBack') await stepHistory(-1);
+      else if (link.action === 'GoForward') await stepHistory(1);
+      return;
+    }
+    if (link.kind !== 'internal' || !link.dest) return;
+    const request = navigationGate.current!.begin();
+    if (request === null) return;
+    const originPage = page;
+    const document = pdf;
+    try {
+      const resolved = await resolvePdfDestination(document, link.dest, rotation);
+      if (!isNavigationCurrent(request)) return;
+      if (!resolved) {
+        showToast('该引用未包含可用的页内跳转目标');
+        return;
+      }
+      await goToPage(resolved.page, null, request, true, resolved.progress);
+      if (resolved.targetY !== undefined) triggerLinkTargetFlash(resolved.page, resolved.targetY);
+      if (resolved.page !== originPage) {
+        showToast('已跳转至第 ' + resolved.page + ' 页（Alt+← 返回第 ' + originPage + ' 页）');
+      }
+    } catch (error) {
+      if (isNavigationCurrent(request)) setActionError('无法跳转文内链接：' + errorText(error));
+    }
   }
   function renderOutline(items: OutlineItem[], prefix = 'outline') {
     return <ul className="reader-outline-list">{items.map((item, index) => <li key={prefix + ':' + index}>
@@ -662,15 +789,38 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   async function handleKeyboard(event: KeyboardEvent<HTMLElement>) {
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('input, textarea, select, button, a, [role="separator"], [contenteditable="true"]')) return;
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (event.key === 'ArrowLeft') { event.preventDefault(); void stepHistory(-1); return; }
+      if (event.key === 'ArrowRight') { event.preventDefault(); void stepHistory(1); return; }
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) return;
+    if (event.key === '?' || (event.shiftKey && event.key === '/')) { event.preventDefault(); setShowShortcuts(value => !value); return; }
+    if (event.key.toLowerCase() === 'r') {
+      if (!mutationLock.current && availableRef.current && pdf) {
+        event.preventDefault();
+        setRotation(r => nextRotation(r, event.shiftKey ? -90 : 90));
+      }
+      return;
+    }
+    if (event.shiftKey) return;
+    if (selectionRef.current && !mutationLock.current && availableRef.current && pdf) {
+      const colorMap: Record<string, Annotation['color']> = { '1': 'yellow', '2': 'green', '3': 'blue', '4': 'pink' };
+      if (colorMap[event.key]) { event.preventDefault(); void saveAnnotation('highlight', { style: 'highlight', color: colorMap[event.key] }); return; }
+      const lower = event.key.toLowerCase();
+      if (lower === 'u') { event.preventDefault(); void saveAnnotation('highlight', { style: 'underline' }); return; }
+      if (lower === 'w') { event.preventDefault(); void saveAnnotation('highlight', { style: 'squiggly' }); return; }
+      if (lower === 's') { event.preventDefault(); void saveAnnotation('highlight', { style: 'strikethrough' }); return; }
+    }
     if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); goToPage(page + pageStep); }
     else if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); goToPage(page - pageStep); }
     else if (event.key === 'Home') { event.preventDefault(); goToPage(1); }
     else if (event.key === 'End') { event.preventDefault(); goToPage(count); }
-    else if (event.key === 'Escape') { setActiveBubble(null); setContextMenu(null); await cancelSelection(); }
+    else if (event.key === 'Escape') { setShowShortcuts(false); setActiveBubble(null); setContextMenu(null); await cancelSelection(); }
   }
   function handleViewportPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (tool !== 'hand' || event.button !== 0 || scrollBlocked) return;
+    const canPan = (effectiveTool === 'hand' && event.button === 0) || event.button === 1;
+    if (!canPan || scrollBlocked) return;
     const el = viewportRef.current;
     if (!el) return;
     event.preventDefault();
@@ -801,7 +951,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   const selectionCombinedQuote = selection ? annotationFragments(selection).map(f => f.quote).join('\n') : '';
   const twoPageAvailable = { width: Math.max(240, Math.floor((available.width - 28) / 2)), height: available.height };
 
-  return <section className="qidu-reader" data-reader-theme={theme} data-reader-tool={tool} aria-label={'阅读文献：' + paper.title} onKeyDown={handleKeyboard}>
+  return <section className="qidu-reader" data-reader-theme={theme} data-reader-tool={effectiveTool} aria-label={'阅读文献：' + paper.title} onKeyDown={handleKeyboard}>
     <style>{scopedViewerCss}</style>
     <h2 className="reader-sr-only">{paper.title}</h2>
     <p className="reader-sr-only">{paper.authors || paper.filename}</p>
@@ -818,6 +968,8 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         </button>
         <span className="reader-tb-sep" aria-hidden="true" />
         <div className="reader-navigation">
+          <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf || pageHistory.index <= 0} aria-label="后退到上一个阅读位置" title="后退阅读位置（Alt+←）" onClick={() => void stepHistory(-1)}><ReaderIcon name="historyBack" size={14} /></button>
+          <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf || pageHistory.index >= pageHistory.entries.length - 1} aria-label="前进到下一个阅读位置" title="前进阅读位置（Alt+→）" onClick={() => void stepHistory(1)}><ReaderIcon name="historyForward" size={14} /></button>
           <button type="button" className="reader-icon-btn" disabled={mutationBusy || !pdf || page <= 1} aria-label="上一页" title="上一页" onClick={() => goToPage(page - pageStep)}><ReaderIcon name="prev" size={15} /></button>
           <form onSubmit={event => { event.preventDefault(); const next = Number(pageInput); if (Number.isInteger(next) && next >= 1 && next <= count) goToPage(next); else { setPageInput(String(page)); setActionError('请输入 1 到 ' + count + ' 之间的整数页码。'); } }}>
             <label htmlFor={domId('reader-page-number')}>页码</label>
@@ -883,8 +1035,14 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         <button ref={notesToggleRef} type="button" className="reader-toggle-btn" disabled={mutationBusy} aria-label="阅读笔记" title="论文笔记" aria-expanded={rightPanel === 'notes'} aria-controls={domId('reader-notes')} onClick={() => toggleRightPanel('notes')}>
           <ReaderIcon name="note" size={14} /><span>笔记</span>{hasNoteDraftChanges(noteDraft) && <span className="reader-draft-dot" title="笔记有未保存修改" aria-label="有未保存修改" />}
         </button>
+        <button type="button" className={'reader-icon-btn' + (showShortcuts ? ' is-active' : '')} aria-label="阅读快捷键说明" title="快捷键速查（?）" aria-expanded={showShortcuts} onClick={() => setShowShortcuts(value => !value)}>
+          <ReaderIcon name="help" size={14} />
+        </button>
       </div>
     </header>
+    <div className="reader-progress-track" aria-hidden="true">
+      <div className="reader-progress-fill" style={{ width: Math.min(100, Math.max(2, (page / Math.max(1, count)) * 100)) + '%' }} />
+    </div>
 
     {showAnnotationRibbon && (
       <div className="reader-annotation-ribbon" role="toolbar" aria-label="注释样式快捷栏">
@@ -949,7 +1107,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
       </aside><ResizeHandle label="调整阅读目录宽度" controls={domId('reader-outline')} side="left" width={outlineWidth.width} min={outlineWidth.min} max={outlineWidth.max} threshold={100} onResize={outlineWidth.save} onCollapse={() => { setShowOutline(false); outlineToggleRef.current?.focus(); }} disabled={mutationBusy} /></div>}
 
       <div
-        className={'reader-viewport' + (tool === 'hand' ? (panning ? ' is-panning' : ' is-hand') : '')}
+        className={'reader-viewport' + (effectiveTool === 'hand' ? (panning ? ' is-panning' : ' is-hand') : '')}
         ref={viewportRef}
         inert={scrollBlocked}
         style={scrollBlocked ? { overflow: 'hidden' } : undefined}
@@ -970,25 +1128,33 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
             onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
             onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
             onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
-            onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)} />
+            onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)}
+            onPdfLinkClick={link => void handlePdfLinkClick(link)}
+            linkTargetFlash={linkTargetFlash} />
           : readingMode === 'two-page'
             ? <div className="reader-spread">
                 <PdfPage document={pdf} page={page} zoom={zoom} rotation={rotation} tool={tool} available={twoPageAvailable} annotations={pageAnnotations} selectedId={selectedId} searchMatches={currentSearchMatches} activeSearchIndex={activePageSearchIndex} searchNavigationNonce={searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.nonce : 0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
                   onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
                   onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
                   onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
-                  onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)} />
+                  onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)}
+                  onPdfLinkClick={link => void handlePdfLinkClick(link)}
+                  linkTargetFlash={linkTargetFlash?.page === page ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} />
                 {spreadSecondPage && <PdfPage document={pdf} page={spreadSecondPage} zoom={zoom} rotation={rotation} tool={tool} available={twoPageAvailable} annotations={secondPageAnnotations} selectedId={selectedId} searchMatches={secondSearchMatches} activeSearchIndex={-1} searchNavigationNonce={0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={() => {}}
                   onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
                   onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
                   onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
-                  onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)} />}
+                  onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)}
+                  onPdfLinkClick={link => void handlePdfLinkClick(link)}
+                  linkTargetFlash={linkTargetFlash?.page === spreadSecondPage ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} />}
               </div>
             : <PdfPage document={pdf} page={page} zoom={zoom} rotation={rotation} tool={tool} available={available} annotations={pageAnnotations} selectedId={selectedId} searchMatches={currentSearchMatches} activeSearchIndex={activePageSearchIndex} searchNavigationNonce={searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.nonce : 0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
                 onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
                 onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
                 onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
-                onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)} />)}
+                onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)}
+                onPdfLinkClick={link => void handlePdfLinkClick(link)}
+                linkTargetFlash={linkTargetFlash?.page === page ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} />)}
       </div>
 
       <div className="reader-notes-shell" hidden={rightPanel === null} style={{ width: notesWidth.width }}><ResizeHandle label="调整阅读面板宽度" controls={domId('reader-right-panel')} side="right" width={notesWidth.width} min={notesWidth.min} max={notesWidth.max} threshold={140} onResize={notesWidth.save} onCollapse={closeRightPanel} disabled={mutationBusy} />
@@ -1139,6 +1305,26 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     )}
 
     {toast && <div className="reader-toast" role="status" aria-live="polite">{toast}</div>}
+
+    {active && showShortcuts && (
+      <div className="reader-shortcuts-popover" role="dialog" aria-label="阅读快捷键说明">
+        <div className="reader-shortcuts-head">
+          <strong>阅读快捷键</strong>
+          <button type="button" className="reader-icon-btn" aria-label="关闭快捷键说明" onClick={() => setShowShortcuts(false)}><ReaderIcon name="close" size={14} /></button>
+        </div>
+        <dl className="reader-shortcuts-list">
+          <div><dt><kbd>Ctrl</kbd> + <kbd>滚轮</kbd></dt><dd>平滑放大 / 缩小页面</dd></div>
+          <div><dt><kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd></dt><dd>放大 / 缩小 / 适合宽度</dd></div>
+          <div><dt>按住 <kbd>Space</kbd> 或中键</dt><dd>临时抓手拖拽页面</dd></div>
+          <div><dt>点击引用 / 图表链接</dt><dd>跳转参考文献或图表位置</dd></div>
+          <div><dt><kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dt><dd>阅读位置后退 / 前进</dd></div>
+          <div><dt><kbd>R</kbd> / <kbd>Shift+R</kbd></dt><dd>顺 / 逆时针旋转 90°</dd></div>
+          <div><dt>选中后按 <kbd>1</kbd>–<kbd>4</kbd></dt><dd>一键 4 色高亮</dd></div>
+          <div><dt>选中后按 <kbd>U</kbd> / <kbd>W</kbd> / <kbd>S</kbd></dt><dd>下划线 / 波浪线 / 删除线</dd></div>
+          <div><dt><kbd>Ctrl</kbd> + <kbd>F</kbd> / <kbd>?</kbd></dt><dd>文内搜索 / 快捷键速查</dd></div>
+        </dl>
+      </div>
+    )}
 
     <footer className="reader-footer">
       <span>第 {spreadSecondPage ? page + '–' + spreadSecondPage : page} / {count} 页{rotation !== 0 ? ' · ' + rotation + '°' : ''}</span>

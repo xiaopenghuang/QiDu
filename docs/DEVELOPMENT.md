@@ -1,5 +1,56 @@
 # 开发记录
 
+## 2026-11-23 · PDF 内嵌引用/图表/DOI 链接跳转与极简 34px 一体化顶栏
+
+- 补齐学术 PDF 阅读器的原生链接跳转能力，并将一体化顶栏进一步去噪精简为成熟桌面软件范式（零数据/原有 IPC 破坏）：
+  - **PDF 原生 Link 注释解析与精准定位跳转**（[pdf-links.ts](<../src/renderer/features/reader/pdf-links.ts>)、[pdf-links.test.ts](<../src/renderer/features/reader/pdf-links.test.ts>)、[PdfPage.tsx](<../src/renderer/features/reader/PdfPage.tsx>)、[ContinuousPdfPages.tsx](<../src/renderer/features/reader/ContinuousPdfPages.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)、[reader.css](<../src/renderer/features/reader/reader.css>)）：
+    - 基于 PDF.js `page.getAnnotations({ intent: 'display' })` 解析所有 `subtype === 'Link'` 注释（支持单矩形 `rect` 与跨行 `quadPoints`，自动适配缩放与 0°/90°/180°/270° 旋转），覆盖 Elsevier / IEEE / Springer / LaTeX 论文中的参考文献引用（如 `[1–3]`、`[8]`）、图表与公式交叉引用（`Fig. 1`、`Table 1`、`Eq. (1)`、`Section 2`）、命名动作（`NextPage`/`PrevPage`/`GoBack` 等）及外部 DOI/邮箱链接；
+    - 采用与用户批注一致的非侵入式坐标命中检测（`pointer-events: none` 悬停下划线高亮 + `cursor: pointer` + 提示文案），确保拖选经过 `[1–3]` 时完全不阻挡正文选区与标注；
+    - 内部目标（命名目标字符串及 `XYZ`/`FitH`/`FitBH`/`FitR` 显式目标）解析至精确页码与页内纵坐标（`progress`），跳转后自动定位到目标条目附近并显示 1.6s 柔和松绿落点提示带，同时记录 30 步跳转历史并提示 `Alt+←` 一键返回原页（目录跳转同步升级为精确纵坐标定位）；
+    - 新增受严格协议白名单（仅允许 `http:` / `https:` / `mailto:`，拒绝 `javascript:`/`file:`/`data:`）校验的主进程 IPC `openExternalUrl`（[contracts.ts](<../src/shared/contracts.ts>)、[index.ts](<../src/main/index.ts>)、[preload/index.ts](<../src/preload/index.ts>)、[desktop-api.ts](<../src/renderer/services/desktop-api.ts>)、[frontend-api.test.ts](<../tests/frontend-api.test.ts>)）。
+  - **极简 34px 去按钮化一体化顶栏**（[index.ts](<../src/main/index.ts>)、[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)、[workspace-interactions.css](<../src/renderer/features/library/workspace-interactions.css>)、[ReaderWorkspace.tsx](<../src/renderer/features/reader/ReaderWorkspace.tsx>)、[reader-tabs.css](<../src/renderer/features/reader/reader-tabs.css>)）：
+    - 参考 Zotero 7 / Obsidian / Notion 桌面窗口布局，将主窗口 `titleBarOverlay` 收紧至 `34px` 暖石色条（`#ecebe6`）；
+    - 文献库与学术搜索顶部采用纯净无按钮的 `34px` `.app-titlebar`（仅左侧弱化展示 `栖读 / 当前视图`，全栏可拖拽且无任何按钮与系统 `— □ ×` 拥挤），搜索框、`展开信息`、`全文检索` 与学术搜索标签页下移至下方全宽工具栏，左侧栏顶部改为 `[+ 导入 PDF] [‹]` 并排紧凑结构；
+    - PDF 阅读器顶栏同步收口为 `34px` 暖石标签栏（仅保留 `首页`、文档标签与 `+`，单标签时隐藏右侧计数，右侧留白纯净可拖拽）。
+- **验证与实机截图复核**：
+  - `npm run check`、`QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1 npm test`、`npm run build` 全部通过：**911 项 TS/PDF 单测 + 22 项发布/PS 测试 = 933 项通过、0 失败、0 跳过**。
+  - **全部 5 套核心原生 Electron 回归零退化通过**：[smoke-reader-pro.mjs](<../scripts/smoke-reader-pro.mjs>)（8/8，新增第 1 页内嵌 `[1]` PDF `/Link` 点击跳转至第 6 页参考文献并 `Alt+←` 返回实机断言）、`smoke-desktop`（32/32）、`smoke-continuous-reader`（13/13）、`smoke-reader-tabs`（27/27）、`smoke-p2-professional`（9/9），并完成实机截图复核。
+
+## 2026-11-23 · 「静墨纸白」桌面视觉系统重构、专业分列表格视图与一体化顶部标题栏
+
+- 针对界面原有 Tailwind 模板蓝、大圆角网页卡片导致的“AI 味”以及默认系统标题栏与工作台顶栏双层叠放的“壳包前端”割裂感，对标 Zotero 7 / EndNote / VS Code 等成熟桌面软件完成全应用视觉与窗口 chrome 重塑（零数据/IPC 契约破坏，保留全部无障碍与回归选择器）：
+  - **一体化原生窗口标题栏**（[index.ts](<../src/main/index.ts>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)、[workspace-interactions.css](<../src/renderer/features/library/workspace-interactions.css>)、[reader-tabs.css](<../src/renderer/features/reader/reader-tabs.css>)）：
+    - 主窗口启用 Electron `titleBarStyle: 'hidden'` 与 `titleBarOverlay`（Windows 透明叠加 `40px` 高原生最小化/最大化/关闭按钮及 Windows 11 Snap Layouts，macOS 自动适配交通灯位置），消除顶部双栏堆叠；
+    - 文献库品牌栏/搜索顶栏（`.brand` + `.workspace-header`）、学术搜索顶栏（`.academic-scene-topbar`）与 PDF 阅读器标签栏（`.reader-workspace-bar`）统一收口为 `40px` 一体化标题栏，空白区域支持 `-webkit-app-region: drag` 原生拖拽与双击最大化，所有按钮/输入框/标签设 `no-drag`，右侧预留 `144px` 系统窗口按钮安全区（含 800px 窄窗适配）。
+  - **「静墨纸白」桌面材质与色彩体系**（[styles.css](<../src/renderer/styles.css>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)、[reader.css](<../src/renderer/features/reader/reader.css>)、[reader-tabs.css](<../src/renderer/features/reader/reader-tabs.css>)、[workspace-interactions.css](<../src/renderer/features/library/workspace-interactions.css>)）：
+    - 全面去除冷蓝灰与高饱和亮蓝，统一采用温润暖石浅灰侧栏（`#f2f1ed`）、象牙纸白工具区（`#faf9f6`）、纯白工作画布（`#ffffff`）、细发丝分隔线（`#e5e3dc`）与单一克制的深松墨绿主色（`#1f4e43`），文献库、学术搜索、弹窗与 PDF 阅读器形成同一套桌面视觉语言；
+    - 界面标题全面去除 Windows 下易发虚锯齿的宋体混排，统一为现代系统无衬线层级与等宽数字；顶栏与检查器按钮收口为无边框桌面幽灵控件，原生 `<progress>` 统一替换为 4px 深松绿细进度条，消除 `[role="tabpanel"]` 点击态浏览器默认黄框。
+  - **专业分列表格文献视图**（[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[research.css](<../src/renderer/features/research/research.css>)、[metadata-candidates.css](<../src/renderer/features/library/metadata-candidates.css>)）：
+    - 文献列表重构为带吸顶列头（`题名` / `作者` / `来源 / 期刊` / `年份` / `状态` / `操作`）的高密度对齐表格，支持直接点击列头切换排序，紧凑模式下单行高度收紧至约 36px，窄窗自动渐进降级且在 800px 下无横向溢出；
+    - 列表行内隐藏无信息量的「出版状态待确认」灰胶囊（详情检查器仍完整保留），期刊等级标签改为克制的低饱和学术纸笺色系；右侧详情检查器切换为 Zotero 7 风格下划线标签页。
+- **验证与实机截图复核**：
+  - `npm run check`、`QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1 npm test`、`npm run build` 全部通过：**906 项 TS/PDF 单测 + 22 项发布/PS 测试 = 928 项通过、0 失败、0 跳过**。
+  - **全部 5 套原生 Electron 回归零退化通过**：[smoke-reader-pro.mjs](<../scripts/smoke-reader-pro.mjs>)（8/8）、`smoke-desktop`（32/32，含 1024/800 响应式无溢出）、`smoke-continuous-reader`（13/13）、`smoke-reader-tabs`（27/27，含 800px 8 标签与阅读库覆层）、`smoke-p2-professional`（9/9），并完成实机截图视觉复核（文献库一体化顶栏 + 分列表格、PDF 阅读器一体化标签顶栏与双页视图）。
+
+## 2026-11-23 · 阅读器进阶交互与文献库工作台 UI/UX 升级
+
+- 在前一轮现代阅读器重构（`bb6d793`）基础上，继续围绕高频科研阅读效率与文献库视觉一致性完成第二轮打磨（零 IPC/SQLite 契约破坏，全部无障碍与既有回归契约保持不变）：
+  - **阅读器高频手势、历史与快捷键体系**（[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)、[PdfPage.tsx](<../src/renderer/features/reader/PdfPage.tsx>)、[reader-preferences.ts](<../src/renderer/features/reader/reader-preferences.ts>)）：
+    - 支持 `Ctrl/Cmd + 滚轮` 平滑缩放、`Ctrl/Cmd + + / - / 0` 缩放与重置、按住 `Space` 或鼠标中键临时抓手拖拽页面、`R / Shift+R` 快速旋转；
+    - 新增 30 步阅读位置跳转历史（工具栏后退/前进图标 + `Alt+← / Alt+→`），跳看目录/参考文献后可一键回到原页；
+    - 选中文本后支持 `1–4` 一键 4 色高亮、`U / W / S` 快捷下划线/波浪线/删除线，顶部增加 2px 细阅读进度条与 `?` 快捷键速查浮层；
+    - 为带评论的标注在正文首矩形右上角渲染独立同色小角标（点击直接唤起批注气泡、悬停预览评论，不影响文本选择）。
+  - **文献库工作台视觉与效率升级**（[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[LibraryControls.tsx](<../src/renderer/features/library/LibraryControls.tsx>)、[library-view.ts](<../src/renderer/features/library/library-view.ts>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)）：
+    - 侧栏导航替换为差异化矢量图标（书架/收藏/未读/在读/已读/回收站/调整宽度/设置），并支持全局 `Ctrl/Cmd + K` 一键聚焦文献搜索框；
+    - 列表工具栏新增 6 种稳定排序（默认/年份新旧/题名 A–Z/批注数/阅读进度）与「舒适 / 紧凑」视图密度切换（本地持久化）；
+    - 文献卡片优化现代无衬线标题排版、按阅读状态区分顶部色条的 PDF 图标、行内阅读进度条与批注/笔记计数徽章、一键收藏星标按钮，并在详情批注页同步展示标注样式与颜色圆点。
+  - **弹窗与提示体系视觉重构**（[ConfirmDialog.tsx](<../src/renderer/features/library/ConfirmDialog.tsx>)、[workspace-interactions.css](<../src/renderer/features/library/workspace-interactions.css>)、[citation-export.css](<../src/renderer/features/library/citation-export.css>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)、[reader.css](<../src/renderer/features/reader/reader.css>)）：
+    - 确认弹窗改为「左侧圆形 SVG 警示/信息图标 + 右侧现代无衬线标题/说明 + 底部浅灰分栏操作区」结构与轻量弹出动效，去除老式宋体标题和大片留白；
+    - 统一重命名弹窗、设置弹窗、CSL 引用导出弹窗、顶部状态提示条（`.feedback` / `.reader-alert`）与毛玻璃 Toast 视觉规范。
+- **验证与截图复核**：
+  - `npm run check`、`QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1 npm test`、`npm run build` 全部通过：**906 项 TS/PDF 单测 + 22 项发布/PS 测试 = 928 项通过、0 失败、0 跳过**（含新增 [library-view.test.ts](<../tests/library-view.test.ts>) 与 [reader-preferences.test.ts](<../src/renderer/features/reader/reader-preferences.test.ts>) 历史/缩放单测）。
+  - 全部 5 套原生 Electron 实机验收全绿通过：[smoke-reader-pro.mjs](<../scripts/smoke-reader-pro.mjs>) 8 组（新增文献库排序/密度/星标/`Ctrl+K`、正文评论角标、阅读位置后退前进与快捷键速查，含 7 张实机截图复核）、`smoke-desktop` 32 项、`smoke-continuous-reader` 13 组、`smoke-reader-tabs` 27 组、`smoke-p2-professional` 9 组，零页面/控制台错误。
+
 ## 2026-11-23 · 阅读器专业化视觉重构与交互升级
 
 - 对标小绿鲸 / Zotero 7 等现代科研阅读器重构阅读器顶部布局并补齐高频本地阅读功能（保持 SQLite 真源、原始 PDF 不变及全部既有无障碍/回归契约）：

@@ -1,73 +1,115 @@
+@keyframes qidu-dialog-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 .qidu-confirm {
-  width: min(420px, calc(100vw - 48px));
-  padding: 28px;
-  border: 1px solid #cbd5e1;
+  width: min(392px, calc(100vw - 36px));
+  padding: 0;
+  border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 14px;
   color: var(--ink);
   background: #ffffff;
-  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.2), 0 4px 16px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.06);
+  animation: qidu-dialog-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
-.qidu-confirm::backdrop, .library-settings::backdrop, .collection-rename-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.45);
+.qidu-confirm::backdrop, .library-settings::backdrop, .collection-rename-dialog::backdrop, .citation-export-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.34);
   backdrop-filter: blur(4px);
 }
+.confirmation-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 22px 22px 18px;
+}
 .confirmation-symbol {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  margin-bottom: 18px;
-  border-radius: 10px;
-  background: #eff6ff;
-  color: #1e40af;
-  font-size: 22px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: #ebf3f0;
+  color: #1f4e43;
+  box-shadow: inset 0 0 0 1px rgba(31, 78, 67, 0.16);
 }
 .confirmation-symbol.danger {
   background: #fef2f2;
   color: #dc2626;
+  box-shadow: inset 0 0 0 1px rgba(220, 38, 38, 0.16);
+}
+.confirmation-copy {
+  min-width: 0;
+  flex: 1;
 }
 .qidu-confirm h2 {
-  margin: 0 0 10px;
-  font-size: 20px;
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  font-weight: 650;
   line-height: 1.4;
-  font-family: var(--serif);
-  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: -0.01em;
+  color: #0f172a;
 }
 .qidu-confirm p {
   margin: 0;
-  color: var(--muted);
-  font-size: 13.5px;
-  line-height: 1.8;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.65;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
 .confirmation-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
-  margin-top: 24px;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  background: #f8fafc;
+  border-top: 1px solid #eef2f6;
 }
 .confirmation-actions button {
-  min-width: 84px;
-  min-height: 36px;
-  border-radius: 6px;
+  min-width: 74px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
   font-size: 13px;
   font-weight: 500;
+  box-shadow: none;
+}
+.confirmation-actions .confirm-cancel {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+}
+.confirmation-actions .confirm-cancel:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+  box-shadow: none;
 }
 .confirmation-actions .confirm-danger {
   background: #dc2626;
-  color: white;
-  border-color: #dc2626;
-  box-shadow: 0 1px 3px rgba(220, 38, 38, 0.25);
+  color: #ffffff;
+  border: 1px solid #dc2626;
+  box-shadow: 0 1px 2px rgba(220, 38, 38, 0.22);
 }
-.confirmation-actions .confirm-danger:hover {
+.confirmation-actions .confirm-danger:hover:not(:disabled) {
   background: #b91c1c;
   border-color: #b91c1c;
+  box-shadow: 0 2px 6px rgba(185, 28, 28, 0.26);
+}
+.confirmation-actions .primary {
+  box-shadow: 0 1px 2px rgba(30, 64, 175, 0.22);
 }
 .qidu-confirm button:focus-visible {
   outline: 2px solid var(--green);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 /* Panel Resizer */
@@ -90,10 +132,10 @@
   transition: background 0.12s ease;
 }
 .panel-resizer:hover::after, .panel-resizer:focus-visible::after, .panel-resizer[data-dragging]::after {
-  background: #93c5fd;
+  background: #9ec4b6;
 }
 .panel-resizer[data-collapse]::after {
-  background: #f59e0b;
+  background: #d97706;
 }
 .panel-resizer[aria-disabled="true"] {
   cursor: default;
@@ -105,7 +147,7 @@
   border-radius: 2px;
   top: 48%;
   left: 3px;
-  background: #cbd5e1;
+  background: #d4d1c7;
 }
 .resize-hint {
   position: absolute;
@@ -118,8 +160,8 @@
   font-size: 11.5px;
   font-weight: 500;
   color: white;
-  background: #1e3a8a;
-  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.2);
+  background: #1f4e43;
+  box-shadow: 0 4px 14px rgba(28, 27, 24, 0.2);
   pointer-events: none;
 }
 .resizing-panels, .resizing-panels * {
@@ -147,34 +189,29 @@
   inset-block: 0;
 }
 .navigation-shell.is-collapsed {
-  background: #f1f5f9;
+  background: #f2f1ed;
   border-right: 1px solid var(--line);
 }
 .panel-toggle {
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 26px;
+  min-height: 26px;
   padding: 2px;
   border: 0;
   background: transparent;
-  color: var(--green);
+  color: var(--muted);
   border-radius: 5px;
-  font-size: 20px;
+  font-size: 18px;
   line-height: 1;
   box-shadow: none;
 }
 .panel-toggle:hover:not(:disabled) {
-  background: rgba(30, 64, 175, 0.1);
+  background: rgba(28, 27, 24, 0.06);
+  color: var(--ink);
   box-shadow: none;
-}
-.library-scene .brand {
-  flex-wrap: wrap;
-}
-.library-scene .brand .panel-toggle {
-  margin-left: auto;
 }
 .collapsed-nav-toggle {
   align-self: flex-start;
-  margin-top: 18px;
+  margin-top: 10px;
 }
 .library-scene .detail-shell {
   display: flex;

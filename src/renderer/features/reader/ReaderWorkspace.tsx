@@ -231,7 +231,7 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
             if (event.relatedTarget instanceof Node && !libraryArea.current?.contains(event.relatedTarget)) closeLibrary(false);
           }}><ReaderIcon name="plus" size={14} /></button>
       </div>
-      <span className="reader-document-count" aria-label={'已打开 ' + state.tabs.length + ' 份文献，上限 ' + MAX_READER_TABS}>{state.tabs.length} / {MAX_READER_TABS}</span>
+      <span className={'reader-document-count' + (state.tabs.length <= 1 ? ' is-single' : '')} aria-label={'已打开 ' + state.tabs.length + ' 份文献，上限 ' + MAX_READER_TABS}>{state.tabs.length} / {MAX_READER_TABS}</span>
     </div>
     <p className={'reader-workspace-notice' + (!notice ? ' is-empty' : '')} data-reader-tab-limit={limitReached || undefined} role="status" aria-live="polite">{notice}</p>
     <div className="reader-workspace-body">

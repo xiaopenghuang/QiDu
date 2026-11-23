@@ -32,6 +32,7 @@ export function createDesktopAPI(bridge: QiduAPI): QiduAPI {
     journalRanking: (paperId, refresh) => bridge.journalRanking(paperId, refresh),
     onJournalRankingUpdated: listener => bridge.onJournalRankingUpdated(listener),
     openResearchResource: (resource, paperId) => bridge.openResearchResource(resource, paperId),
+    openExternalUrl: url => bridge.openExternalUrl(url),
     lookupMetadata: (id, query) => bridge.lookupMetadata(id, query),
     lookupMetadataWithProvider: (id, query, options) => bridge.lookupMetadataWithProvider(id, query, options),
     reidentifyMetadata: id => bridge.reidentifyMetadata(id),

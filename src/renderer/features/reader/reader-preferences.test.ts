@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Annotation } from '../../../shared/contracts';
-import { formatNoteExcerpt, formatSelectionCitation, hitTestPageAnnotation, nextRotation, normalizeAreaRect } from './reader-preferences';
+import { createPageHistory, formatNoteExcerpt, formatSelectionCitation, hitTestPageAnnotation, nextRotation, normalizeAreaRect, pushPageHistory, stepPageHistory, zoomByWheelDelta } from './reader-preferences';
 
 const baseAnnotation: Annotation = {
   id: 'a-1',
@@ -59,4 +59,33 @@ test('hitTestPageAnnotation prefers smaller text annotation inside larger area b
   assert.equal(hitTestPageAnnotation([area, baseAnnotation], 300, 320, bounds)?.id, 'a-1');
   assert.equal(hitTestPageAnnotation([area, baseAnnotation], 150, 150, bounds)?.id, 'a-area');
   assert.equal(hitTestPageAnnotation([area, baseAnnotation], 950, 950, bounds), null);
+});
+
+test('zoomByWheelDelta steps smoothly within 0.1..4 bounds', () => {
+  assert.ok(zoomByWheelDelta(1, -100) > 1);
+  assert.ok(zoomByWheelDelta(1, 100) < 1);
+  assert.equal(zoomByWheelDelta(4, -100), 4);
+  assert.equal(zoomByWheelDelta(0.1, 100), 0.1);
+});
+
+test('page jump history supports back, forward, branching, and 30-entry cap', () => {
+  let history = createPageHistory(1);
+  history = pushPageHistory(history, 1);
+  assert.deepEqual(history, { entries: [1], index: 0 });
+  history = pushPageHistory(history, 18);
+  history = pushPageHistory(history, 5);
+  const back1 = stepPageHistory(history, -1);
+  assert.equal(back1.page, 18);
+  const back2 = stepPageHistory(back1.state, -1);
+  assert.equal(back2.page, 1);
+  assert.equal(stepPageHistory(back2.state, -1).page, null);
+  const fwd = stepPageHistory(back2.state, 1);
+  assert.equal(fwd.page, 18);
+  const branched = pushPageHistory(fwd.state, 9);
+  assert.deepEqual(branched, { entries: [1, 18, 9], index: 2 });
+  let capped = createPageHistory(1);
+  for (let p = 2; p <= 40; p++) capped = pushPageHistory(capped, p);
+  assert.equal(capped.entries.length, 30);
+  assert.equal(capped.entries[0], 11);
+  assert.equal(capped.entries.at(-1), 40);
 });
