@@ -734,15 +734,12 @@
   color: #2c2b27;
   letter-spacing: 0.2px;
 }
-.app-titlebar-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.app-titlebar-icon {
+  display: block;
   width: 18px;
   height: 18px;
+  flex: none;
   border-radius: 4px;
-  background: var(--green);
-  color: #ffffff;
 }
 .app-titlebar-sep {
   color: #b4b0a6;

@@ -8,4 +8,6 @@ for (const folder of ['cmaps', 'standard_fonts', 'wasm']) {
   await mkdir('dist/renderer/pdf-assets/' + folder, { recursive: true });
   await cp('node_modules/pdfjs-dist/' + folder, 'dist/renderer/pdf-assets/' + folder, { recursive: true });
 }
+await mkdir('dist/assets/icons', { recursive: true });
+await cp('assets/icons', 'dist/assets/icons', { recursive: true });
 console.log('Desktop main/preload/renderer and offline PDF assets built.');

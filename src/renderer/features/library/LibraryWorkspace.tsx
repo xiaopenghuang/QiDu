@@ -21,6 +21,7 @@ import { ConfirmProvider, useConfirm } from './ConfirmDialog';
 import { ResizeHandle, usePanelWidth, useWindowWidth } from './ResizablePanel';
 import { attachExternalDropGuard, finalImportProgress, importCollectionId, importDropBlockReason, importReportSummary, isExternalFileDrag, partitionDroppedPdfs, startImportFeedbackAutoClose, startImportProgressPolling } from './import-ui';
 import { canFocus, createFocusHandoff, nextCardTarget, nextTabIndex, selectionCheckState, tabStops, type FocusHandoff } from './library-a11y';
+import qiduIconUrl from '../../assets/qidu-icon.png';
 import './library-workspace.css';
 const EMPTY: LibrarySnapshot = { papers: [], collections: [], notes: [], annotations: [], topicNotes: [], trash: [], textIndexes: [] };
 const statusNames = { unread: '未读', reading: '在读', read: '已读' };
@@ -588,7 +589,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   return <>
     <div className="library-scene" hidden={reading} onKeyDown={shortcut}>
       <div className="app-titlebar" aria-hidden="true">
-        <span className="app-titlebar-brand"><span className="app-titlebar-mark"><Icon name="book" size={12} /></span><span>栖读</span></span>
+        <span className="app-titlebar-brand"><img className="app-titlebar-icon" src={qiduIconUrl} alt="" width={18} height={18} /><span>栖读</span></span>
         <span className="app-titlebar-sep">/</span>
         <span className="app-titlebar-context">{scene === 'academic' ? '学术搜索' : title}</span>
       </div>

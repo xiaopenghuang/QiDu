@@ -1,5 +1,11 @@
 # 开发记录
 
+## 2026-11-23 · 栖读桌面软件图标设计与全端集成
+
+- 设计并定稿「栖读（Qidu）」品牌软件图标（方案 C：深松墨绿圆角底板 + 层叠象牙纸页 + 哑金松绿栖鸟书签），经 4× 超采样抗锯齿透明圆角裁切输出多尺寸生产资产（[assets/icons/](<../assets/icons>)：`qidu-icon.ico` 含 16/24/32/48/64/128/256px、`qidu-icon-512.png`、`qidu-icon-256.png`、`qidu-icon-64.png`）：
+  - **窗口与任务栏图标**（[src/main/index.ts](<../src/main/index.ts>)、[scripts/build.mjs](<../scripts/build.mjs>)）：构建自动将 `assets/icons/` 同步至 `dist/assets/icons/`（同时随 Windows 离线发布包 `dist/` 一并打包），主进程 `BrowserWindow` 按平台加载 `qidu-icon.ico` / `qidu-icon-256.png`。
+  - **应用内标题栏与页面图标**（[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)、[index.html](<../src/renderer/index.html>)、[qidu-icon.png](<../src/renderer/assets/qidu-icon.png>)）：`34px` 一体化标题栏左上角与 HTML favicon 统一替换为正式栖读图标。
+
 ## 2026-11-23 · 双轨划词翻译系统（传统极速 API + AI 学术接口）
 
 - 在阅读器选区工作流中落地「传统翻译 + AI 学术翻译」双轨划词翻译系统，严格遵循渲染器无网络/密钥权限、显式触发（绝不静默上传论文）、`safeStorage` 加密密钥与独立 SQLite 本地缓存的架构边界：

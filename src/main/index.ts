@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, net, safeStorage, shell } from 'electron';
 import { join, extname } from 'node:path';
-import { lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { writeExportFile } from './export-file';
 import { EmbeddedAcademicBrowser } from './embedded-browser';
@@ -303,8 +303,10 @@ function resumeRankings() {
   }
 }
 function createWindow() {
+  const iconPath = join(__dirname, '../assets/icons/' + (process.platform === 'win32' ? 'qidu-icon.ico' : 'qidu-icon-256.png'));
   window = new BrowserWindow({
     title: '栖读 · 文献工作台',
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     width: 1440,
     height: 920,
     minWidth: 800,
