@@ -8,6 +8,7 @@ import { LibraryService } from './library';
 import { FileOperationGate, ImportBatchRunner } from './import-batch';
 import { ResearchService } from './research';
 import { TranslationService } from './translation';
+import { runGroundedAiAssistant } from './ai-assistant';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
@@ -176,6 +177,29 @@ function registerIPC() {
   handle('updateTranslationSettings', patch => translation.updateSettings(patch));
   handle('clearTranslationCache', () => translation.clearCache());
   handle('translateText', request => translation.translate(request));
+  handle('revealPaperPdf', paperId => {
+    const filePath = library.pdfFilePath(id(paperId));
+    shell.showItemInFolder(filePath);
+  });
+  handle('setWindowTheme', theme => {
+    if (theme !== 'light' && theme !== 'dark') throw new Error('窗口主题无效');
+    if (window && !window.isDestroyed()) {
+      window.setBackgroundColor(theme === 'dark' ? '#181816' : '#f4f3ef');
+      if (process.platform !== 'darwin' && typeof window.setTitleBarOverlay === 'function') {
+        window.setTitleBarOverlay({
+          color: '#00000000',
+          symbolColor: theme === 'dark' ? '#d8d5cc' : '#4a4842',
+          height: 34,
+        });
+      }
+    }
+  });
+  handle('aiAssistantQuery', request => runGroundedAiAssistant(request, {
+    getAiCredentials: () => translation.getAiCredentialsForAssistant(),
+    getCache: key => translation.getAssistantCache(key),
+    setCache: (key, value) => translation.setAssistantCache(key, value),
+    fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
+  }));
   handle('importPdfs', value => fileOperation(async () => {
     const options = importOptions(value);
     const result = await dialog.showOpenDialog(window!, { title: '导入 PDF 文献', filters: [{ name: 'PDF 文献', extensions: ['pdf'] }], properties: ['openFile', 'multiSelections'] });

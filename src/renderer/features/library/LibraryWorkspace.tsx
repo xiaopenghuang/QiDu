@@ -13,7 +13,7 @@ import { contextSelection, decodePaperDrag, EMPTY_SELECTION, encodePaperDrag, is
 import type { LibrarySelection } from './library-selection';
 import { loadLibraryDensity, loadLibrarySort, paperReadingProgress, saveLibraryDensity, saveLibrarySort, sortPapers, type LibraryDensity, type LibrarySort } from './library-view';
 import { annotationStyle } from '../reader/annotation-edit';
-import { ANNOTATION_STYLE_LABELS } from '../reader/reader-preferences';
+import { ANNOTATION_STYLE_LABELS, formatQuickBibtex, loadAppTheme, loadSavedReaderTabs, resolveEffectiveAppTheme, saveAppTheme, type AppThemeMode } from '../reader/reader-preferences';
 import { AcademicSearchScene } from './AcademicSearchScene';
 import { PublicationBadge } from '../research/PublicationInfo';
 import { JournalRankingsProvider, PaperRankingTags } from '../research/JournalRankingTags';
@@ -105,8 +105,23 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<LibrarySort>(() => loadLibrarySort());
   const [density, setDensity] = useState<LibraryDensity>(() => loadLibraryDensity());
+  const [appTheme, setAppTheme] = useState<AppThemeMode>(() => loadAppTheme());
+  const [savedReaderTabs] = useState(() => loadSavedReaderTabs());
   const changeSort = (next: LibrarySort) => { setSort(next); saveLibrarySort(next); };
   const changeDensity = (next: LibraryDensity) => { setDensity(next); saveLibraryDensity(next); };
+  const changeAppTheme = (next: AppThemeMode) => { setAppTheme(next); saveAppTheme(next); };
+  useEffect(() => {
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const effective = resolveEffectiveAppTheme(appTheme, Boolean(media?.matches));
+      document.documentElement.dataset.appTheme = effective;
+      void api.setWindowTheme?.(effective).catch(() => undefined);
+    };
+    apply();
+    if (appTheme !== 'system' || !media) return;
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [api, appTheme]);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   // Every snapshot has one order token; old reads cannot undo a completed edit/restore.
@@ -490,6 +505,51 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     cancelRowClick(); setMenu(null); if (exportMenu.current) exportMenu.current.open = false;
     setCitationExport({ papers, returnFocus });
   };
+  const copyTextNow = async (text: string) => {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return; }
+    const area = document.createElement('textarea'); area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+    document.body.appendChild(area); area.select();
+    try { document.execCommand('copy'); } finally { area.remove(); }
+  };
+  const copySingleCitation = async (targetPaper: Paper, format: 'gb' | 'apa' | 'bibtex') => {
+    if (locked || reading) return;
+    setError(''); setNotice('');
+    try {
+      let text = '';
+      if (format === 'bibtex') {
+        text = formatQuickBibtex(targetPaper);
+      } else {
+        const preview = await api.previewCitations([targetPaper.id], format === 'gb' ? { style: 'gb-t-7714-2015-numeric', locale: 'zh-CN' } : { style: 'apa', locale: 'en-US' });
+        text = preview.text.trim();
+      }
+      if (!text) throw new Error('未能生成引用文本，请先补全文献题名或作者信息');
+      await copyTextNow(text);
+      setNotice(format === 'gb' ? '已复制 GB/T 7714 引用' : format === 'apa' ? '已复制 APA 7 引用' : '已复制 BibTeX 引用');
+    } catch (cause) {
+      setError('复制引用失败：' + (cause instanceof Error ? cause.message : String(cause)));
+    }
+  };
+  const revealPaperPdfFile = async (paperId: string) => {
+    if (locked || reading) return;
+    setError(''); setNotice('');
+    try {
+      await api.revealPaperPdf(paperId);
+    } catch (cause) {
+      setError('无法定位原 PDF：' + (cause instanceof Error ? cause.message : String(cause)));
+    }
+  };
+  const restorableTabIds = useMemo(
+    () => savedReaderTabs.paperIds.filter(id => snapshot.papers.some(p => p.id === id)),
+    [savedReaderTabs.paperIds, snapshot.papers],
+  );
+  const restoreLastSession = async (origin: HTMLElement) => {
+    if (locked || reading || !restorableTabIds.length || !readerWorkspace.current) return;
+    if (!await canDiscard()) return;
+    readerReturnTarget.current = origin;
+    resetEditors();
+    const ok = await readerWorkspace.current.restoreTabs(restorableTabIds, savedReaderTabs.activeId);
+    if (ok) setReading(true);
+  };
   const openPaperMenu = (id: string, trigger: HTMLElement, x: number, y: number) => {
     if (locked || reading) return;
     cancelRowClick();
@@ -517,14 +577,21 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       { id: 'clear-trash', label: '清空回收站', danger: true, onSelect: () => actBatch([], 'delete', true) },
     ];
     const allStarred = ids.every(id => snapshot.papers.find(item => item.id === id)?.starred);
+    const singlePaper = ids.length === 1 ? snapshot.papers.find(item => item.id === ids[0]) : undefined;
     return [
       { id: 'open', label: '阅读文献', disabled: ids.length !== 1, onSelect: () => { if (ids[0]) choose(ids[0], true); } },
       { id: 'star', label: allStarred ? '取消收藏' : '收藏文献', onSelect: () => updateBatch(ids, { starred: !allStarred }) },
+      ...(singlePaper ? [
+        { id: 'cite-gb', label: '复制 GB/T 7714 引用', group: '快速复制引用', onSelect: () => void copySingleCitation(singlePaper, 'gb') },
+        { id: 'cite-apa', label: '复制 APA 7 引用', group: '快速复制引用', onSelect: () => void copySingleCitation(singlePaper, 'apa') },
+        { id: 'cite-bibtex', label: '复制 BibTeX', group: '快速复制引用', onSelect: () => void copySingleCitation(singlePaper, 'bibtex') },
+      ] : []),
       ...(['unread', 'reading', 'read'] as const).map(status => ({ id: status, label: statusNames[status], group: '阅读状态', onSelect: () => updateBatch(ids, { status }) })),
       { id: 'no-topic', label: '不归入专题', group: '归入专题', onSelect: () => updateBatch(ids, { collectionId: null }) },
       ...snapshot.collections.map(item => ({ id: 'topic-' + item.id, label: item.name, group: '归入专题', onSelect: () => updateBatch(ids, { collectionId: item.id }) })),
       ...(['bibtex', 'ris', 'markdown'] as const).map(format => ({ id: format, label: format === 'markdown' ? 'Markdown · 笔记与批注' : format.toUpperCase(), group: '导出选中文献', onSelect: () => exportBatch(format, ids) })),
       { id: 'csl', label: 'CSL · APA / IEEE / GB/T 7714', group: '导出选中文献', onSelect: () => openCitations(ids) },
+      ...(singlePaper ? [{ id: 'reveal-pdf', label: '在资源管理器中显示 PDF', group: '文献操作', onSelect: () => void revealPaperPdfFile(singlePaper.id) }] : []),
       { id: 'trash', label: '移入回收站', group: '文献操作', danger: true, onSelect: () => actBatch(ids, 'trash') },
     ];
   })() : [];
@@ -619,7 +686,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       <div className="workspace">
         <AcademicSearchScene api={api} active={scene === 'academic' && !reading} disabled={locked || reading} browserVisible={!showSettings && !renaming && !menu && !citationExport} papers={snapshot.papers} libraryEpoch={libraryEpoch} externalQuery={academicQuery} canApply={canApplySearchResult} onMutation={mutateFromSearch} onReturn={() => changeScene('library')} />
         <div className="library-workspace-view" hidden={scene !== 'library'} inert={scene !== 'library'}>
-          <header className="workspace-header" inert={overlayDetails} aria-label="文献库工具栏"><label className="search-box"><Icon name="search" /><input ref={searchInputRef} disabled={locked || reading} type="search" aria-label="检索文献、笔记和批注" placeholder="搜索文献、作者、标签或批注" value={query} onChange={e => setQuery(e.target.value)} />{!query && <kbd className="search-shortcut" aria-hidden="true">Ctrl+K</kbd>}</label><div className="workspace-tools">{readerCount > 0 && <button type="button" className="reader-resume" disabled={locked} onClick={async event => { const origin = event.currentTarget; if (busyRef.current || readerBusyRef.current || !await canDiscard()) return; readerReturnTarget.current = origin; resetEditors(); setReading(true); }}>继续阅读 · {readerCount}</button>}{!showDetails && (paper || trashEntry) && <button type="button" className="detail-reopen" disabled={locked} onClick={() => openDetails()}>展开信息 ‹</button>}{!inTrash && <button ref={fullTextTrigger} type="button" aria-expanded={showFullText} aria-controls="library-fulltext" disabled={locked} onClick={() => showFullText ? closeFullText() : setShowFullText(true)}>全文检索</button>}</div></header>
+          <header className="workspace-header" inert={overlayDetails} aria-label="文献库工具栏"><label className="search-box"><Icon name="search" /><input ref={searchInputRef} disabled={locked || reading} type="search" aria-label="检索文献、笔记和批注" placeholder="搜索文献、作者、标签或批注" value={query} onChange={e => setQuery(e.target.value)} />{!query && <kbd className="search-shortcut" aria-hidden="true">Ctrl+K</kbd>}</label><div className="workspace-tools">{readerCount > 0 ? <button type="button" className="reader-resume" disabled={locked} onClick={async event => { const origin = event.currentTarget; if (busyRef.current || readerBusyRef.current || !await canDiscard()) return; readerReturnTarget.current = origin; resetEditors(); setReading(true); }}>继续阅读 · {readerCount}</button> : restorableTabIds.length > 0 && <button type="button" className="reader-restore-tabs" disabled={locked} title="恢复上次关闭前打开的阅读标签" onClick={event => void restoreLastSession(event.currentTarget)}>恢复上次阅读（{restorableTabIds.length}）</button>}{!showDetails && (paper || trashEntry) && <button type="button" className="detail-reopen" disabled={locked} onClick={() => openDetails()}>展开信息 ‹</button>}{!inTrash && <button ref={fullTextTrigger} type="button" aria-expanded={showFullText} aria-controls="library-fulltext" disabled={locked} onClick={() => showFullText ? closeFullText() : setShowFullText(true)}>全文检索</button>}</div></header>
           {(error || notice || (busy && !indexing && !importing)) && <div inert={overlayDetails} className={'feedback ' + (error ? 'error' : '')} role={error ? 'alert' : 'status'}>{error || notice || '正在处理…'}<Button className="text-button" onClick={() => { const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : null); setError(''); setNotice(''); focus.complete(() => listPanel.current ?? fullTextTrigger.current ?? newCollectionTrigger.current); }}>关闭提示</Button></div>}
           {importProgress && <section inert={overlayDetails} className="import-progress" aria-label="PDF 导入进度">
             <div className="import-progress-heading"><strong>{importing ? (cancelRequested ? '正在完成当前项后停止…' : '正在导入 PDF') : importProgress.state === 'cancelled' ? '导入已取消' : '导入完成'}</strong>
@@ -672,7 +739,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
             <div ref={detailPanel} tabIndex={-1} role={overlayDetails ? 'dialog' : undefined} aria-modal={overlayDetails || undefined} id="library-details" className="detail-shell" style={{ width: detailsWidth.width }} hidden={!showDetails || !(paper || trashEntry)} aria-label={inTrash ? '回收站文献详情' : '文献详情与研究笔记'}><ResizeHandle label="调整论文信息宽度" controls="library-details" side="right" width={detailsWidth.width} min={detailsWidth.min} max={detailsWidth.max} threshold={140} onResize={detailsWidth.save} onCollapse={closeDetails} disabled={locked} />
               <aside className="detail-panel"><div className="detail-panel-controls"><button type="button" className="panel-width-button" aria-label="切换信息面板宽度" title="循环切换窄、适中、宽面板" onClick={() => detailsWidth.save(detailsWidth.width < 380 ? 460 : detailsWidth.width < 520 ? detailsWidth.max : 320)}>调整宽度</button><button type="button" aria-label="关闭详情" disabled={locked} onClick={closeDetails}><span aria-hidden="true">×</span></button></div>
                 {overlayDetails && (error || notice) && <p className={error ? 'detail-feedback error' : 'detail-feedback'} role={error ? 'alert' : 'status'}>{error || notice}</p>}
-                {inTrash ? <div className="detail-placeholder trash-details"><h2>{trashEntry?.paper.title ?? '文献原文安全保留'}</h2>{trashEntry && <Button className="primary" disabled={locked} onClick={() => actBatch([trashEntry.paper.id], 'restore')}>恢复文献</Button>}</div> : paper ? <><div className="detail-title"><h2>{paper.title}</h2><Button className="read-action" disabled={locked} onClick={() => void choose(paper.id, true)}>打开文献<Icon name="arrow" /></Button></div><div className="detail-tabs" role="tablist" aria-label="文献侧栏">{detailTabs.map((t, index) => <button type="button" id={'library-detail-tab-' + t} role="tab" aria-selected={detailTab === t} aria-controls={'library-detail-panel-' + t} tabIndex={detailTab === t ? 0 : -1} key={t} onClick={() => setDetailTab(t)} onKeyDown={event => {
+                {inTrash ? <div className="detail-placeholder trash-details"><h2>{trashEntry?.paper.title ?? '文献原文安全保留'}</h2>{trashEntry && <Button className="primary" disabled={locked} onClick={() => actBatch([trashEntry.paper.id], 'restore')}>恢复文献</Button>}</div> : paper ? <><div className="detail-title"><h2>{paper.title}</h2><div className="detail-quick-actions"><Button className="read-action" disabled={locked} onClick={() => void choose(paper.id, true)}>打开文献<Icon name="arrow" /></Button><button type="button" className="detail-mini-btn" disabled={locked} title="复制 GB/T 7714 格式引用" onClick={() => void copySingleCitation(paper, 'gb')}>复制引用</button><button type="button" className="detail-mini-btn" disabled={locked} title="复制 BibTeX" onClick={() => void copySingleCitation(paper, 'bibtex')}>BibTeX</button><button type="button" className="detail-mini-btn" disabled={locked} title="在系统资源管理器中定位原 PDF 文件" onClick={() => void revealPaperPdfFile(paper.id)}>原文件</button></div></div><div className="detail-tabs" role="tablist" aria-label="文献侧栏">{detailTabs.map((t, index) => <button type="button" id={'library-detail-tab-' + t} role="tab" aria-selected={detailTab === t} aria-controls={'library-detail-panel-' + t} tabIndex={detailTab === t ? 0 : -1} key={t} onClick={() => setDetailTab(t)} onKeyDown={event => {
                   const next = nextTabIndex(index, event.key, detailTabs.length);
                   if (next >= 0) { event.preventDefault(); setDetailTab(detailTabs[next]); document.getElementById('library-detail-tab-' + detailTabs[next])?.focus(); }
                 }}>{t === 'metadata' ? '信息' : t === 'notes' ? '笔记' : '批注'}</button>)}</div>
@@ -707,7 +774,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       } finally { busyRef.current = false; setBusy(false); }
     }} />}
     {citationExport && <CitationExportDialog api={api} papers={citationExport.papers} returnFocus={citationExport.returnFocus} onBusyChange={value => { citationBusy.current = value; }} onClose={() => { if (!citationBusy.current) setCitationExport(null); }} />}
-    <LibrarySettings api={api} open={showSettings} busy={locked} message={error || notice || (busy ? '正在处理…' : '')} isError={!!error} onClose={() => setShowSettings(false)} onBackup={backup} onRestore={restore} onImportLegacy={importLegacy} />
-    <ReaderWorkspace ref={readerWorkspace} papers={snapshot.papers} collections={snapshot.collections} annotations={snapshot.annotations} notes={snapshot.notes} api={api} onChanged={refresh} visible={reading} request={readerRequest} epoch={readerEpoch} onBusyChange={onReaderBusyChange} onTabsChange={setReaderCount} onSearchAcademic={term => { setAcademicQuery({ text: term, nonce: ++academicQueryNonce.current }); sceneRef.current = 'academic'; setScene('academic'); setReading(false); void refresh().catch(e => setError(e instanceof Error ? e.message : String(e))); }} onReturn={focus => { readerReturnFocus.current?.cancel(); readerReturnFocus.current = focus ?? null; setReading(false); void refresh().catch(e => setError(e instanceof Error ? e.message : String(e))); }} />
+    <LibrarySettings api={api} open={showSettings} busy={locked} appTheme={appTheme} onChangeAppTheme={changeAppTheme} message={error || notice || (busy ? '正在处理…' : '')} isError={!!error} onClose={() => setShowSettings(false)} onBackup={backup} onRestore={restore} onImportLegacy={importLegacy} />
+    <ReaderWorkspace ref={readerWorkspace} papers={snapshot.papers} collections={snapshot.collections} annotations={snapshot.annotations} notes={snapshot.notes} api={api} onChanged={refresh} visible={reading} request={readerRequest} epoch={readerEpoch} onBusyChange={onReaderBusyChange} onTabsChange={setReaderCount} onOpenSettings={() => { setError(''); setNotice(''); setShowSettings(true); }} onSearchAcademic={term => { setAcademicQuery({ text: term, nonce: ++academicQueryNonce.current }); sceneRef.current = 'academic'; setScene('academic'); setReading(false); void refresh().catch(e => setError(e instanceof Error ? e.message : String(e))); }} onReturn={focus => { readerReturnFocus.current?.cancel(); readerReturnFocus.current = focus ?? null; setReading(false); void refresh().catch(e => setError(e instanceof Error ? e.message : String(e))); }} />
   </>;
 }

@@ -4,7 +4,9 @@ import type { EmbeddedBrowserBounds, EmbeddedBrowserState } from './embedded-bro
 export type { EmbeddedBrowserBounds, EmbeddedBrowserDownload, EmbeddedBrowserState } from './embedded-browser';
 import type { AcademicSearchQuery, AcademicSearchPage, SavedReference, SearchPdfImportResult } from './academic-search';
 import type { TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch } from './translation';
+import type { AiAssistantRequest, AiAssistantResult } from './ai-assistant';
 export type { TranslationAiMode, TranslationProviderConfigInput, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch, TranslationTargetLang } from './translation';
+export type { AiAssistantKind, AiAssistantPageInput, AiAssistantRequest, AiAssistantResult } from './ai-assistant';
 
 /** Renderer-facing data contract. Never expose disk paths or arbitrary IPC. */
 export type ReadingStatus = 'unread' | 'reading' | 'read';
@@ -109,6 +111,9 @@ export interface QiduAPI {
   updateTranslationSettings(patch: TranslationSettingsPatch): Promise<TranslationSettings>;
   clearTranslationCache(): Promise<number>;
   translateText(request: TranslationRequest): Promise<TranslationResult>;
+  revealPaperPdf(paperId: string): Promise<void>;
+  setWindowTheme(theme: 'light' | 'dark'): Promise<void>;
+  aiAssistantQuery(request: AiAssistantRequest): Promise<AiAssistantResult>;
   lookupMetadata(id: string, query?: MetadataQuery): Promise<MetadataLookup>;
   lookupMetadataWithProvider(id: string, query?: MetadataQuery, options?: MetadataProviderOptions): Promise<MetadataProviderResult>;
   reidentifyMetadata(id: string): Promise<MetadataLookup>;

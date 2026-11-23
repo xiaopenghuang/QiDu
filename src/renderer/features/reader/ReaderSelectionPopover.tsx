@@ -31,6 +31,7 @@ interface SelectionPopoverProps {
   onOpenPanelComment(): void;
   onTranslate(request: TranslationRequest): Promise<TranslationResult>;
   onGetTranslationSettings(): Promise<TranslationSettings>;
+  onOpenSettings?(): void;
   onDismiss(keepSelection?: boolean): void;
 }
 
@@ -38,7 +39,7 @@ export function ReaderSelectionPopover({
   anchor, activeColor, busy, selectedQuote, paperTitle, translateTriggerNonce = 0,
   onCopy, onCopyText, onCopyCitation, onQuickSave, onSaveComment,
   onExcerptToNote, onExcerptBilingualToNote, onSearchInPdf, onSearchAcademic, onOpenPanelComment,
-  onTranslate, onGetTranslationSettings, onDismiss,
+  onTranslate, onGetTranslationSettings, onOpenSettings, onDismiss,
 }: SelectionPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -284,7 +285,12 @@ export function ReaderSelectionPopover({
           </div>
           <div className="reader-pop-translate-body">
             {translating && <p className="reader-pop-translate-loading" role="status">正在翻译…</p>}
-            {!translating && translationError && <p className="reader-pop-translate-error" role="alert">{translationError}</p>}
+            {!translating && translationError && (
+              <div className="reader-pop-translate-error" role="alert">
+                <span>{translationError}</span>
+                {onOpenSettings && <button type="button" className="reader-pop-error-link" onClick={onOpenSettings}>打开翻译设置</button>}
+              </div>
+            )}
             {!translating && translationResult && (
               <>
                 <div className="reader-pop-translate-text">{translationResult.translatedText}</div>
@@ -362,13 +368,14 @@ interface AnnotationBubbleProps {
   onChangeStyle(style: AnnotationStyle): void;
   onEdit(): void;
   onCopyQuote(): void;
+  onCopyAreaImage?(): void;
   onExcerptToNote(): void;
   onDelete(): void;
   onClose(): void;
 }
 
 export function ReaderAnnotationBubble({
-  annotation, anchor, busy, onChangeColor, onChangeStyle, onEdit, onCopyQuote, onExcerptToNote, onDelete, onClose,
+  annotation, anchor, busy, onChangeColor, onChangeStyle, onEdit, onCopyQuote, onCopyAreaImage, onExcerptToNote, onDelete, onClose,
 }: AnnotationBubbleProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: anchor.x, top: anchor.y });
@@ -439,6 +446,11 @@ export function ReaderAnnotationBubble({
         <button type="button" className="reader-pop-btn reader-pop-text" disabled={busy} title="编辑批注与评论" onClick={onEdit}>
           <ReaderIcon name="edit" size={14} /><span>编辑</span>
         </button>
+        {currentStyle === 'area' && onCopyAreaImage && (
+          <button type="button" className="reader-pop-btn reader-pop-text" disabled={busy} title="将框选区域高清截图复制到剪贴板" aria-label="复制区域截图" onClick={onCopyAreaImage}>
+            <ReaderIcon name="camera" size={14} /><span>截图</span>
+          </button>
+        )}
         <button type="button" className="reader-pop-btn" disabled={busy} title="复制引文" aria-label="复制批注引文" onClick={onCopyQuote}>
           <ReaderIcon name="copy" size={14} />
         </button>

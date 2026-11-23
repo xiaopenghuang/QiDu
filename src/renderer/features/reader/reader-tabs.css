@@ -274,3 +274,53 @@
 .reader-library-opened { color: var(--reader-tabs-blue); font-size: 11px; }
 .reader-library-empty, .reader-library-message { margin: 0; padding: 12px 16px; color: var(--reader-tabs-muted); }
 .reader-library-message { background: #ebf3f0; color: #1f4e43; }
+
+:root[data-app-theme="dark"] .reader-workspace {
+  --reader-tabs-ink: #eceae2;
+  --reader-tabs-muted: #98958b;
+  --reader-tabs-line: #32312c;
+  --reader-tabs-blue: #6ec6ae;
+  background: #151513;
+}
+:root[data-app-theme="dark"] .reader-workspace-bar {
+  background: #151513;
+}
+:root[data-app-theme="dark"] .reader-home-tab {
+  color: #c2bfb5;
+}
+:root[data-app-theme="dark"] .reader-home-tab:hover:not(:disabled),
+:root[data-app-theme="dark"] .reader-library-toggle:hover:not(:disabled) {
+  background: #262521;
+}
+:root[data-app-theme="dark"] .reader-document-tab-shell:not(.is-active):hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+:root[data-app-theme="dark"] .reader-document-tab-shell.is-active {
+  background: #1e1e1b;
+  border-color: #34332d;
+}
+:root[data-app-theme="dark"] .reader-document-tab-shell > .reader-document-close:hover:not(:disabled) {
+  background: #32312c;
+  color: #eceae2;
+}
+:root[data-app-theme="dark"] .reader-library-panel {
+  background: #1e1e1b;
+  border-right-color: #32312c;
+}
+:root[data-app-theme="dark"] .reader-library-panel input,
+:root[data-app-theme="dark"] .reader-library-panel select {
+  background: #161614;
+  border-color: #46443d;
+  color: #eceae2;
+}
+:root[data-app-theme="dark"] .reader-library-papers button:hover:not(:disabled) {
+  background: #282723;
+}
+:root[data-app-theme="dark"] .reader-library-papers button[data-current="true"],
+:root[data-app-theme="dark"] .reader-workspace-notice,
+:root[data-app-theme="dark"] .reader-library-message {
+  background: rgba(110, 198, 174, 0.16);
+  border-color: rgba(110, 198, 174, 0.34);
+  color: #a9e6d5;
+}
+

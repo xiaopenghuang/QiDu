@@ -563,6 +563,10 @@ export class LibraryService {
     if (digest(bytes) !== p.sha256) throw new Error('PDF 原文哈希校验失败');
     return new Uint8Array(bytes);
   }
+  pdfFilePath(paperId: string): string {
+    const p = this.paper(paperId); const path = this.assetPath(p.sha256); regularFile(path);
+    return path;
+  }
   savePosition(paperId: string, page: number, pageCount: number): void {
     const p = this.paper(paperId); integer(pageCount, '总页数', 1, 1000000); integer(page, '阅读页码', 1, pageCount);
     const highestAnnotation = this.db.prepare('SELECT MAX(page) AS page FROM annotations WHERE paper_id = ?').get(p.id)?.page;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Annotation } from '../../../shared/contracts';
-import { createPageHistory, formatNoteExcerpt, formatSelectionCitation, hitTestPageAnnotation, nextRotation, normalizeAreaRect, pushPageHistory, stepPageHistory, zoomByWheelDelta } from './reader-preferences';
+import type { Annotation, Note, Paper } from '../../../shared/contracts';
+import { createPageHistory, formatNoteExcerpt, formatPaperMarkdownSummary, formatQuickBibtex, formatSelectionCitation, hitTestPageAnnotation, nextRotation, normalizeAreaRect, pushPageHistory, resolveEffectiveAppTheme, stepPageHistory, zoomByWheelDelta } from './reader-preferences';
 
 const baseAnnotation: Annotation = {
   id: 'a-1',
@@ -88,4 +88,42 @@ test('page jump history supports back, forward, branching, and 30-entry cap', ()
   assert.equal(capped.entries.length, 30);
   assert.equal(capped.entries[0], 11);
   assert.equal(capped.entries.at(-1), 40);
+});
+
+test('resolveEffectiveAppTheme, formatQuickBibtex, and formatPaperMarkdownSummary produce clean scholarly outputs', () => {
+  assert.equal(resolveEffectiveAppTheme('light', true), 'light');
+  assert.equal(resolveEffectiveAppTheme('dark', false), 'dark');
+  assert.equal(resolveEffectiveAppTheme('system', true), 'dark');
+  assert.equal(resolveEffectiveAppTheme('system', false), 'light');
+
+  const paper: Paper = {
+    id: 'p-1',
+    title: 'Local Paper',
+    bibliographicTitle: 'Physics-Informed Fracturing Model',
+    authors: 'Zhang Wei, Li Ming',
+    year: 2026,
+    venue: 'SPE Journal',
+    doi: '10.2118/123456',
+    tags: ['fracturing'],
+    status: 'reading',
+    starred: false,
+    collectionId: null,
+    filename: 'paper.pdf',
+    sha256: 'a'.repeat(64),
+    pageCount: 10,
+    lastPage: 4,
+    addedAt: '2026-11-23T00:00:00.000Z',
+    updatedAt: '2026-11-23T00:00:00.000Z',
+  };
+  const bib = formatQuickBibtex(paper);
+  assert.match(bib, /^@article\{zhangwei2026,/);
+  assert.match(bib, /title = \{Physics-Informed Fracturing Model\}/);
+  assert.match(bib, /doi = \{10\.2118\/123456\}/);
+
+  const note: Note = { id: 'n-1', paperId: 'p-1', text: '重点关注第 4 页公式推导。', createdAt: '2026-11-23T00:30:00.000Z', updatedAt: '2026-11-23T01:00:00.000Z' };
+  const md = formatPaperMarkdownSummary(paper, [baseAnnotation], [note]);
+  assert.match(md, /# Physics-Informed Fracturing Model/);
+  assert.match(md, /## 阅读批注（1 条）/);
+  assert.match(md, /## 论文笔记（1 条）/);
+  assert.match(md, /重点关注第 4 页公式推导/);
 });

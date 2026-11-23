@@ -2047,3 +2047,347 @@
   color: var(--reader-pine);
 }
 
+.qidu-reader .reader-pop-translate-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qidu-reader .reader-pop-error-link {
+  border: 1px solid #d9a0a0;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #9b2222;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.qidu-reader .reader-pop-error-link:hover {
+  background: #fde8e8;
+}
+
+/* Internal link hover preview card */
+.qidu-reader .reader-link-preview {
+  position: fixed;
+  z-index: 44;
+  border: 1px solid var(--reader-line-strong);
+  border-radius: 8px;
+  background: var(--reader-surface);
+  box-shadow: 0 12px 32px rgba(24, 24, 22, 0.18), 0 2px 6px rgba(24, 24, 22, 0.08);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.qidu-reader .reader-link-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--reader-line);
+  background: var(--reader-subtle);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--reader-pine);
+}
+
+.qidu-reader .reader-link-preview-hint {
+  font-weight: 400;
+  color: var(--reader-muted);
+}
+
+.qidu-reader .reader-link-preview-body {
+  position: relative;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.qidu-reader .reader-link-preview-body canvas {
+  display: block;
+}
+
+.qidu-reader .reader-link-preview-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--reader-muted);
+  background: var(--reader-subtle);
+}
+
+.qidu-reader .reader-link-preview-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: rgba(42, 117, 99, 0.72);
+  box-shadow: 0 0 8px rgba(42, 117, 99, 0.45);
+  pointer-events: none;
+}
+
+/* Docked translation & AI side panels */
+.qidu-reader .reader-side-scroll {
+  padding: 14px 16px 28px;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.qidu-reader .reader-ann-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.qidu-reader .reader-ann-head-row h3 {
+  margin: 0;
+}
+
+.qidu-reader .reader-ann-export-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  border-radius: 4px;
+  border: 1px solid var(--reader-line);
+  background: var(--reader-subtle);
+  color: var(--reader-pine);
+}
+
+.qidu-reader .reader-ann-export-btn:hover {
+  border-color: var(--reader-pine);
+  background: var(--reader-pine-soft);
+}
+
+.qidu-reader .reader-side-translate,
+.qidu-reader .reader-side-ai {
+  display: grid;
+  gap: 10px;
+}
+
+.qidu-reader .reader-side-translate h3,
+.qidu-reader .reader-side-ai h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--reader-pine);
+}
+
+.qidu-reader .reader-side-translate-controls,
+.qidu-reader .reader-side-translate-btns,
+.qidu-reader .reader-ai-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qidu-reader .reader-side-translate-controls select {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--reader-line);
+  border-radius: 5px;
+  background: var(--reader-surface);
+  color: var(--reader-ink);
+  font-size: 12px;
+}
+
+.qidu-reader .reader-side-translate-form,
+.qidu-reader .reader-ai-qa-form {
+  display: grid;
+  gap: 8px;
+}
+
+.qidu-reader .reader-side-translate-form textarea,
+.qidu-reader .reader-ai-qa-form textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--reader-line);
+  border-radius: 6px;
+  background: var(--reader-surface);
+  color: var(--reader-ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.qidu-reader .reader-side-error {
+  padding: 9px 10px;
+  border: 1px solid #f1c6c6;
+  border-radius: 6px;
+  background: #fdf3f3;
+  color: #9b2222;
+  font-size: 12px;
+  line-height: 1.55;
+  display: grid;
+  gap: 6px;
+}
+
+.qidu-reader .reader-side-error p {
+  margin: 0;
+}
+
+.qidu-reader .reader-side-error button {
+  justify-self: start;
+  min-height: 24px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  border-color: #d9a0a0;
+  color: #9b2222;
+  background: #ffffff;
+}
+
+.qidu-reader .reader-side-result,
+.qidu-reader .reader-ai-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 11px;
+  border: 1px solid var(--reader-line);
+  border-radius: 7px;
+  background: var(--reader-subtle);
+}
+
+.qidu-reader .reader-side-result-meta {
+  font-size: 11px;
+  color: var(--reader-muted);
+}
+
+.qidu-reader .reader-side-result-text {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--reader-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.qidu-reader .reader-side-result-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qidu-reader .reader-side-result-actions button {
+  min-height: 25px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  border-radius: 4px;
+}
+
+.qidu-reader .reader-ai-citations {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--reader-muted);
+}
+
+.qidu-reader .reader-ai-page-chip {
+  min-height: 22px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--reader-line-strong);
+  background: var(--reader-surface);
+  color: var(--reader-pine);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.qidu-reader .reader-ai-page-chip:hover {
+  border-color: var(--reader-pine);
+  background: var(--reader-pine-soft);
+}
+
+.qidu-reader .reader-ai-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.qidu-reader .reader-ai-quick-prompts button {
+  min-height: 24px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--reader-line);
+  background: var(--reader-subtle);
+  color: var(--reader-ink);
+  font-size: 11px;
+  text-align: left;
+  white-space: normal;
+}
+
+.qidu-reader .reader-ai-quick-prompts button:hover:not(:disabled) {
+  border-color: var(--reader-pine);
+  background: var(--reader-pine-soft);
+  color: var(--reader-pine);
+}
+
+.qidu-reader .reader-ai-history {
+  display: grid;
+  gap: 10px;
+}
+
+.qidu-reader .reader-ai-q {
+  font-size: 12.5px;
+  color: var(--reader-pine);
+  line-height: 1.45;
+}
+
+.qidu-reader .reader-mark-read-btn {
+  min-height: 20px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--reader-pine);
+  background: var(--reader-pine-soft);
+  color: var(--reader-pine);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.qidu-reader .reader-mark-read-btn:hover:not(:disabled) {
+  background: var(--reader-pine);
+  color: #ffffff;
+}
+
+/* Global Dark Theme overrides for Reader chrome */
+:root[data-app-theme="dark"] .qidu-reader {
+  --reader-pine: #6ec6ae;
+  --reader-pine-soft: rgba(110, 198, 174, 0.16);
+  --reader-surface: #1e1e1b;
+  --reader-subtle: #262521;
+  --reader-line: #34332d;
+  --reader-line-strong: #49473f;
+  --reader-ink: #eceae2;
+  --reader-muted: #98958b;
+  --reader-mist: #171715;
+}
+
+:root[data-app-theme="dark"] .qidu-reader[data-reader-theme="paper"] {
+  --reader-mist: #171715;
+}
+
+:root[data-app-theme="dark"] .qidu-reader .reader-pop-translate-error,
+:root[data-app-theme="dark"] .qidu-reader .reader-side-error {
+  background: rgba(185, 58, 58, 0.16);
+  border-color: rgba(239, 128, 128, 0.32);
+  color: #f6b3b3;
+}
+
+:root[data-app-theme="dark"] .qidu-reader .reader-pop-error-link,
+:root[data-app-theme="dark"] .qidu-reader .reader-side-error button {
+  background: #2a2121;
+  border-color: rgba(239, 128, 128, 0.4);
+  color: #f9c8c8;
+}
+
+

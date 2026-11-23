@@ -39,7 +39,9 @@ export type ReaderIconName =
   | 'historyForward'
   | 'help'
   | 'translate'
-  | 'refresh';
+  | 'refresh'
+  | 'camera'
+  | 'sparkles';
 
 const paths: Record<ReaderIconName, ReactNode> = {
   home: <path d="M3 10.5 12 3l9 7.5M5.5 9.5V20h5v-5.5h3V20h5V9.5" />,
@@ -81,6 +83,8 @@ const paths: Record<ReaderIconName, ReactNode> = {
   help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.6-2.3 2.1-2.3 3.4M12 17.2h.01" /></>,
   translate: <><path d="M4 6h9M8.5 4v2M5.5 6c.5 3 2.5 5.5 5.5 7M11.5 6c-.8 3-2.8 5.5-6.5 7" /><path d="M13.5 19l3.2-8 3.3 8M14.7 16.2h4.1" /></>,
   refresh: <><path d="M20 6v5h-5" /><path d="M19.2 14.5A7.5 7.5 0 1 1 17 7.2L20 11" /></>,
+  camera: <><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.4-2h5.8l1.4 2h2.2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z" /><circle cx="12" cy="13" r="3.2" /></>,
+  sparkles: <><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6z" /><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" /></>,
 };
 
 export function ReaderIcon({ name, size = 16 }: { name: ReaderIconName; size?: number }) {

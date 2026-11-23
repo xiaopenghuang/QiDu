@@ -289,6 +289,22 @@ export class TranslationService {
     `).run(provider, JSON.stringify(nextPublic), nextKeyCipher, nextSecretCipher);
   }
 
+  async getAiCredentialsForAssistant(): Promise<ProviderCredentials> {
+    this.ensureOpen();
+    return this.resolveCredentials('openai-compatible');
+  }
+
+  getAssistantCache(cacheKey: string): string | null {
+    this.ensureOpen();
+    const row = this.db.prepare('SELECT translated_text FROM translation_cache WHERE cache_key = ?').get(cacheKey);
+    return typeof row?.translated_text === 'string' && row.translated_text ? row.translated_text : null;
+  }
+
+  setAssistantCache(cacheKey: string, answer: string): void {
+    this.ensureOpen();
+    this.storeCache(cacheKey, 'openai-compatible', 'zh', 'explain', answer);
+  }
+
   clearCache(): number {
     this.ensureOpen();
     const before = this.db.prepare('SELECT COUNT(*) AS count FROM translation_cache').get();

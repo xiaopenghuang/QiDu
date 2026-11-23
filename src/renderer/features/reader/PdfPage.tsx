@@ -32,10 +32,11 @@ interface PageProps {
   onPageContextMenu?(page: number, point: { x: number; y: number }): void;
   onAreaSelection?(page: number, rect: AnnotationRect, point: { x: number; y: number }): void;
   onPdfLinkClick?(link: PdfPageLink): void;
+  onPdfLinkHover?(info: { link: PdfPageLink; point: { x: number; y: number } } | null): void;
   linkTargetFlash?: { y: number; nonce: number } | null;
 }
 
-export default function PdfPage({ document: pdf, page: pageNumber, zoom, available, rotation = 0, tool = 'select', annotations, selectedId, annotationNavigationNonce, searchMatches, activeSearchIndex, searchNavigationNonce, onSelection, onRendered, onPageSize, onNavigateToMarker, onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, linkTargetFlash = null, aggregateSelection = false, onSelectionError, renderCanvas = true, retainText = true }: PageProps) {
+export default function PdfPage({ document: pdf, page: pageNumber, zoom, available, rotation = 0, tool = 'select', annotations, selectedId, annotationNavigationNonce, searchMatches, activeSearchIndex, searchNavigationNonce, onSelection, onRendered, onPageSize, onNavigateToMarker, onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, onPdfLinkHover, linkTargetFlash = null, aggregateSelection = false, onSelectionError, renderCanvas = true, retainText = true }: PageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const textHostRef = useRef<HTMLDivElement>(null);
@@ -209,11 +210,14 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
 
   function handlePageMouseMove(event: ReactMouseEvent<HTMLDivElement>) {
     if (tool !== 'select' || !pageLinks.length || !stageRef.current || event.buttons !== 0) {
-      if (hoveredLink) setHoveredLink(null);
+      if (hoveredLink) { setHoveredLink(null); onPdfLinkHover?.(null); }
       return;
     }
     const hit = hitTestPageLink(pageLinks, event.clientX, event.clientY, stageRef.current.getBoundingClientRect());
-    setHoveredLink(current => current?.id === hit?.id ? current : hit);
+    if (hit?.id !== hoveredLink?.id) {
+      setHoveredLink(hit);
+      onPdfLinkHover?.(hit && hit.kind === 'internal' ? { link: hit, point: { x: event.clientX, y: event.clientY } } : null);
+    }
   }
 
   function handlePageClick(event: ReactMouseEvent<HTMLDivElement>) {
@@ -274,7 +278,7 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
     <div className={'reader-page' + (hoveredLink ? ' is-link-hover' : '')} ref={stageRef} role="region" aria-label={'PDF 第 ' + pageNumber + ' 页'} aria-busy={(retainText && status === 'loading') || (renderCanvas && canvasStatus === 'loading')} tabIndex={0}
       title={hoveredLink ? pdfLinkTooltip(hoveredLink) : undefined}
       data-pdf-page-rendered={canvasStatus === 'ready' ? '' : undefined} data-pdf-canvas-state={canvasStatus} data-annotation-page={pageNumber} data-annotation-text-state={retainText ? status : 'unloaded'} data-pdf-link-count={pageLinks.length || undefined}
-      onPointerDown={handlePagePointerDown} onPointerUp={captureSelection} onKeyUp={captureSelection} onMouseMove={handlePageMouseMove} onMouseLeave={() => setHoveredLink(null)} onClick={handlePageClick} onContextMenu={handleContextMenu}>
+      onPointerDown={handlePagePointerDown} onPointerUp={captureSelection} onKeyUp={captureSelection} onMouseMove={handlePageMouseMove} onMouseLeave={() => { setHoveredLink(null); onPdfLinkHover?.(null); }} onClick={handlePageClick} onContextMenu={handleContextMenu}>
       <div className="reader-canvas-host" ref={canvasHostRef} />
       <div className="reader-text-host" ref={textHostRef} />
       {hoveredLink && <div className="reader-link-layer" aria-hidden="true">

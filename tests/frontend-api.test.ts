@@ -32,6 +32,12 @@ const translationRequest: import('../src/shared/contracts').TranslationRequest =
 const translationResult: import('../src/shared/contracts').TranslationResult = {
   provider: 'deepl', providerLabel: 'DeepL', sourceText: 'hydraulic fracturing', translatedText: '水力压裂', targetLang: 'zh', cached: false, durationMs: 120,
 };
+const aiRequest: import('../src/shared/contracts').AiAssistantRequest = {
+  paperId: 'paper-1', sha256: 'a'.repeat(64), paperTitle: 'Test Paper', kind: 'overview', pages: [{ page: 1, text: 'Abstract text' }],
+};
+const aiResult: import('../src/shared/contracts').AiAssistantResult = {
+  kind: 'overview', answer: '要点 [p.1]', citedPages: [1], model: 'deepseek-chat', cached: false, durationMs: 220, pagesUsed: 1,
+};
 const ranking: JournalRankingResult = { state: 'not-queried', ranking: null, message: '未查询' };
 const search: AcademicSearchRequest = { engine: 'arxiv', query: 'attention' };
 const browserState: EmbeddedBrowserState = { open: false, engine: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, downloads: [] };
@@ -138,6 +144,9 @@ class FakeBridge implements QiduAPI {
   updateTranslationSettings(patch: import('../src/shared/contracts').TranslationSettingsPatch): Promise<import('../src/shared/contracts').TranslationSettings> { return this.result('updateTranslationSettings', [patch], translationSettings); }
   clearTranslationCache(): Promise<number> { return this.result('clearTranslationCache', [], 2); }
   translateText(request: import('../src/shared/contracts').TranslationRequest): Promise<import('../src/shared/contracts').TranslationResult> { return this.result('translateText', [request], translationResult); }
+  revealPaperPdf(paperId: string): Promise<void> { return this.result('revealPaperPdf', [paperId], undefined); }
+  setWindowTheme(theme: 'light' | 'dark'): Promise<void> { return this.result('setWindowTheme', [theme], undefined); }
+  aiAssistantQuery(request: import('../src/shared/contracts').AiAssistantRequest): Promise<import('../src/shared/contracts').AiAssistantResult> { return this.result('aiAssistantQuery', [request], aiResult); }
   lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
   lookupMetadataWithProvider(id: string, query?: import('../src/shared/contracts').MetadataQuery, options?: import('../src/shared/metadata-provider').MetadataProviderOptions): Promise<import('../src/shared/metadata-provider').MetadataProviderResult> { return this.result('lookupMetadataWithProvider', [id, query, options], providerLookup); }
   reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
@@ -220,6 +229,9 @@ const cases = {
   updateTranslationSettings: { args: [translationPatch], value: translationSettings, invoke: api => api.updateTranslationSettings(translationPatch) },
   clearTranslationCache: { args: [], value: 2, invoke: api => api.clearTranslationCache() },
   translateText: { args: [translationRequest], value: translationResult, invoke: api => api.translateText(translationRequest) },
+  revealPaperPdf: { args: ['paper-1'], value: undefined, invoke: api => api.revealPaperPdf('paper-1') },
+  setWindowTheme: { args: ['dark'], value: undefined, invoke: api => api.setWindowTheme('dark') },
+  aiAssistantQuery: { args: [aiRequest], value: aiResult, invoke: api => api.aiAssistantQuery(aiRequest) },
   lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
   lookupMetadataWithProvider: { args: ['paper-1', lookupQuery, providerOptions], value: providerLookup, invoke: api => api.lookupMetadataWithProvider('paper-1', lookupQuery, providerOptions) },
   reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },

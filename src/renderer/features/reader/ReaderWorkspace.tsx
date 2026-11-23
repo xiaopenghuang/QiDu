@@ -6,17 +6,19 @@ import { useConfirm } from '../library/ConfirmDialog';
 import { createFocusHandoff, type FocusHandoff } from '../library/library-a11y';
 import PdfReader, { type ReaderSessionHandle, type ReaderSessionState } from './PdfReader';
 import { closeReaderTab, MAX_READER_TABS, openReaderTab, readerSessionKey, readerTabKeyTarget, type ReaderTabsState } from './reader-tabs';
+import { saveSavedReaderTabs } from './reader-preferences';
 import './reader-tabs.css';
 
 export interface ReaderWorkspaceHandle {
   requestReset(): Promise<boolean>;
   requestClose(paperIds: string[]): Promise<boolean>;
+  restoreTabs(paperIds: string[], activeId?: string | null): Promise<boolean>;
 }
 export interface ReaderWorkspaceProps {
   papers: Paper[]; collections?: Collection[]; annotations: Annotation[]; notes: Note[]; api: QiduAPI;
   onChanged(): Promise<void>; visible: boolean;
   request?: { paperId: string; nonce: number; page?: number; search?: string };
-  epoch: number; onReturn(focus?: FocusHandoff): void; onSearchAcademic?(query: string): void; onBusyChange?(busy: boolean): void; onTabsChange?(count: number): void;
+  epoch: number; onReturn(focus?: FocusHandoff): void; onSearchAcademic?(query: string): void; onOpenSettings?(): void; onBusyChange?(busy: boolean): void; onTabsChange?(count: number): void;
 }
 interface ReaderTab {
   paperId: string; sha256: string; paper: Paper;
@@ -25,7 +27,7 @@ interface ReaderTab {
 
 /** Keep this component mounted: hiding the workspace is a non-destructive return. */
 const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(function ReaderWorkspace(
-  { papers, collections = [], annotations, notes, api, onChanged, visible, request, epoch, onReturn, onSearchAcademic, onBusyChange, onTabsChange }, ref,
+  { papers, collections = [], annotations, notes, api, onChanged, visible, request, epoch, onReturn, onSearchAcademic, onOpenSettings, onBusyChange, onTabsChange }, ref,
 ) {
   const confirmAction = useConfirm();
   const [state, setState] = useState<ReaderTabsState<ReaderTab>>({ tabs: [], activeId: null });
@@ -97,10 +99,29 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
   useImperativeHandle(ref, () => ({
     requestReset: () => closeTargets(stateRef.current.tabs.map(tab => tab.paperId), true),
     requestClose: paperIds => closeTargets(paperIds),
+    restoreTabs: async (paperIds, activeId) => {
+      if (isBusy()) return false;
+      const validIds = paperIds.filter(id => papersRef.current.some(p => p.id === id)).slice(0, MAX_READER_TABS);
+      if (!validIds.length) return false;
+      let openedAny = false;
+      for (const id of validIds) {
+        const ok = await openDocument(id);
+        if (ok) openedAny = true;
+      }
+      if (openedAny && activeId && stateRef.current.tabs.some(t => t.paperId === activeId)) {
+        commit({ ...stateRef.current, activeId });
+      }
+      return openedAny;
+    },
   }));
 
   useEffect(() => { announceBusy(); return () => busyListener.current?.(false); }, []);
-  useEffect(() => { tabsListener.current?.(state.tabs.length); }, [state.tabs.length]);
+  useEffect(() => {
+    tabsListener.current?.(state.tabs.length);
+    if (state.tabs.length > 0) {
+      saveSavedReaderTabs(state.tabs.map(tab => tab.paperId), state.activeId);
+    }
+  }, [state.tabs, state.activeId]);
   useEffect(() => {
     if (epoch === lastEpoch.current || isBusy()) return;
     lastEpoch.current = epoch;
@@ -184,7 +205,7 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
     let returned = false;
     try {
       if (!await closeTargets([paperId])) return;
-      if (!stateRef.current.tabs.length) { onReturn(focus); returned = true; } else focusTab(stateRef.current.activeId);
+      if (!stateRef.current.tabs.length) { saveSavedReaderTabs([], null); onReturn(focus); returned = true; } else focusTab(stateRef.current.activeId);
     } finally { if (!returned) focus.cancel(); }
   }
 
@@ -254,6 +275,7 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
           {!currentPaper && <p className="reader-workspace-stale" role="alert">此阅读会话的原文已更新或移除。草稿保留供复制，保存已停用。</p>}
           <PdfReader paper={currentPaper ?? tab.paper} annotations={annotations} notes={notes} api={api} onChanged={onChanged}
             onClose={() => void returnToLibrary()} onSearchAcademic={onSearchAcademic ? query => void searchAcademicFromReader(query) : undefined}
+            onOpenSettings={onOpenSettings ? () => { void returnToLibrary().then(() => onOpenSettings()); } : undefined}
             active={active} sessionAvailable={Boolean(currentPaper)} retainOnReturn idPrefix={panelId}
             workspaceBlocked={operationBusy} jumpToPage={tab.navigation} initialSearch={tab.search} searchNonce={tab.searchNonce}
             sessionRef={handle => { if (handle) handles.current.set(key, handle); else handles.current.delete(key); }}

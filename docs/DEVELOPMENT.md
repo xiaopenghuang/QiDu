@@ -1,5 +1,26 @@
 # 开发记录
 
+## 2026-11-23 · 10 项全量打磨与 P3 首批切片（引用悬停预览、截图复制、常驻翻译、全局深色主题、AI 原文溯源助手）
+
+- 围绕阅读流畅度、文献库产出效率、视觉统一与 P3 智能辅助首批能力，完成 4 轮共 10 项全量升级（严格保持 SQLite 真源、原始 PDF 不变、渲染器无 Node/磁盘/网络权限及显式用户授权边界）：
+  - **Wave 1 · 阅读器专业体验升级**（[ReaderLinkPreview.tsx](<../src/renderer/features/reader/ReaderLinkPreview.tsx>)、[PdfPage.tsx](<../src/renderer/features/reader/PdfPage.tsx>)、[ContinuousPdfPages.tsx](<../src/renderer/features/reader/ContinuousPdfPages.tsx>)、[ReaderSelectionPopover.tsx](<../src/renderer/features/reader/ReaderSelectionPopover.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)、[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)、[ReaderWorkspace.tsx](<../src/renderer/features/reader/ReaderWorkspace.tsx>)、[reader-preferences.ts](<../src/renderer/features/reader/reader-preferences.ts>)）：
+    1. **文内引用/图表悬停预览卡**：鼠标悬停在 PDF 内部链接（如 `[8]`、`Fig. 1`、`Eq. (2)`）340ms 后，自动离屏渲染目标页指定纵坐标处的高清缩略预览卡并标出焦点线，不离开当前段落即可速览参考文献/图表，点击预览卡直接跳转；
+    2. **区域框选高清截图复制**：点击页面区域框选批注的气泡新增「截图」按钮（`<ReaderIcon name="camera" />`），直接从实时画布或 2× 离屏渲染裁切 PNG 写入系统剪贴板，便于粘贴进论文笔记或 PPT；
+    3. **常驻右侧栏对照翻译 + 设置直达**：右侧面板新增「翻译」常驻标签页（展开时划选正文自动在侧栏对照翻译、不遮挡 PDF 正文，也支持手动粘贴翻译），浮窗报错与侧栏均提供一键直达「打开翻译设置」；
+    4. **末页状态流转与上次阅读会话恢复**：读至多页文献末页时底部状态栏温和提示「已读到末页 · 标为已读」一键标记；打开的阅读标签列表持久化至本地偏好，下次重启进入文献库时工具栏按需显示「恢复上次阅读（N）」（显式点击恢复，不强制打断启动）。
+  - **Wave 2 · 文献库产出效率与视觉统一**（[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[library.ts](<../src/main/library.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)）：
+    5. **单篇一键复制引用 & 本篇整理 Markdown**：文献右键菜单与详情头新增「复制 GB/T 7714 引用」「复制 APA 7 引用」「复制 BibTeX」一键复制；阅读器批注栏新增「复制整理 MD」一键导出整篇批注与论文笔记；
+    6. **资源管理器定位原 PDF**：新增只读校验 IPC `revealPaperPdf`（校验文献存在与受管常规文件后调用 `shell.showItemInFolder`），在右键菜单与详情面板提供「在资源管理器中显示 PDF / 原文件」；
+    7. **学术搜索全场景色彩统一**：清理学术搜索面板与导入进度条中残留的冷蓝灰（`#eff6ff` / `#1e3a8a` / `#f8fafc`），全应用三场景 100% 统一为「静墨纸白」暖石与深松绿体系。
+  - **Wave 3 · 全局深色主题「静墨深岩」与 Windows 快捷方式图标**（[styles.css](<../src/renderer/styles.css>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)、[reader.css](<../src/renderer/features/reader/reader.css>)、[reader-tabs.css](<../src/renderer/features/reader/reader-tabs.css>)、[LibrarySettings.tsx](<../src/renderer/features/library/LibrarySettings.tsx>)、[package-powershell.mjs](<../scripts/package-powershell.mjs>)）：
+    8. **全应用主题切换**：设置弹窗新增「浅色 · 静墨纸白 / 深色 · 静墨深岩 / 跟随系统」三态切换，经主进程 IPC `setWindowTheme` 同步切换 Electron 窗口背景色与原生最小化/最大化/关闭按钮（`titleBarOverlay.symbolColor`）；
+    9. **安装脚本可选快捷方式图标**：`Install-Qidu.ps1` / `Uninstall-Qidu.ps1` 保持纯 ASCII 兼容 PowerShell 5.1，新增可选 `-CreateShortcut` / `-RemoveShortcut` 开关以创建/清理带 `qidu-icon.ico` 图标的开始菜单 `.lnk` 快捷方式（默认关闭，不影响隔离发布自动化测试）。
+  - **Wave 4 · P3 首批切片：原文溯源 AI 文献助手**（[src/shared/ai-assistant.ts](<../src/shared/ai-assistant.ts>)、[src/main/ai-assistant.ts](<../src/main/ai-assistant.ts>)、[src/main/translation.ts](<../src/main/translation.ts>)、[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)）：
+    10. 复用已通过 `safeStorage` 加密的 OpenAI 兼容配置（DeepSeek / OpenAI / 硅基流动 / 本机免 Key Ollama），经主进程 `aiAssistantQuery` IPC（使用 Electron `net.fetch` 支持系统代理）提供「论文结构化速览」与「基于本篇论文提问」；仅在用户显式点击时发送本地提取的有界页切片，自动解析 `[p.页码]` 为可点击跳转芯片，支持一键「转存为论文笔记」与按 `sha256` 落盘本地 SQLite 缓存。
+- **验证与实机截图复核**：
+  - `npm run check`、`QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1 npm test`、`npm run build` 全部通过：**937 项 TS/PDF 单测（含新增 [ai-assistant.test.ts](<../tests/ai-assistant.test.ts>)、[reader-preferences.test.ts](<../src/renderer/features/reader/reader-preferences.test.ts>) 与 [frontend-api.test.ts](<../tests/frontend-api.test.ts>) 新 IPC 转发用例）+ 22 项发布/PS 测试 = 959 项通过、0 失败、0 跳过**。
+  - **全部 5 套核心原生 Electron 回归全绿通过**：[smoke-reader-pro.mjs](<../scripts/smoke-reader-pro.mjs>)（8/8）、`smoke-desktop`（32/32）、`smoke-continuous-reader`（13/13）、`smoke-reader-tabs`（27/27）、`smoke-p2-professional`（9/9），零页面/控制台错误，并完成实机截图视觉复核。
+
 ## 2026-11-23 · 栖读桌面软件图标设计与全端集成
 
 - 设计并定稿「栖读（Qidu）」品牌软件图标（方案 C：深松墨绿圆角底板 + 层叠象牙纸页 + 哑金松绿栖鸟书签），经 4× 超采样抗锯齿透明圆角裁切输出多尺寸生产资产（[assets/icons/](<../assets/icons>)：`qidu-icon.ico` 含 16/24/32/48/64/128/256px、`qidu-icon-512.png`、`qidu-icon-256.png`、`qidu-icon-64.png`）：

@@ -145,7 +145,7 @@ $result = Read-QiduRelease $Directory $ExpectedManifestSha256
 [PSCustomObject]@{ Passed = $true; Directory = $result.Root; Version = $result.Manifest.application.version; Files = $result.FileCount; ManifestSha256 = $result.ManifestSha256 } | ConvertTo-Json
 `,
 'Install-Qidu.ps1': String.raw`[CmdletBinding()]
-param([Parameter(Mandatory = $true)][string]$Destination, [Parameter(Mandatory = $true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedManifestSha256, [switch]$Replace, [switch]$Apply)
+param([Parameter(Mandatory = $true)][string]$Destination, [Parameter(Mandatory = $true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedManifestSha256, [switch]$Replace, [switch]$CreateShortcut, [switch]$Apply)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Qidu.Release.ps1')
 $source = Read-QiduRelease $PSScriptRoot $ExpectedManifestSha256
@@ -160,7 +160,7 @@ if (Test-Path -LiteralPath $target) {
   } else { $empty = $true }
   Assert-QiduStopped $target
 }
-if (-not $Apply) { [PSCustomObject]@{ Preview = $true; Source = $source.Root; Destination = $target; Replace = [bool]$old; Version = $source.Manifest.application.version; UserData = 'unchanged' } | ConvertTo-Json; return }
+if (-not $Apply) { [PSCustomObject]@{ Preview = $true; Source = $source.Root; Destination = $target; Replace = [bool]$old; CreateShortcut = [bool]$CreateShortcut; Version = $source.Manifest.application.version; UserData = 'unchanged' } | ConvertTo-Json; return }
 $parent = [IO.Path]::GetDirectoryName($target); [IO.Directory]::CreateDirectory($parent) | Out-Null
 $id = [Guid]::NewGuid().ToString('N'); $stage = Join-Path $parent ('.qidu-stage-' + $id); $rollback = Join-Path $parent ('.qidu-previous-' + $id)
 [IO.Directory]::CreateDirectory($stage) | Out-Null
@@ -178,16 +178,32 @@ elseif (Test-Path -LiteralPath $target) { throw 'Destination appeared during ins
 try { [IO.Directory]::Move($stage, $target) }
 catch { if ($old -and -not (Test-Path -LiteralPath $target)) { [IO.Directory]::Move($rollback, $target) }; throw }
 $result = Read-QiduRelease $target $source.ManifestSha256
-[PSCustomObject]@{ Installed = $true; Destination = $target; Version = $result.Manifest.application.version; PreviousProgram = $(if ($old) { $rollback } else { $null }); UserData = 'unchanged'; Signed = $false; AutoUpdate = $false } | ConvertTo-Json
+$shortcutPath = $null
+if ($CreateShortcut -and $env:APPDATA) {
+  $programsDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+  if (Test-Path -LiteralPath $programsDir -PathType Container) {
+    $lnk = Join-Path $programsDir 'Qidu.lnk'
+    $icon = Join-Path $target 'resources\app\dist\assets\icons\qidu-icon.ico'
+    $shell = New-Object -ComObject WScript.Shell
+    $sc = $shell.CreateShortcut($lnk)
+    $sc.TargetPath = Join-Path $target 'Qidu.exe'
+    $sc.WorkingDirectory = $target
+    if (Test-Path -LiteralPath $icon -PathType Leaf) { $sc.IconLocation = $icon + ',0' }
+    $sc.Description = 'Qidu Local Academic PDF Reader'
+    $sc.Save()
+    $shortcutPath = $lnk
+  }
+}
+[PSCustomObject]@{ Installed = $true; Destination = $target; Version = $result.Manifest.application.version; PreviousProgram = $(if ($old) { $rollback } else { $null }); Shortcut = $shortcutPath; UserData = 'unchanged'; Signed = $false; AutoUpdate = $false } | ConvertTo-Json
 `,
 'Uninstall-Qidu.ps1': String.raw`[CmdletBinding()]
-param([Parameter(Mandatory = $true)][string]$Destination, [Parameter(Mandatory = $true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedManifestSha256, [switch]$Apply)
+param([Parameter(Mandatory = $true)][string]$Destination, [Parameter(Mandatory = $true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedManifestSha256, [switch]$RemoveShortcut, [switch]$Apply)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Qidu.Release.ps1')
 $target = Assert-QiduTarget $Destination
 $release = Read-QiduRelease $target $ExpectedManifestSha256
 Assert-QiduStopped $target
-if (-not $Apply) { [PSCustomObject]@{ Preview = $true; Destination = $target; Files = $release.FileCount; UserData = 'unchanged' } | ConvertTo-Json; return }
+if (-not $Apply) { [PSCustomObject]@{ Preview = $true; Destination = $target; Files = $release.FileCount; RemoveShortcut = [bool]$RemoveShortcut; UserData = 'unchanged' } | ConvertTo-Json; return }
 # Remove only hash-verified program files; never recurse into a library/profile.
 Read-QiduRelease $target $release.ManifestSha256 | Out-Null
 foreach ($entry in $release.Manifest.files) { Assert-QiduNoLinks (Join-Path $target $entry.path); [IO.File]::Delete((Join-Path $target $entry.path)) }
@@ -201,6 +217,18 @@ while ($stack.Count -gt 0) {
   }
 }
 foreach ($folder in ($directories | Sort-Object Length -Descending)) { [IO.Directory]::Delete($folder, $false) }
-[PSCustomObject]@{ Uninstalled = $true; Destination = $target; UserData = 'unchanged' } | ConvertTo-Json
+$shortcutRemoved = $false
+if ($RemoveShortcut -and $env:APPDATA) {
+  $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Qidu.lnk'
+  if (Test-Path -LiteralPath $lnk -PathType Leaf) {
+    $shell = New-Object -ComObject WScript.Shell
+    $sc = $shell.CreateShortcut($lnk)
+    if ($sc.TargetPath -and $sc.TargetPath.Equals((Join-Path $target 'Qidu.exe'), [StringComparison]::OrdinalIgnoreCase)) {
+      [IO.File]::Delete($lnk)
+      $shortcutRemoved = $true
+    }
+  }
+}
+[PSCustomObject]@{ Uninstalled = $true; Destination = $target; ShortcutRemoved = $shortcutRemoved; UserData = 'unchanged' } | ConvertTo-Json
 `
 };

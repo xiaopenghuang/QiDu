@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { QiduAPI } from '../../../shared/contracts';
+import type { AppThemeMode } from '../reader/reader-preferences';
 import { ResearchSettings } from '../research/ResearchSettings';
 import { TranslationSettings } from './TranslationSettings';
 
@@ -7,6 +8,8 @@ interface LibrarySettingsProps {
   api: QiduAPI;
   open: boolean;
   busy: boolean;
+  appTheme?: AppThemeMode;
+  onChangeAppTheme?(next: AppThemeMode): void;
   message?: string;
   isError?: boolean;
   onClose(): void;
@@ -19,7 +22,7 @@ function restoreFocus(target: HTMLElement | null) {
   if (target?.isConnected) target.focus({ preventScroll: true });
 }
 
-export function LibrarySettings({ api, open, busy: externalBusy, message = '', isError = false, onClose, onBackup, onRestore, onImportLegacy }: LibrarySettingsProps) {
+export function LibrarySettings({ api, open, busy: externalBusy, appTheme = 'light', onChangeAppTheme, message = '', isError = false, onClose, onBackup, onRestore, onImportLegacy }: LibrarySettingsProps) {
   const [researchBusy, setResearchBusy] = useState(false);
   const [translationBusy, setTranslationBusy] = useState(false);
   const busy = externalBusy || researchBusy || translationBusy;
@@ -78,6 +81,25 @@ export function LibrarySettings({ api, open, busy: externalBusy, message = '', i
       <h2>设置</h2>
       <button type="button" aria-label="关闭设置" disabled={busy} onClick={requestClose}>关闭</button>
     </header>
+    {onChangeAppTheme && (
+      <section className="settings-theme-section" aria-label="界面外观主题">
+        <span className="settings-theme-label">界面外观</span>
+        <div className="settings-theme-group" role="group" aria-label="选择外观主题">
+          {([['light', '浅色 · 静墨纸白'], ['dark', '深色 · 静墨深岩'], ['system', '跟随系统']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={appTheme === id ? 'is-active' : ''}
+              aria-pressed={appTheme === id}
+              disabled={busy}
+              onClick={() => onChangeAppTheme(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
+    )}
     <div className="settings-actions">
       <button type="button" disabled={busy} onClick={() => { if (!busy) onBackup(); }}>备份</button>
       <button type="button" disabled={busy} onClick={() => { if (!busy) onRestore(); }}>恢复</button>

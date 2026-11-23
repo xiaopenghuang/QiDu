@@ -48,6 +48,60 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   --shadow-dialog: 0 20px 54px rgba(28, 27, 24, 0.18), 0 4px 14px rgba(28, 27, 24, 0.06);
 }
 
+/* 静墨深岩 · Scholarly Dark Theme */
+:root[data-app-theme="dark"] {
+  color-scheme: dark;
+  color: #eceae2;
+  background: #171715;
+
+  --bg: #171715;
+  --bg-canvas: #1d1d1a;
+  --bg-subtle: #262521;
+  --paper: #20201d;
+  --paper-hover: #282723;
+  --paper-active: rgba(110, 198, 174, 0.16);
+
+  --ink: #eceae2;
+  --ink-secondary: #cbc8be;
+  --muted: #939086;
+
+  --line: #32312c;
+  --line-subtle: #282723;
+  --line-strong: #46443d;
+
+  --green: #6ec6ae;
+  --green-hover: #83d4be;
+  --green-active: #a3e4d2;
+  --green-soft: rgba(110, 198, 174, 0.15);
+  --soft: rgba(110, 198, 174, 0.15);
+
+  --shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.24);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 14px 32px rgba(0, 0, 0, 0.52);
+  --shadow-dropdown: 0 12px 28px rgba(0, 0, 0, 0.54);
+  --shadow-dialog: 0 24px 56px rgba(0, 0, 0, 0.62);
+}
+
+:root[data-app-theme="dark"] input,
+:root[data-app-theme="dark"] textarea,
+:root[data-app-theme="dark"] select {
+  background: #171715;
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+:root[data-app-theme="dark"] button.primary {
+  background: #2b7a66;
+  border-color: #2b7a66;
+  color: #f4fbf8;
+}
+
+:root[data-app-theme="dark"] button.primary:hover:not(:disabled) {
+  background: #35917a;
+  border-color: #35917a;
+}
+
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); }
 
@@ -64,11 +118,11 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.22);
+  background: rgba(120, 117, 109, 0.25);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(30, 64, 175, 0.4);
+  background: rgba(31, 78, 67, 0.45);
 }
 
 /* Typography & Interactive Base */

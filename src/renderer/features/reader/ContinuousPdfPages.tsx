@@ -40,6 +40,7 @@ export interface ContinuousPdfPagesProps {
   onPageContextMenu?(page: number, point: { x: number; y: number }): void;
   onAreaSelection?(page: number, rect: AnnotationRect, point: { x: number; y: number }): void;
   onPdfLinkClick?(link: PdfPageLink): void;
+  onPdfLinkHover?(info: { link: PdfPageLink; point: { x: number; y: number } } | null): void;
   linkTargetFlash?: { page: number; y: number; nonce: number } | null;
 }
 
@@ -102,7 +103,7 @@ function ContinuousPage({ top, height, width, onPageSize, onRendered, onNavigate
 export default function ContinuousPdfPages({
   document: pdf, viewportRef, readingAnchor, scrollBlocked, page, navigation, zoom, rotation = 0, tool = 'select', available, annotations, selectedId,
   searchMatches, searchTerm, searchTarget, onPageChange, onSelection, onSelectionError, onRendered,
-  onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, linkTargetFlash = null,
+  onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, onPdfLinkHover, linkTargetFlash = null,
 }: ContinuousPdfPagesProps) {
   const cache = useMemo(() => {
     let byRotation = pageSizeCaches.get(pdf);
@@ -377,7 +378,7 @@ export default function ContinuousPdfPages({
       searchNavigationNonce={targetIndex >= 0 ? search?.nonce ?? 0 : 0}
       onPageSize={recordSize} onRendered={reportRendered} onNavigateToMarker={navigateToMarker} onSelection={onSelection}
       onAnnotationClick={onAnnotationClick} onAnnotationContextMenu={onAnnotationContextMenu} onPageContextMenu={onPageContextMenu} onAreaSelection={onAreaSelection}
-      onPdfLinkClick={onPdfLinkClick} linkTargetFlash={linkTargetFlash?.page === pageNumber ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} aggregateSelection />);
+      onPdfLinkClick={onPdfLinkClick} onPdfLinkHover={onPdfLinkHover} linkTargetFlash={linkTargetFlash?.page === pageNumber ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} aggregateSelection />);
   }
   const lastOffset = getPageOffset(layout, layout.count);
   // Use the same 24px top and bottom inset as .reader-viewport and fitScale.

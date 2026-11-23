@@ -1,5 +1,6 @@
-import type { Annotation, AnnotationRect, AnnotationStyle, Paper } from '../../../shared/contracts';
+import type { Annotation, AnnotationRect, AnnotationStyle, Note, Paper } from '../../../shared/contracts';
 
+export type AppThemeMode = 'light' | 'dark' | 'system';
 export type ReaderTheme = 'light' | 'sepia' | 'green' | 'dark';
 export type ReaderTool = 'select' | 'hand' | 'area';
 export type ReaderViewMode = 'continuous' | 'single' | 'two-page';
@@ -29,6 +30,100 @@ export const ANNOTATION_COLORS: readonly { id: Annotation['color']; label: strin
 
 const THEME_STORAGE_KEY = 'qidu:reader-theme';
 const RIBBON_STORAGE_KEY = 'qidu:reader-annotation-ribbon';
+const APP_THEME_STORAGE_KEY = 'qidu:app-theme';
+const SAVED_TABS_STORAGE_KEY = 'qidu:reader-saved-tabs';
+
+export function loadAppTheme(): AppThemeMode {
+  try {
+    const raw = window.localStorage.getItem(APP_THEME_STORAGE_KEY);
+    if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
+  } catch { /* ignore */ }
+  return 'light';
+}
+
+export function saveAppTheme(mode: AppThemeMode): void {
+  try { window.localStorage.setItem(APP_THEME_STORAGE_KEY, mode); } catch { /* ignore */ }
+}
+
+export function resolveEffectiveAppTheme(mode: AppThemeMode, prefersDark: boolean): 'light' | 'dark' {
+  if (mode === 'dark') return 'dark';
+  if (mode === 'light') return 'light';
+  return prefersDark ? 'dark' : 'light';
+}
+
+export interface SavedReaderSession {
+  paperIds: string[];
+  activeId: string | null;
+}
+
+export function loadSavedReaderTabs(): SavedReaderSession {
+  try {
+    const raw = window.localStorage.getItem(SAVED_TABS_STORAGE_KEY);
+    if (!raw) return { paperIds: [], activeId: null };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { paperIds: [], activeId: null };
+    const obj = parsed as Record<string, unknown>;
+    const paperIds = Array.isArray(obj.paperIds) ? obj.paperIds.filter((v): v is string => typeof v === 'string' && v.length > 0).slice(0, 8) : [];
+    const activeId = typeof obj.activeId === 'string' && paperIds.includes(obj.activeId) ? obj.activeId : paperIds[0] ?? null;
+    return { paperIds, activeId };
+  } catch {
+    return { paperIds: [], activeId: null };
+  }
+}
+
+export function saveSavedReaderTabs(paperIds: readonly string[], activeId: string | null): void {
+  try {
+    if (!paperIds.length) {
+      window.localStorage.removeItem(SAVED_TABS_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(SAVED_TABS_STORAGE_KEY, JSON.stringify({ paperIds: paperIds.slice(0, 8), activeId }));
+  } catch { /* ignore */ }
+}
+
+export function formatQuickBibtex(paper: Paper): string {
+  const title = (paper.bibliographicTitle?.trim() || paper.title).trim();
+  const firstAuthor = (paper.authors.split(/[,;，；、]/)[0] ?? 'paper').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'paper';
+  const citeKey = firstAuthor + (paper.year ?? 'nd');
+  const fields: Array<[string, string]> = [
+    ['title', title],
+    ...(paper.authors.trim() ? [['author', paper.authors.trim()] as [string, string]] : []),
+    ...(paper.venue.trim() ? [['journal', paper.venue.trim()] as [string, string]] : []),
+    ...(paper.year ? [['year', String(paper.year)] as [string, string]] : []),
+    ...(paper.doi.trim() ? [['doi', paper.doi.trim()] as [string, string]] : []),
+  ];
+  return '@article{' + citeKey + ',\n' + fields.map(([k, v]) => '  ' + k + ' = {' + v.replace(/[{}]/g, '') + '}').join(',\n') + '\n}';
+}
+
+export function formatPaperMarkdownSummary(paper: Paper, annotations: readonly Annotation[], notes: readonly Note[]): string {
+  const title = (paper.bibliographicTitle?.trim() || paper.title).trim();
+  const lines: string[] = ['# ' + title, ''];
+  const meta = [
+    paper.authors.trim() ? `- **作者**：${paper.authors.trim()}` : '',
+    paper.venue.trim() ? `- **来源**：${paper.venue.trim()}${paper.year ? ` (${paper.year})` : ''}` : (paper.year ? `- **年份**：${paper.year}` : ''),
+    paper.doi.trim() ? `- **DOI**：${paper.doi.trim()}` : '',
+  ].filter(Boolean);
+  if (meta.length) lines.push(...meta, '');
+
+  const sortedAnns = [...annotations].sort((a, b) => a.page - b.page || a.createdAt.localeCompare(b.createdAt));
+  if (sortedAnns.length) {
+    lines.push('## 阅读批注（' + sortedAnns.length + ' 条）', '');
+    for (const ann of sortedAnns) {
+      const styleLabel = ANNOTATION_STYLE_LABELS[ann.style ?? 'highlight'];
+      lines.push(`### 第 ${ann.page} 页 · ${styleLabel}`);
+      if (ann.quote.trim()) lines.push('> ' + ann.quote.trim().replace(/\r?\n/g, '\n> '));
+      if (ann.comment.trim()) lines.push('', ann.comment.trim());
+      lines.push('');
+    }
+  }
+  if (notes.length) {
+    lines.push('## 论文笔记（' + notes.length + ' 条）', '');
+    for (const note of notes) {
+      lines.push(note.text.trim(), '', '---', '');
+    }
+  }
+  return lines.join('\n').trim() + '\n';
+}
 
 export function loadReaderTheme(): ReaderTheme {
   try {
