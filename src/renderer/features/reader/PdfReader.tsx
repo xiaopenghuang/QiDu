@@ -151,6 +151,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   const [available, setAvailable] = useState({ width: 800, height: 800 });
   const [selection, setSelection] = useState<TextSelection | null>(null);
   const [selectionAnchor, setSelectionAnchor] = useState<FloatingPoint | null>(null);
+  const [translateTriggerNonce, setTranslateTriggerNonce] = useState(0);
   const selectionRef = useRef<TextSelection | null>(null);
   const selectionCaptureVersion = useRef(0);
   const [activeBubble, setActiveBubble] = useState<{ annotationId: string; anchor: FloatingPoint } | null>(null);
@@ -697,6 +698,16 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     showToast('已摘录到笔记草稿');
   }
 
+  function appendBilingualExcerptToNote(targetPage: number, source: string, translated: string, providerLabel: string) {
+    const block = formatNoteExcerpt(targetPage, source) + '\n译文（' + providerLabel + '）：' + translated.trim();
+    const current = noteDraftRef.current;
+    const nextText = current.text.trim() ? current.text.trimEnd() + '\n\n' + block : block;
+    updateNoteDraft({ ...current, text: nextText });
+    setRightPanel('notes');
+    setNoteMessage('已将双语对照摘录到论文笔记草稿，记得保存。');
+    showToast('已双语摘录到笔记草稿');
+  }
+
   function searchTermInPdf(term: string) {
     const cleaned = term.replace(/\s+/g, ' ').trim().slice(0, 200);
     if (!cleaned) return;
@@ -811,6 +822,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
       if (lower === 'u') { event.preventDefault(); void saveAnnotation('highlight', { style: 'underline' }); return; }
       if (lower === 'w') { event.preventDefault(); void saveAnnotation('highlight', { style: 'squiggly' }); return; }
       if (lower === 's') { event.preventDefault(); void saveAnnotation('highlight', { style: 'strikethrough' }); return; }
+      if (lower === 't') { event.preventDefault(); setSelectionAnchor(current => current ?? selectionBoundingPoint()); setTranslateTriggerNonce(n => n + 1); return; }
     }
     if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); goToPage(page + pageStep); }
     else if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); goToPage(page - pageStep); }
@@ -1248,14 +1260,21 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         anchor={selectionAnchor}
         activeColor={color}
         busy={mutationBusy}
+        selectedQuote={selectionCombinedQuote}
+        paperTitle={paper.bibliographicTitle || paper.title}
+        translateTriggerNonce={translateTriggerNonce}
         onCopy={() => { copyTextToClipboard(selectionCombinedQuote); dismissPopover(false); window.getSelection()?.removeAllRanges(); showToast('已复制选中文本'); }}
+        onCopyText={value => { copyTextToClipboard(value); showToast('已复制译文'); }}
         onCopyCitation={() => { copyTextToClipboard(formatSelectionCitation(paper, selection.page, selectionCombinedQuote)); dismissPopover(false); window.getSelection()?.removeAllRanges(); showToast('已复制带出处引文'); }}
         onQuickSave={(style, chosenColor) => void saveAnnotation('highlight', { style, color: chosenColor })}
         onSaveComment={(text, style, chosenColor) => void saveAnnotation('comment', { comment: text, style, color: chosenColor })}
         onExcerptToNote={() => { appendExcerptToNote(selection.page, selectionCombinedQuote); dismissPopover(false); window.getSelection()?.removeAllRanges(); }}
+        onExcerptBilingualToNote={(source, translated, providerLabel) => { appendBilingualExcerptToNote(selection.page, source, translated, providerLabel); dismissPopover(false); window.getSelection()?.removeAllRanges(); }}
         onSearchInPdf={() => { searchTermInPdf(selectionCombinedQuote); dismissPopover(false); window.getSelection()?.removeAllRanges(); }}
         onSearchAcademic={onSearchAcademic ? () => { onSearchAcademic(selectionCombinedQuote.slice(0, 200)); dismissPopover(false); window.getSelection()?.removeAllRanges(); } : undefined}
         onOpenPanelComment={() => { dismissPopover(true); setRightPanel('annotations'); requestAnimationFrame(() => document.getElementById(domId('reader-comment'))?.focus()); }}
+        onTranslate={req => apiRef.current.translateText(req)}
+        onGetTranslationSettings={() => apiRef.current.translationSettings()}
         onDismiss={keep => { dismissPopover(keep); if (!keep) window.getSelection()?.removeAllRanges(); }}
       />
     )}
@@ -1288,6 +1307,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         onQuickSaveSelection={(style, chosenColor) => void saveAnnotation('highlight', { style, color: chosenColor })}
         onOpenSelectionComment={() => { setRightPanel('annotations'); requestAnimationFrame(() => document.getElementById(domId('reader-comment'))?.focus()); }}
         onExcerptToNote={(targetPage, quote) => appendExcerptToNote(targetPage || selection?.page || page, quote)}
+        onTranslateSelection={() => { setSelectionAnchor(current => current ?? selectionBoundingPoint()); setTranslateTriggerNonce(n => n + 1); }}
         onSearchInPdf={searchTermInPdf}
         onSearchAcademic={onSearchAcademic ? term => onSearchAcademic(term.slice(0, 200)) : undefined}
         onUpdateAnnotationColor={(item, nextColor) => void quickUpdateAnnotation(item, { color: nextColor })}
@@ -1321,6 +1341,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
           <div><dt><kbd>R</kbd> / <kbd>Shift+R</kbd></dt><dd>顺 / 逆时针旋转 90°</dd></div>
           <div><dt>选中后按 <kbd>1</kbd>–<kbd>4</kbd></dt><dd>一键 4 色高亮</dd></div>
           <div><dt>选中后按 <kbd>U</kbd> / <kbd>W</kbd> / <kbd>S</kbd></dt><dd>下划线 / 波浪线 / 删除线</dd></div>
+          <div><dt>选中后按 <kbd>T</kbd></dt><dd>划词翻译（支持传统 / AI 切换）</dd></div>
           <div><dt><kbd>Ctrl</kbd> + <kbd>F</kbd> / <kbd>?</kbd></dt><dd>文内搜索 / 快捷键速查</dd></div>
         </dl>
       </div>

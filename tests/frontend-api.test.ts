@@ -16,6 +16,22 @@ const collection: Collection = { id: 'collection-1', name: '专题研究' };
 const bytes = new Uint8Array([37, 80, 68, 70]);
 const lookup: MetadataLookup = { candidates: [], query: '10.1000/test', source: 'crossref' };
 const settings: ResearchSettings = { easyScholarConfigured: false, secureStorageAvailable: true };
+const translationSettings: import('../src/shared/contracts').TranslationSettings = {
+  defaultProvider: 'deepl', targetLang: 'auto', aiMode: 'translate', secureStorageAvailable: true, cacheCount: 2,
+  providers: {
+    deepl: { configured: true },
+    google: { configured: true },
+    microsoft: { configured: false },
+    youdao: { configured: false },
+    baidu: { configured: false },
+    'openai-compatible': { configured: false, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', usePaperContext: true },
+  },
+};
+const translationPatch: import('../src/shared/contracts').TranslationSettingsPatch = { defaultProvider: 'deepl', targetLang: 'zh' };
+const translationRequest: import('../src/shared/contracts').TranslationRequest = { text: 'hydraulic fracturing', provider: 'deepl' };
+const translationResult: import('../src/shared/contracts').TranslationResult = {
+  provider: 'deepl', providerLabel: 'DeepL', sourceText: 'hydraulic fracturing', translatedText: '水力压裂', targetLang: 'zh', cached: false, durationMs: 120,
+};
 const ranking: JournalRankingResult = { state: 'not-queried', ranking: null, message: '未查询' };
 const search: AcademicSearchRequest = { engine: 'arxiv', query: 'attention' };
 const browserState: EmbeddedBrowserState = { open: false, engine: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, downloads: [] };
@@ -118,6 +134,10 @@ class FakeBridge implements QiduAPI {
   journalRanking(id: string, refresh?: boolean): Promise<JournalRankingResult> { return this.result('journalRanking', [id, refresh], ranking); }
   openResearchResource(resource: ResearchResource, id?: string): Promise<void> { return this.result('openResearchResource', [resource, id], undefined); }
   openExternalUrl(url: string): Promise<void> { return this.result('openExternalUrl', [url], undefined); }
+  translationSettings(): Promise<import('../src/shared/contracts').TranslationSettings> { return this.result('translationSettings', [], translationSettings); }
+  updateTranslationSettings(patch: import('../src/shared/contracts').TranslationSettingsPatch): Promise<import('../src/shared/contracts').TranslationSettings> { return this.result('updateTranslationSettings', [patch], translationSettings); }
+  clearTranslationCache(): Promise<number> { return this.result('clearTranslationCache', [], 2); }
+  translateText(request: import('../src/shared/contracts').TranslationRequest): Promise<import('../src/shared/contracts').TranslationResult> { return this.result('translateText', [request], translationResult); }
   lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
   lookupMetadataWithProvider(id: string, query?: import('../src/shared/contracts').MetadataQuery, options?: import('../src/shared/metadata-provider').MetadataProviderOptions): Promise<import('../src/shared/metadata-provider').MetadataProviderResult> { return this.result('lookupMetadataWithProvider', [id, query, options], providerLookup); }
   reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
@@ -196,6 +216,10 @@ const cases = {
   journalRanking: { args: ['paper-1', true], value: ranking, invoke: api => api.journalRanking('paper-1', true) },
   openResearchResource: { args: ['letpub', 'paper-1'], value: undefined, invoke: api => api.openResearchResource('letpub', 'paper-1') },
   openExternalUrl: { args: ['https://doi.org/10.1016/j.ress.2025.111309'], value: undefined, invoke: api => api.openExternalUrl('https://doi.org/10.1016/j.ress.2025.111309') },
+  translationSettings: { args: [], value: translationSettings, invoke: api => api.translationSettings() },
+  updateTranslationSettings: { args: [translationPatch], value: translationSettings, invoke: api => api.updateTranslationSettings(translationPatch) },
+  clearTranslationCache: { args: [], value: 2, invoke: api => api.clearTranslationCache() },
+  translateText: { args: [translationRequest], value: translationResult, invoke: api => api.translateText(translationRequest) },
   lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
   lookupMetadataWithProvider: { args: ['paper-1', lookupQuery, providerOptions], value: providerLookup, invoke: api => api.lookupMetadataWithProvider('paper-1', lookupQuery, providerOptions) },
   reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },

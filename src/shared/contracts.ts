@@ -3,6 +3,8 @@ import type { MetadataProviderOptions, MetadataProviderResult } from './metadata
 import type { EmbeddedBrowserBounds, EmbeddedBrowserState } from './embedded-browser';
 export type { EmbeddedBrowserBounds, EmbeddedBrowserDownload, EmbeddedBrowserState } from './embedded-browser';
 import type { AcademicSearchQuery, AcademicSearchPage, SavedReference, SearchPdfImportResult } from './academic-search';
+import type { TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch } from './translation';
+export type { TranslationAiMode, TranslationProviderConfigInput, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch, TranslationTargetLang } from './translation';
 
 /** Renderer-facing data contract. Never expose disk paths or arbitrary IPC. */
 export type ReadingStatus = 'unread' | 'reading' | 'read';
@@ -103,6 +105,10 @@ export interface QiduAPI {
   openResearchResource(resource: ResearchResource, paperId?: string): Promise<void>;
   /** Open a validated http(s)/mailto URL (e.g. DOI link inside a PDF) in the system browser. */
   openExternalUrl(url: string): Promise<void>;
+  translationSettings(): Promise<TranslationSettings>;
+  updateTranslationSettings(patch: TranslationSettingsPatch): Promise<TranslationSettings>;
+  clearTranslationCache(): Promise<number>;
+  translateText(request: TranslationRequest): Promise<TranslationResult>;
   lookupMetadata(id: string, query?: MetadataQuery): Promise<MetadataLookup>;
   lookupMetadataWithProvider(id: string, query?: MetadataQuery, options?: MetadataProviderOptions): Promise<MetadataProviderResult>;
   reidentifyMetadata(id: string): Promise<MetadataLookup>;

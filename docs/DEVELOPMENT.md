@@ -1,5 +1,19 @@
 # 开发记录
 
+## 2026-11-23 · 双轨划词翻译系统（传统极速 API + AI 学术接口）
+
+- 在阅读器选区工作流中落地「传统翻译 + AI 学术翻译」双轨划词翻译系统，严格遵循渲染器无网络/密钥权限、显式触发（绝不静默上传论文）、`safeStorage` 加密密钥与独立 SQLite 本地缓存的架构边界：
+  - **六引擎双轨后端与文本清洗**（[translation.ts](<../src/shared/translation.ts>)、[translation-providers.ts](<../src/main/translation-providers.ts>)、[src/main/translation.ts](<../src/main/translation.ts>)）：
+    - **传统翻译（5 家）**：DeepL / DeepLX（自动识别官方 Free `:fx` / Pro Key 及 `https://api.deeplx.org/<key>/translate` 等 DeepLX 完整地址）、微软翻译（默认免 Key 免代理国内直连 Edge 新版 `translatetext` 接口，也可选填 Azure 官方密钥与 Region）、Google 翻译（免密钥公共通道 + 可选 Cloud v2 Key）、有道智云翻译（官方 v3 SHA-256 签名）、百度翻译开放平台（官方 MD5 签名）；主进程统一改用 Electron `net.fetch`，自动遵循 Windows 系统代理 / PAC / VPN；
+    - **AI 学术翻译（OpenAI 兼容）**：一套接口兼容 DeepSeek、OpenAI、硅基流动及本机 Ollama（`http://127.0.0.1:11434/v1` 离线免 Key），支持携带当前论文题名作为学科术语语境，提供「学术直译 / 术语解释」双模式，Base URL 严格限制为 `https:` 或本机环回 `http:`；
+    - **PDF 断行清洗与本地缓存**：发送前自动合并 PDF 跨行连字符断词（如 `fractur-\ning` → `fracturing`）与段内多余硬换行；密钥经 Electron `safeStorage` 加密存于独立 `translation.sqlite`（不进入文献备份、不回显给渲染器），译文按内容哈希自动缓存于本地 SQLite（上限 2,000 条 LRU，支持强制重译与清空）。
+  - **IPC 契约、设置面板与浮窗体验**（[contracts.ts](<../src/shared/contracts.ts>)、[preload/index.ts](<../src/preload/index.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[TranslationSettings.tsx](<../src/renderer/features/library/TranslationSettings.tsx>)、[LibrarySettings.tsx](<../src/renderer/features/library/LibrarySettings.tsx>)、[ReaderSelectionPopover.tsx](<../src/renderer/features/reader/ReaderSelectionPopover.tsx>)、[ReaderContextMenu.tsx](<../src/renderer/features/reader/ReaderContextMenu.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)）：
+    - 设置弹窗新增「划词翻译引擎（传统 / AI）」折叠配置区，支持 6 引擎独立密钥保存/清除、AI 快捷预设（DeepSeek / OpenAI / 硅基流动 / 本机 Ollama）、一键连通测试与缓存清理；
+    - 阅读器选区悬浮工具条新增「翻译」入口（同步支持选中后按 `T` 键与右键菜单触发），浮窗内可一键切换传统/AI 引擎对比、切智能互译/中/英、强制重译，并提供「复制译文」「存为批注」「双语摘录」三项科研沉淀动作。
+- **验证与实机截图复核**：
+  - `npm run check`、`QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1 npm test`、`npm run build` 全部通过：**921 项 TS/PDF 单测（含新增 [translation.test.ts](<../tests/translation.test.ts>) 6 组覆盖全部 6 引擎、安全存储与缓存）+ 22 项发布/PS 测试 = 943 项通过、0 失败、0 跳过**。
+  - **全部 5 套核心原生 Electron 回归全绿通过**：[smoke-reader-pro.mjs](<../scripts/smoke-reader-pro.mjs>)（8/8，含 DeepL 划词翻译浮窗实机截图复核）、`smoke-desktop`（32/32）、`smoke-continuous-reader`（13/13）、`smoke-reader-tabs`（27/27）、`smoke-p2-professional`（9/9）。
+
 ## 2026-11-23 · PDF 内嵌引用/图表/DOI 链接跳转与极简 34px 一体化顶栏
 
 - 补齐学术 PDF 阅读器的原生链接跳转能力，并将一体化顶栏进一步去噪精简为成熟桌面软件范式（零数据/原有 IPC 破坏）：

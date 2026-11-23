@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { QiduAPI } from '../../../shared/contracts';
 import { ResearchSettings } from '../research/ResearchSettings';
+import { TranslationSettings } from './TranslationSettings';
 
 interface LibrarySettingsProps {
   api: QiduAPI;
@@ -20,7 +21,8 @@ function restoreFocus(target: HTMLElement | null) {
 
 export function LibrarySettings({ api, open, busy: externalBusy, message = '', isError = false, onClose, onBackup, onRestore, onImportLegacy }: LibrarySettingsProps) {
   const [researchBusy, setResearchBusy] = useState(false);
-  const busy = externalBusy || researchBusy;
+  const [translationBusy, setTranslationBusy] = useState(false);
+  const busy = externalBusy || researchBusy || translationBusy;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const controlledCloseEvents = useRef(0);
@@ -82,6 +84,7 @@ export function LibrarySettings({ api, open, busy: externalBusy, message = '', i
       <button type="button" disabled={busy} onClick={() => { if (!busy) onImportLegacy(); }}>导入旧版 JSON</button>
     </div>
     {message && <p className={isError ? 'settings-feedback error' : 'settings-feedback'} role={isError ? 'alert' : 'status'}>{message}</p>}
+    {open && <TranslationSettings api={api} disabled={busy} onBusyChange={setTranslationBusy} />}
     {open && <ResearchSettings api={api} disabled={busy} onBusyChange={setResearchBusy} />}
   </dialog>;
 }

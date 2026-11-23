@@ -21,6 +21,7 @@ interface ReaderContextMenuProps {
   onQuickSaveSelection(style: AnnotationStyle, color?: Annotation['color']): void;
   onOpenSelectionComment(): void;
   onExcerptToNote(page: number, quote: string): void;
+  onTranslateSelection(): void;
   onSearchInPdf(query: string): void;
   onSearchAcademic?(query: string): void;
   onUpdateAnnotationColor(annotation: Annotation, color: Annotation['color']): void;
@@ -39,7 +40,7 @@ interface ReaderContextMenuProps {
 export function ReaderContextMenu({
   target, busy, tool, viewMode, theme, onClose,
   onCopyText, onCopyCitation, onQuickSaveSelection, onOpenSelectionComment,
-  onExcerptToNote, onSearchInPdf, onSearchAcademic,
+  onExcerptToNote, onTranslateSelection, onSearchInPdf, onSearchAcademic,
   onUpdateAnnotationColor, onUpdateAnnotationStyle, onEditAnnotation, onDeleteAnnotation,
   onChangeTool, onChangeViewMode, onChangeTheme, onRotate, onFitZoom, onOpenLeftPanel, onOpenRightPanel,
 }: ReaderContextMenuProps) {
@@ -118,6 +119,7 @@ export function ReaderContextMenu({
           <button type="button" role="menuitem" disabled={busy} onClick={act(() => onQuickSaveSelection('strikethrough'))}><ReaderIcon name="strikethrough" size={14} />添加删除线</button>
           <button type="button" role="menuitem" disabled={busy} onClick={act(onOpenSelectionComment)}><ReaderIcon name="comment" size={14} />添加批注评论…</button>
           <hr />
+          <button type="button" role="menuitem" onClick={act(onTranslateSelection)}><ReaderIcon name="translate" size={14} />翻译选中文本</button>
           <button type="button" role="menuitem" onClick={act(() => onCopyText(target.quote))}><ReaderIcon name="copy" size={14} />复制选中文本</button>
           <button type="button" role="menuitem" onClick={act(onCopyCitation)}><ReaderIcon name="quote" size={14} />复制带出处引文</button>
           <button type="button" role="menuitem" disabled={busy} onClick={act(() => onExcerptToNote(0, target.quote))}><ReaderIcon name="note" size={14} />摘录到论文笔记</button>

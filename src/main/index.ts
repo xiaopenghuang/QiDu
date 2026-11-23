@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, net, safeStorage, shell } from 'electron';
 import { join, extname } from 'node:path';
 import { lstatSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +7,7 @@ import { EmbeddedAcademicBrowser } from './embedded-browser';
 import { LibraryService } from './library';
 import { FileOperationGate, ImportBatchRunner } from './import-batch';
 import { ResearchService } from './research';
+import { TranslationService } from './translation';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
@@ -34,6 +35,7 @@ function browser(): EmbeddedAcademicBrowser {
 const fileOperations = new FileOperationGate();
 let importBatch: ImportBatchRunner;
 let research: ResearchService;
+let translation: TranslationService;
 let academicSearch: AcademicSearchService;
 let searchWorkflow: AcademicSearchWorkflow;
 function resolveSearchResult(value: unknown, expected: unknown): AcademicSearchResult {
@@ -170,6 +172,10 @@ function registerIPC() {
     if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) throw new Error('仅允许打开 http、https 或 mailto 链接');
     return shell.openExternal(parsed.href);
   });
+  handle('translationSettings', () => translation.settings());
+  handle('updateTranslationSettings', patch => translation.updateSettings(patch));
+  handle('clearTranslationCache', () => translation.clearCache());
+  handle('translateText', request => translation.translate(request));
   handle('importPdfs', value => fileOperation(async () => {
     const options = importOptions(value);
     const result = await dialog.showOpenDialog(window!, { title: '导入 PDF 文献', filters: [{ name: 'PDF 文献', extensions: ['pdf'] }], properties: ['openFile', 'multiSelections'] });
@@ -329,6 +335,11 @@ else {
       metadataProviders = new MetadataProviderService(join(app.getPath('userData'), 'metadata-provider-cache.sqlite'));
       academicSearch = new AcademicSearchService();
       searchWorkflow = new AcademicSearchWorkflow(library);
+      const vault = {
+        available: async () => await safeStorage.isAsyncEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+        encrypt: (value: string) => safeStorage.encryptStringAsync(value),
+        decrypt: async (bytes: Uint8Array) => (await safeStorage.decryptStringAsync(Buffer.from(bytes))).result,
+      };
       research = new ResearchService(app.getPath('userData'), {
         onRankingUpdated: ranking => { if (window && !window.isDestroyed()) window.webContents.send('qidu:journalRankingUpdated', ranking); },
         paper: paperId => {
@@ -337,11 +348,12 @@ else {
           return paper;
         },
         openExternal: url => shell.openExternal(url),
-        vault: {
-          available: async () => await safeStorage.isAsyncEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
-          encrypt: value => safeStorage.encryptStringAsync(value),
-          decrypt: async bytes => (await safeStorage.decryptStringAsync(Buffer.from(bytes))).result,
-        },
+        vault,
+      });
+      translation = new TranslationService(app.getPath('userData'), {
+        vault,
+        // Use Electron Chromium's net.fetch so Windows system proxy / PAC / VPN work automatically.
+        fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
       });
       metadataQueue = new AutomaticMetadataQueue({
         paper: paperId => library.snapshot().papers.find(paper => paper.id === paperId),
@@ -366,5 +378,5 @@ else {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0 && library) createWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   // before-quit can still be cancelled by a dirty renderer's beforeunload handler.
-  app.on('will-quit', () => { metadataQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); library?.close(); });
+  app.on('will-quit', () => { metadataQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); translation?.close(); library?.close(); });
 }

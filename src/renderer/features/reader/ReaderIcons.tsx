@@ -37,7 +37,9 @@ export type ReaderIconName =
   | 'singlePage'
   | 'historyBack'
   | 'historyForward'
-  | 'help';
+  | 'help'
+  | 'translate'
+  | 'refresh';
 
 const paths: Record<ReaderIconName, ReactNode> = {
   home: <path d="M3 10.5 12 3l9 7.5M5.5 9.5V20h5v-5.5h3V20h5V9.5" />,
@@ -77,6 +79,8 @@ const paths: Record<ReaderIconName, ReactNode> = {
   historyBack: <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />,
   historyForward: <path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />,
   help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.6-2.3 2.1-2.3 3.4M12 17.2h.01" /></>,
+  translate: <><path d="M4 6h9M8.5 4v2M5.5 6c.5 3 2.5 5.5 5.5 7M11.5 6c-.8 3-2.8 5.5-6.5 7" /><path d="M13.5 19l3.2-8 3.3 8M14.7 16.2h4.1" /></>,
+  refresh: <><path d="M20 6v5h-5" /><path d="M19.2 14.5A7.5 7.5 0 1 1 17 7.2L20 11" /></>,
 };
 
 export function ReaderIcon({ name, size = 16 }: { name: ReaderIconName; size?: number }) {

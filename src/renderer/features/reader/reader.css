@@ -1051,25 +1051,31 @@
   background: #ffffff;
   color: #0f172a;
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
-  max-width: min(560px, calc(100vw - 20px));
+  max-width: min(720px, calc(100vw - 20px));
 }
 
 .qidu-reader .reader-popover-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 3px;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+@media (max-width: 680px) {
+  .qidu-reader .reader-popover-row {
+    flex-wrap: wrap;
+  }
 }
 
 .qidu-reader .reader-pop-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   height: 28px;
   min-height: 28px;
-  min-width: 28px;
-  padding: 0 6px;
+  min-width: 26px;
+  padding: 0 5px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -1897,3 +1903,147 @@
     opacity: 0.7;
   }
 }
+
+/* Selection Floating Translation Panel */
+.qidu-reader .reader-pop-translate-trigger.is-active {
+  background: var(--reader-pine-soft);
+  color: var(--reader-pine);
+  font-weight: 600;
+}
+
+.qidu-reader .reader-pop-translate {
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--reader-line);
+  width: 100%;
+  min-width: min(380px, calc(100vw - 36px));
+  display: grid;
+  gap: 7px;
+}
+
+.qidu-reader .reader-pop-translate-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.qidu-reader .reader-pop-translate-bar select {
+  height: 25px;
+  min-height: 25px;
+  padding: 0 6px;
+  border: 1px solid var(--reader-line);
+  border-radius: 4px;
+  background: var(--reader-subtle);
+  color: var(--reader-ink);
+  font-size: 11.5px;
+  max-width: 128px;
+}
+
+.qidu-reader .reader-pop-ai-mode {
+  display: inline-flex;
+  border: 1px solid var(--reader-line);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--reader-subtle);
+}
+
+.qidu-reader .reader-pop-ai-mode button {
+  height: 23px;
+  min-height: 23px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--reader-muted);
+  font-size: 11px;
+}
+
+.qidu-reader .reader-pop-ai-mode button.is-active {
+  background: var(--reader-pine-soft);
+  color: var(--reader-pine);
+  font-weight: 600;
+}
+
+.qidu-reader .reader-pop-translate-bar .reader-pop-btn:first-of-type {
+  margin-left: auto;
+}
+
+.qidu-reader .reader-pop-translate-body {
+  display: grid;
+  gap: 7px;
+}
+
+.qidu-reader .reader-pop-translate-loading {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: var(--reader-subtle);
+  color: var(--reader-muted);
+  font-size: 12px;
+}
+
+.qidu-reader .reader-pop-translate-error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #f1c6c6;
+  border-radius: 5px;
+  background: #fdf3f3;
+  color: #9b2222;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.qidu-reader .reader-pop-translate-text {
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 9px 11px;
+  border: 1px solid var(--reader-line);
+  border-radius: 6px;
+  background: var(--reader-subtle);
+  color: var(--reader-ink);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.qidu-reader .reader-pop-translate-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qidu-reader .reader-pop-translate-meta {
+  font-size: 11px;
+  color: var(--reader-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.qidu-reader .reader-pop-translate-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.qidu-reader .reader-pop-translate-actions button {
+  height: 25px;
+  min-height: 25px;
+  padding: 0 8px;
+  border: 1px solid var(--reader-line);
+  border-radius: 4px;
+  background: var(--reader-surface);
+  color: var(--reader-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.qidu-reader .reader-pop-translate-actions button:hover:not(:disabled) {
+  border-color: var(--reader-pine);
+  background: var(--reader-pine-soft);
+  color: var(--reader-pine);
+}
+

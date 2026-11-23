@@ -1,29 +1,44 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Annotation, AnnotationStyle } from '../../../shared/contracts';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Annotation, AnnotationStyle, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
+import { TRANSLATION_PROVIDERS } from '../../../shared/translation';
 import { annotationStyle } from './annotation-edit';
 import { ANNOTATION_COLORS, ANNOTATION_STYLE_LABELS } from './reader-preferences';
 import { ReaderIcon } from './ReaderIcons';
 
 export interface FloatingPoint { x: number; y: number; bottom?: number }
 
+function cleanIpcError(cause: unknown, fallback: string): string {
+  if (!(cause instanceof Error)) return fallback;
+  return cause.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim() || fallback;
+}
+
 interface SelectionPopoverProps {
   anchor: FloatingPoint;
   activeColor: Annotation['color'];
   busy: boolean;
+  selectedQuote: string;
+  paperTitle?: string;
+  translateTriggerNonce?: number;
   onCopy(): void;
+  onCopyText(text: string): void;
   onCopyCitation(): void;
   onQuickSave(style: AnnotationStyle, color?: Annotation['color']): void;
   onSaveComment(text: string, style: AnnotationStyle, color: Annotation['color']): void;
   onExcerptToNote(): void;
+  onExcerptBilingualToNote(source: string, translated: string, providerLabel: string): void;
   onSearchInPdf(): void;
   onSearchAcademic?(): void;
   onOpenPanelComment(): void;
+  onTranslate(request: TranslationRequest): Promise<TranslationResult>;
+  onGetTranslationSettings(): Promise<TranslationSettings>;
   onDismiss(keepSelection?: boolean): void;
 }
 
 export function ReaderSelectionPopover({
-  anchor, activeColor, busy, onCopy, onCopyCitation, onQuickSave, onSaveComment,
-  onExcerptToNote, onSearchInPdf, onSearchAcademic, onOpenPanelComment, onDismiss,
+  anchor, activeColor, busy, selectedQuote, paperTitle, translateTriggerNonce = 0,
+  onCopy, onCopyText, onCopyCitation, onQuickSave, onSaveComment,
+  onExcerptToNote, onExcerptBilingualToNote, onSearchInPdf, onSearchAcademic, onOpenPanelComment,
+  onTranslate, onGetTranslationSettings, onDismiss,
 }: SelectionPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -32,9 +47,70 @@ export function ReaderSelectionPopover({
   const [draftComment, setDraftComment] = useState('');
   const [commentColor, setCommentColor] = useState<Annotation['color']>(activeColor);
   const [commentStyle, setCommentStyle] = useState<AnnotationStyle>('highlight');
+  const [translateOpen, setTranslateOpen] = useState(false);
+  const [translationSettings, setTranslationSettings] = useState<TranslationSettings | null>(null);
+  const [provider, setProvider] = useState<TranslationProviderId>('google');
+  const [targetLang, setTargetLang] = useState<TranslationTargetLang>('auto');
+  const [aiMode, setAiMode] = useState<TranslationAiMode>('translate');
+  const [translating, setTranslating] = useState(false);
+  const [translationResult, setTranslationResult] = useState<TranslationResult | null>(null);
+  const [translationError, setTranslationError] = useState('');
+  const translateSeq = useRef(0);
+  const lastTriggerNonce = useRef(0);
+
+  const runTranslate = useCallback(async (opts?: { provider?: TranslationProviderId; targetLang?: TranslationTargetLang; aiMode?: TranslationAiMode; forceRefresh?: boolean }) => {
+    const seq = ++translateSeq.current;
+    setTranslating(true);
+    setTranslationError('');
+    try {
+      let currentSettings = translationSettings;
+      if (!currentSettings) {
+        currentSettings = await onGetTranslationSettings().catch(() => null);
+        if (seq !== translateSeq.current) return;
+        if (currentSettings) {
+          setTranslationSettings(currentSettings);
+          if (!opts?.provider) setProvider(currentSettings.defaultProvider);
+          if (!opts?.targetLang) setTargetLang(currentSettings.targetLang);
+          if (!opts?.aiMode) setAiMode(currentSettings.aiMode);
+        }
+      }
+      const effectiveProvider = opts?.provider ?? currentSettings?.defaultProvider ?? provider;
+      const effectiveTarget = opts?.targetLang ?? currentSettings?.targetLang ?? targetLang;
+      const effectiveAiMode = opts?.aiMode ?? currentSettings?.aiMode ?? aiMode;
+      const result = await onTranslate({
+        text: selectedQuote,
+        provider: effectiveProvider,
+        targetLang: effectiveTarget,
+        aiMode: effectiveAiMode,
+        paperTitle,
+        forceRefresh: opts?.forceRefresh,
+      });
+      if (seq !== translateSeq.current) return;
+      setTranslationResult(result);
+    } catch (cause) {
+      if (seq !== translateSeq.current) return;
+      setTranslationResult(null);
+      setTranslationError(cleanIpcError(cause, '翻译失败，请稍后重试'));
+    } finally {
+      if (seq === translateSeq.current) setTranslating(false);
+    }
+  }, [aiMode, onGetTranslationSettings, onTranslate, paperTitle, provider, selectedQuote, targetLang, translationSettings]);
+
+  const openTranslate = useCallback(() => {
+    setCommentOpen(false);
+    setTranslateOpen(true);
+    void runTranslate();
+  }, [runTranslate]);
 
   useEffect(() => { setCommentColor(activeColor); }, [activeColor]);
   useEffect(() => { if (commentOpen) inputRef.current?.focus(); }, [commentOpen]);
+  useEffect(() => {
+    if (translateTriggerNonce > 0 && translateTriggerNonce !== lastTriggerNonce.current) {
+      lastTriggerNonce.current = translateTriggerNonce;
+      openTranslate();
+    }
+  }, [translateTriggerNonce, openTranslate]);
+  useEffect(() => () => { translateSeq.current++; }, []);
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
@@ -74,7 +150,10 @@ export function ReaderSelectionPopover({
     if (top < 54) top = (anchor.bottom ?? anchor.y + 20) + 10;
     top = Math.max(margin, Math.min(window.innerHeight - rect.height - margin, top));
     setPos({ left, top });
-  }, [anchor.x, anchor.y, anchor.bottom, commentOpen]);
+  }, [anchor.x, anchor.y, anchor.bottom, commentOpen, translateOpen, translating, translationResult?.translatedText, translationError]);
+
+  const traditionalProviders = TRANSLATION_PROVIDERS.filter(item => item.category === 'traditional');
+  const aiProviders = TRANSLATION_PROVIDERS.filter(item => item.category === 'ai');
 
   return (
     <div
@@ -85,7 +164,7 @@ export function ReaderSelectionPopover({
       style={{ left: pos.left, top: pos.top }}
       onPointerDown={event => {
         // Keep the native text selection alive while clicking toolbar buttons.
-        if (!(event.target instanceof HTMLElement && event.target.closest('textarea, input'))) event.preventDefault();
+        if (!(event.target instanceof HTMLElement && event.target.closest('textarea, input, select, .reader-pop-translate-text'))) event.preventDefault();
       }}
     >
       <div className="reader-popover-row">
@@ -119,7 +198,18 @@ export function ReaderSelectionPopover({
           <ReaderIcon name="strikethrough" size={14} />
         </button>
         <span className="reader-pop-sep" aria-hidden="true" />
-        <button type="button" className={'reader-pop-btn reader-pop-text' + (commentOpen ? ' is-active' : '')} disabled={busy} title="就地添加评论" aria-label="快捷评论" onClick={() => setCommentOpen(value => !value)}>
+        <button
+          type="button"
+          className={'reader-pop-btn reader-pop-text reader-pop-translate-trigger' + (translateOpen ? ' is-active' : '')}
+          disabled={busy}
+          title="划词翻译（T）"
+          aria-label="翻译选中文本"
+          aria-expanded={translateOpen}
+          onClick={() => { if (translateOpen) setTranslateOpen(false); else openTranslate(); }}
+        >
+          <ReaderIcon name="translate" size={14} /><span>翻译</span>
+        </button>
+        <button type="button" className={'reader-pop-btn reader-pop-text' + (commentOpen ? ' is-active' : '')} disabled={busy} title="就地添加评论" aria-label="快捷评论" onClick={() => { setTranslateOpen(false); setCommentOpen(value => !value); }}>
           <ReaderIcon name="comment" size={14} /><span>评论</span>
         </button>
         <button type="button" className="reader-pop-btn reader-pop-text" disabled={busy} title="摘录到论文笔记" aria-label="摘录到论文笔记" onClick={onExcerptToNote}>
@@ -137,6 +227,82 @@ export function ReaderSelectionPopover({
           </button>
         )}
       </div>
+      {translateOpen && (
+        <div className="reader-pop-translate" role="region" aria-label="划词翻译结果">
+          <div className="reader-pop-translate-bar">
+            <select
+              aria-label="切换翻译引擎"
+              value={provider}
+              disabled={translating}
+              onChange={event => {
+                const next = event.target.value as TranslationProviderId;
+                setProvider(next);
+                void runTranslate({ provider: next });
+              }}
+            >
+              <optgroup label="传统翻译">
+                {traditionalProviders.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.shortLabel}{translationSettings?.providers[item.id].configured ? '' : '（未配置）'}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="AI 翻译">
+                {aiProviders.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.shortLabel}{translationSettings?.providers[item.id].configured ? '' : '（未配置）'}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            <select
+              aria-label="翻译目标语言"
+              value={targetLang}
+              disabled={translating}
+              onChange={event => {
+                const next = event.target.value as TranslationTargetLang;
+                setTargetLang(next);
+                void runTranslate({ targetLang: next });
+              }}
+            >
+              <option value="auto">智能互译</option>
+              <option value="zh">译为中文</option>
+              <option value="en">译为英文</option>
+            </select>
+            {provider === 'openai-compatible' && (
+              <div className="reader-pop-ai-mode" role="group" aria-label="AI 翻译风格">
+                <button type="button" className={aiMode === 'translate' ? 'is-active' : ''} disabled={translating} onClick={() => { setAiMode('translate'); void runTranslate({ provider, aiMode: 'translate' }); }}>直译</button>
+                <button type="button" className={aiMode === 'explain' ? 'is-active' : ''} disabled={translating} onClick={() => { setAiMode('explain'); void runTranslate({ provider, aiMode: 'explain' }); }}>解释</button>
+              </div>
+            )}
+            <button type="button" className="reader-pop-btn" disabled={translating} title="重新翻译（忽略本地缓存）" aria-label="重新翻译" onClick={() => void runTranslate({ provider, targetLang, aiMode, forceRefresh: true })}>
+              <ReaderIcon name="refresh" size={13} />
+            </button>
+            <button type="button" className="reader-pop-btn" title="收起翻译" aria-label="收起翻译面板" onClick={() => setTranslateOpen(false)}>
+              <ReaderIcon name="close" size={13} />
+            </button>
+          </div>
+          <div className="reader-pop-translate-body">
+            {translating && <p className="reader-pop-translate-loading" role="status">正在翻译…</p>}
+            {!translating && translationError && <p className="reader-pop-translate-error" role="alert">{translationError}</p>}
+            {!translating && translationResult && (
+              <>
+                <div className="reader-pop-translate-text">{translationResult.translatedText}</div>
+                <div className="reader-pop-translate-footer">
+                  <span className="reader-pop-translate-meta">
+                    {translationResult.providerLabel}{translationResult.cached ? ' · 本地缓存' : ` · ${translationResult.durationMs}ms`}
+                  </span>
+                  <div className="reader-pop-translate-actions">
+                    <button type="button" onClick={() => onCopyText(translationResult.translatedText)}>复制译文</button>
+                    <button type="button" disabled={busy} onClick={() => onSaveComment(translationResult.translatedText, 'highlight', activeColor)}>存为批注</button>
+                    <button type="button" disabled={busy} onClick={() => onExcerptBilingualToNote(translationResult.sourceText, translationResult.translatedText, translationResult.providerLabel)}>双语摘录</button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
       {commentOpen && (
         <form
           className="reader-pop-comment-form"

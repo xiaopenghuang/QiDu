@@ -303,7 +303,46 @@ try {
   await expect(page.locator('.reader-toast')).toContainText('已跳转至第 6 页');
   await page.getByRole('button', { name: '后退到上一个阅读位置', exact: true }).click();
   await expect(pageInput).toHaveValue('1', { timeout: 10000 });
-  report.checks.push('page-jump-history-pdf-citation-link-and-shortcuts-popover');
+
+  // 2d. Dual-track selection translation (stubbed DeepL in main process via net.fetch + floating translation card)
+  await app.evaluate(({ net }) => {
+    const origFetch = net.fetch.bind(net);
+    globalThis.__origNetFetchForSmoke = net.fetch;
+    net.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('api-free.deepl.com/v2/translate')) {
+        return new Response(JSON.stringify({
+          translations: [{ text: '用于专业阅读器验证的域适应检索关键词示例 [1]。' }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return origFetch(input, init);
+    };
+  });
+  await page.evaluate(async () => {
+    await window.qidu.updateTranslationSettings({
+      defaultProvider: 'deepl',
+      provider: 'deepl',
+      config: { apiKey: 'smoke-test-deepl-key:fx' },
+    });
+  });
+  await selectLine('Line E:');
+  await expect(popover).toBeVisible();
+  await popover.getByRole('button', { name: '翻译选中文本', exact: true }).click();
+  const translateRegion = page.getByRole('region', { name: '划词翻译结果', exact: true });
+  await expect(translateRegion).toBeVisible();
+  await expect(translateRegion).toContainText('用于专业阅读器验证的域适应检索关键词示例 [1]。', { timeout: 10000 });
+  const shotTranslate = join(reportDir, '08-selection-translation-popover.png');
+  await page.screenshot({ path: shotTranslate });
+  report.screenshots.push(shotTranslate);
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await app.evaluate(({ net }) => {
+    if (globalThis.__origNetFetchForSmoke) {
+      net.fetch = globalThis.__origNetFetchForSmoke;
+      delete globalThis.__origNetFetchForSmoke;
+    }
+  });
+  report.checks.push('page-jump-history-pdf-citation-link-translation-and-shortcuts');
 
   // 3. Area box drag annotation + direct click existing annotation quick bubble (recolor) + polished confirm dialog screenshot
   await page.locator('[data-annotation-comment-pin]').first().click();
