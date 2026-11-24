@@ -5,8 +5,10 @@ export type { EmbeddedBrowserBounds, EmbeddedBrowserDownload, EmbeddedBrowserSta
 import type { AcademicSearchQuery, AcademicSearchPage, SavedReference, SearchPdfImportResult } from './academic-search';
 import type { TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch } from './translation';
 import type { AiAssistantRequest, AiAssistantResult } from './ai-assistant';
+import type { AgentApprovalDecision, AgentConnectionTestResult, AgentFetchModelsInput, AgentModelOption, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentStreamEvent } from './agent';
 export type { TranslationAiMode, TranslationProviderConfigInput, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch, TranslationTargetLang } from './translation';
 export type { AiAssistantKind, AiAssistantPageInput, AiAssistantRequest, AiAssistantResult } from './ai-assistant';
+export type { AgentApprovalDecision, AgentChatMessage, AgentCitation, AgentConnectionTestResult, AgentFetchModelsInput, AgentModelOption, AgentPendingApproval, AgentProviderPreset, AgentScope, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentSkillId, AgentSkillMeta, AgentStreamEvent, AgentToolPermission, AgentToolStatus, AgentToolStep, AgentWritePolicy } from './agent';
 
 /** Renderer-facing data contract. Never expose disk paths or arbitrary IPC. */
 export type ReadingStatus = 'unread' | 'reading' | 'read';
@@ -114,6 +116,17 @@ export interface QiduAPI {
   revealPaperPdf(paperId: string): Promise<void>;
   setWindowTheme(theme: 'light' | 'dark'): Promise<void>;
   aiAssistantQuery(request: AiAssistantRequest): Promise<AiAssistantResult>;
+  agentListSessions(): Promise<AgentSessionSummary[]>;
+  agentGetSession(sessionId: string): Promise<AgentSessionDetail | null>;
+  agentDeleteSession(sessionId: string): Promise<void>;
+  agentSendMessage(request: AgentSendRequest): Promise<{ runId: string; sessionId: string }>;
+  agentResolveApproval(decision: AgentApprovalDecision): Promise<void>;
+  agentAbortRun(runId: string): Promise<void>;
+  agentSettings(): Promise<AgentSettings>;
+  updateAgentSettings(patch: AgentSettingsPatch): Promise<AgentSettings>;
+  agentFetchModels(input?: AgentFetchModelsInput): Promise<AgentModelOption[]>;
+  agentTestConnection(input?: AgentFetchModelsInput): Promise<AgentConnectionTestResult>;
+  onAgentEvent(listener: (event: AgentStreamEvent) => void): () => void;
   lookupMetadata(id: string, query?: MetadataQuery): Promise<MetadataLookup>;
   lookupMetadataWithProvider(id: string, query?: MetadataQuery, options?: MetadataProviderOptions): Promise<MetadataProviderResult>;
   reidentifyMetadata(id: string): Promise<MetadataLookup>;

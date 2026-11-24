@@ -1,5 +1,25 @@
 # 开发记录
 
+## 2026-11-25 · 原生内置专属科研 Agent Harness（一期落地）
+
+- 借鉴 `pi-mono`（进程内极简 TypeScript 工具原语）、`OpenCode`/`Cline`（流式工具轨迹 + 分级权限审批 + 防死循环熔断）、`Hermes Agent`（渐进披露科研技能）与 `PaperQA2`（按页原文查证与出处溯源），在栖读主进程原生搭建专属科研智能体底座（零外部 Python/Docker 依赖，复用现有 `safeStorage` 加密的 DeepSeek / OpenAI / 硅基流动 / 本机 Ollama 配置与 `net.fetch` 系统代理通道）：
+  - **共享契约与出处解析**（[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/shared/contracts.ts](<../src/shared/contracts.ts>)）：定义 `AgentScope`（全库 / 研究专题 / 单篇论文）、4 项内置科研技能（`/精读拆解`、`/方法对比`、`/审稿挑刺`、`/综述起草`）、流式事件流协议（`AgentStreamEvent`）及 `extractAgentCitations`（解析并校验多篇 `[paper:<id>|p.X]` 与单篇 `[p.X]` 页码出处）。
+  - **主进程 Agent Harness 内核与 7 项科研工具**（[harness.ts](<../src/main/agent/harness.ts>)、[tools.ts](<../src/main/agent/tools.ts>)、[pdf-pages.ts](<../src/main/agent/pdf-pages.ts>)、[src/main/library.ts](<../src/main/library.ts>)）：
+    - 独立 `agent.sqlite` 持久化多轮会话与工具轨迹（不修改 `library.sqlite` schema 5，不污染文献库备份）；
+    - **只读工具（4 项，自动执行）**：`list_library_papers`（筛选文献库与专题）、`search_fulltext`（复用 SQLite 全文索引跨文献检索）、`read_paper_pages`（单次最多 5 页，优先读 `text_pages` 索引，未索引时自动调用主进程 `pdfjs-dist` 直读原文）、`read_paper_notes_and_annotations`（读取已有批注与笔记）；
+    - **写入工具（3 项，强制暂停并弹出人工审批预览）**：`save_paper_note`、`save_topic_note`、`update_paper_organization`；内置单轮最多 8 步工具循环、输出截断、连续拒绝 2 次自动熔断与实时中止（`AbortController`），严禁触碰原始 PDF 与系统命令；
+    - 支持 OpenAI 兼容 SSE 流式分片拼接（文本流 + chunked `tool_calls`）及非流式 JSON 兼容回退。
+  - **双入口科研交互界面**（[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[ResearchAgentScene.tsx](<../src/renderer/features/agent/ResearchAgentScene.tsx>)、[agent.css](<../src/renderer/features/agent/agent.css>)、[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)）：
+    - 文献库左侧栏新增「科研助手」独立场景，支持多会话管理、全库/专题/单篇范围切换、实时工具步骤卡片、行内审批卡片（批准后自动刷新文献库）与点击出处芯片直跳对应 PDF 页码；
+    - 阅读器右侧栏「AI」面板默认升级为当前论文专属的紧凑版「科研 Agent（多轮工具）」，并保留「快速速览」标签页。
+  - **独立 Agent 专属设置与模型拉取**（[AgentSettingsDialog.tsx](<../src/renderer/features/agent/AgentSettingsDialog.tsx>)、[harness.ts](<../src/main/agent/harness.ts>)）：
+    - 右上角「Agent 设置」与阅读器 AI 面板「设置」均直连专属弹窗，API Key 经 `safeStorage` 独立加密存于 `agent.sqlite`（未单独保存前可温和沿用划词翻译 AI 配置，保存后完全独立）；
+    - 内置 7 家 OpenAI 兼容服务商预设（DeepSeek / OpenAI / 硅基流动 / Kimi / 智谱 GLM / OpenRouter / 本机 Ollama），支持一键「获取模型列表」（`GET /models` 带筛选列表）、「测试连通」、温度 / 单轮最大工具步数 / 写入权限（弹窗审批 vs 纯只读）配置，以及自动注入对话的「研究者画像与偏好」；
+    - 科研助手顶栏提供模型状态胶囊与默认收起的可折叠会话抽屉（避免与主侧栏双层挤压，窄屏自动覆层），空状态首页重绘为居中松绿徽标、实时文献库上下文条、2×2 矢量图标科研技能卡与悬浮卡片式输入框；定稿并集成方案 A「松墨星羽」科研助手专属 Logo（[assets/icons/](<../assets/icons>) `qidu-agent-icon-512.png`/`128.png` 与 [qidu-agent-icon.png](<../src/renderer/assets/qidu-agent-icon.png>)），覆盖侧栏入口、首页主徽标、对话头像与 Agent 设置弹窗头。
+- **验证结果**：
+  - `npm run check`、`QIDU_CNKI_ACTUAL_PDF=1 QIDU_SAND_RISK_ACTUAL_PDF=1 npm test`、`npm run build` 全部通过：**961 项单测（含 [agent-harness.test.ts](<../tests/agent-harness.test.ts>) 覆盖 SSE 分片工具循环、持久会话、出处提取、写入审批/拒绝、独立加密设置、`/models` 拉取、连通测试与纯只读策略 + [frontend-api.test.ts](<../tests/frontend-api.test.ts>) 11 个 Agent IPC 转发用例）+ 22 项发布/PS 测试 = 983 项通过、0 失败、0 取消**。
+  - 原生 Electron 回归通过：[smoke-reader-pro.mjs](<../scripts/smoke-reader-pro.mjs>)（8/8）、`smoke-desktop`（32/32）、`smoke-p2-professional`（9/9），并完成科研助手首页与专属 Agent 设置弹窗实机截图视觉复核。
+
 ## 2026-11-23 · 10 项全量打磨与 P3 首批切片（引用悬停预览、截图复制、常驻翻译、全局深色主题、AI 原文溯源助手）
 
 - 围绕阅读流畅度、文献库产出效率、视觉统一与 P3 智能辅助首批能力，完成 4 轮共 10 项全量升级（严格保持 SQLite 真源、原始 PDF 不变、渲染器无 Node/磁盘/网络权限及显式用户授权边界）：

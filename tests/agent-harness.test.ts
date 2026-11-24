@@ -1,0 +1,313 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { extractAgentCitations, type AgentStreamEvent } from '../src/shared/agent';
+import { ResearchAgentService } from '../src/main/agent/harness';
+import type { AgentLibraryPort } from '../src/main/agent/tools';
+import type { LibrarySnapshot, Paper } from '../src/shared/contracts';
+
+function makePaper(id: string, title: string, pageCount = 8): Paper {
+  return {
+    id,
+    title,
+    bibliographicTitle: title,
+    authors: 'Zhang Wei, Li Ming',
+    year: 2026,
+    venue: 'SPE Journal',
+    doi: '10.2118/test',
+    tags: ['fracturing'],
+    collectionId: 'col-1',
+    starred: false,
+    status: 'reading',
+    filename: `${id}.pdf`,
+    sha256: 'a'.repeat(64),
+    addedAt: '2026-11-24T00:00:00.000Z',
+    updatedAt: '2026-11-24T00:00:00.000Z',
+    pageCount,
+    lastPage: 1,
+  };
+}
+
+function makeFakeLibrary(): {
+  port: AgentLibraryPort;
+  savedNotes: Array<{ paperId: string; text: string }>;
+  savedTopicNotes: Array<{ collectionId: string; title: string; text: string }>;
+  patchedPapers: Array<{ paperId: string; patch: Record<string, unknown> }>;
+} {
+  const p1 = makePaper('paper-1', 'Physics-Informed Fracturing Pressure Model', 6);
+  const p2 = makePaper('paper-2', 'Shale Gas Sandout Early Warning', 10);
+  const savedNotes: Array<{ paperId: string; text: string }> = [];
+  const savedTopicNotes: Array<{ collectionId: string; title: string; text: string }> = [];
+  const patchedPapers: Array<{ paperId: string; patch: Record<string, unknown> }> = [];
+
+  const port: AgentLibraryPort = {
+    snapshot(): LibrarySnapshot {
+      return {
+        papers: [p1, p2],
+        collections: [{ id: 'col-1', name: '页岩气压裂' }],
+        notes: [{ id: 'n-1', paperId: 'paper-1', text: '已有笔记：关注第 2 页守恒方程', createdAt: '2026-11-24T00:00:00.000Z', updatedAt: '2026-11-24T00:00:00.000Z' }],
+        annotations: [{
+          id: 'a-1', paperId: 'paper-1', sha256: p1.sha256, page: 2, kind: 'comment',
+          quote: 'RMSE drops by 18%', comment: '核心指标', color: 'yellow',
+          rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.04 }], createdAt: '2026-11-24T00:00:00.000Z',
+        }],
+        topicNotes: [],
+        trash: [],
+        textIndexes: [{ paperId: 'paper-1', sha256: p1.sha256, pages: 6, indexedAt: '2026-11-24T00:00:00.000Z' }],
+      };
+    },
+    searchFullText(query) {
+      if (query.toLowerCase().includes('rmse')) {
+        return [{ paperId: 'paper-1', page: 2, snippet: 'Our PINN model achieves RMSE drops by 18% over baseline.' }];
+      }
+      return [];
+    },
+    getIndexedPages(paperId, startPage, endPage) {
+      if (paperId !== 'paper-1') return [];
+      const pages = [];
+      for (let p = startPage; p <= Math.min(endPage, 6); p++) {
+        pages.push({ page: p, text: `Indexed page ${p} content of paper-1: RMSE drops by 18%.` });
+      }
+      return pages;
+    },
+    readPdf() {
+      return new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]);
+    },
+    saveNote(paperId, text) {
+      savedNotes.push({ paperId, text });
+      return { id: 'saved-note-' + savedNotes.length, paperId };
+    },
+    saveTopicNote(collectionId, title, text) {
+      savedTopicNotes.push({ collectionId, title, text });
+      return { id: 'saved-topic-' + savedTopicNotes.length, collectionId };
+    },
+    updatePaper(paperId, patch) {
+      patchedPapers.push({ paperId, patch: patch as Record<string, unknown> });
+    },
+  };
+  return { port, savedNotes, savedTopicNotes, patchedPapers };
+}
+
+function sseResponse(frames: unknown[]): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      for (const frame of frames) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+      }
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+test('extractAgentCitations parses multi-paper and single-paper citations within page bounds', () => {
+  const papers = new Map([
+    ['paper-1', { id: 'paper-1', title: 'Fracturing Model', pageCount: 6 }],
+    ['paper-2', { id: 'paper-2', title: 'Sandout Warning', pageCount: 10 }],
+  ]);
+  const multi = extractAgentCitations('对比可见 [paper:paper-1|p.2] 优于 [paper:paper-2|p.9]，忽略越界 [paper:paper-1|p.99]。', papers);
+  assert.deepEqual(multi, [
+    { paperId: 'paper-1', paperTitle: 'Fracturing Model', page: 2 },
+    { paperId: 'paper-2', paperTitle: 'Sandout Warning', page: 9 },
+  ]);
+
+  const single = extractAgentCitations('核心实验见 [p.2] 和第 5 页。', papers, 'paper-1');
+  assert.deepEqual(single, [
+    { paperId: 'paper-1', paperTitle: 'Fracturing Model', page: 2 },
+    { paperId: 'paper-1', paperTitle: 'Fracturing Model', page: 5 },
+  ]);
+});
+
+test('ResearchAgentService streams SSE tool-calling loop, persists sessions, and extracts clickable citations', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-'));
+  const events: AgentStreamEvent[] = [];
+  const fake = makeFakeLibrary();
+  let callIndex = 0;
+
+  let finishedResolve!: (event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void;
+  const finished = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { finishedResolve = resolve; });
+
+  const service = new ResearchAgentService(dir, {
+    library: fake.port,
+    getAiCredentials: async () => ({ baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: 'sk-test' }),
+    emit: event => {
+      events.push(event);
+      if (event.type === 'run_finished') finishedResolve(event);
+    },
+    fetchImpl: async () => {
+      callIndex++;
+      if (callIndex === 1) {
+        // Chunked SSE tool call for read_paper_pages
+        return sseResponse([
+          { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'read_paper_pages', arguments: '{"paperId":"pap' } }] } }] },
+          { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'er-1","startPage":1,"endPage":2}' } }] } }] },
+        ]);
+      }
+      return sseResponse([
+        { choices: [{ delta: { content: '根据原文查证，' } }] },
+        { choices: [{ delta: { content: '该模型 RMSE 下降了 18% [paper:paper-1|p.2]。' } }] },
+      ]);
+    },
+  });
+
+  try {
+    const started = await service.startRun({ scope: { kind: 'library' }, message: '查一下 paper-1 的核心指标', skillId: 'deep-read' });
+    const done = await finished;
+
+    assert.equal(done.sessionId, started.sessionId);
+    assert.equal(done.mutatedLibrary, false);
+    assert.equal(done.message.toolCalls?.length, 1);
+    assert.equal(done.message.toolCalls?.[0].name, 'read_paper_pages');
+    assert.equal(done.message.toolCalls?.[0].status, 'done');
+    assert.deepEqual(done.message.citations, [{ paperId: 'paper-1', paperTitle: 'Physics-Informed Fracturing Pressure Model', page: 2 }]);
+    assert.ok(events.some(e => e.type === 'text_delta' && e.delta.includes('RMSE')));
+
+    const sessions = service.listSessions();
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].messageCount, 2);
+    const detail = service.getSession(started.sessionId);
+    assert.equal(detail?.messages.length, 2);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ResearchAgentService enforces human-in-the-loop approval for write tools and blocks rejected writes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-approval-'));
+  const fake = makeFakeLibrary();
+  let service!: ResearchAgentService;
+  let callIndex = 0;
+
+  // Test 1: Approved write
+  let approvedDone!: (event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void;
+  let donePromise = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { approvedDone = resolve; });
+  let shouldApprove = true;
+
+  service = new ResearchAgentService(dir, {
+    library: fake.port,
+    getAiCredentials: async () => ({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', apiKey: '' }),
+    emit: event => {
+      if (event.type === 'tool_approval_required') {
+        assert.equal(event.approval.toolName, 'save_paper_note');
+        assert.match(event.approval.preview, /Physics-Informed Fracturing Pressure Model/);
+        service.resolveApproval({ runId: event.runId, approvalId: event.approval.approvalId, approved: shouldApprove });
+      }
+      if (event.type === 'run_finished') approvedDone(event);
+    },
+    fetchImpl: async () => {
+      callIndex++;
+      if (callIndex === 1 || callIndex === 3) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: null,
+              tool_calls: [{ id: `tc_${callIndex}`, function: { name: 'save_paper_note', arguments: JSON.stringify({ paperId: 'paper-1', text: '总结：RMSE 降低 18% [p.2]' }) } }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: shouldApprove ? '已按批准保存笔记。' : '尊重你的决定，未写入文献库。' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  try {
+    await service.startRun({ scope: { kind: 'paper', paperId: 'paper-1' }, message: '帮我把核心结论存为笔记' });
+    const res1 = await donePromise;
+    assert.equal(res1.mutatedLibrary, true);
+    assert.equal(fake.savedNotes.length, 1);
+    assert.equal(res1.message.toolCalls?.[0].status, 'done');
+
+    // Test 2: Rejected write leaves library untouched
+    shouldApprove = false;
+    donePromise = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { approvedDone = resolve; });
+    await service.startRun({ scope: { kind: 'paper', paperId: 'paper-1' }, message: '再存一次笔记' });
+    const res2 = await donePromise;
+    assert.equal(res2.mutatedLibrary, false);
+    assert.equal(fake.savedNotes.length, 1);
+    assert.equal(res2.message.toolCalls?.[0].status, 'rejected');
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ResearchAgentService supports dedicated encrypted settings, /models discovery, connection test, and readonly mode', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-settings-'));
+  const fake = makeFakeLibrary();
+  const seenUrls: string[] = [];
+  const seenAuth: string[] = [];
+  let savedPrompt = '';
+
+  const service = new ResearchAgentService(dir, {
+    library: fake.port,
+    getAiCredentials: async () => ({ baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: '' }),
+    vault: {
+      available: async () => true,
+      encrypt: async value => Buffer.from('enc:' + value, 'utf8'),
+      decrypt: async bytes => Buffer.from(bytes).toString('utf8').replace(/^enc:/, ''),
+    },
+    emit: () => undefined,
+    fetchImpl: async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      seenUrls.push(url);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seenAuth.push(headers.Authorization ?? '');
+      if (url.endsWith('/models')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'gpt-4o', owned_by: 'openai' }, { id: 'deepseek-reasoner', owned_by: 'deepseek' }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: Array<{ role: string; content: string }>; tools?: Array<{ function: { name: string } }> };
+      if (body.messages?.[0]?.role === 'system') savedPrompt = body.messages[0].content;
+      if (body.tools) {
+        assert.ok(!body.tools.some(t => t.function.name === 'save_paper_note'));
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+
+  try {
+    const updated = await service.updateSettings({
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o',
+      apiKey: 'sk-dedicated-agent-key',
+      temperature: 0.1,
+      maxToolRounds: 4,
+      writePolicy: 'readonly',
+      researchProfile: '主攻页岩气压裂数值模拟，偏好精炼对比表格。',
+    });
+    assert.equal(updated.configured, true);
+    assert.equal(updated.apiKeySet, true);
+    assert.equal(updated.inheritedFromTranslation, false);
+    assert.equal(updated.writePolicy, 'readonly');
+    assert.equal(updated.maxToolRounds, 4);
+
+    const models = await service.fetchModels();
+    assert.deepEqual(models.map(m => m.id), ['deepseek-reasoner', 'gpt-4o']);
+    assert.equal(seenUrls[0], 'https://api.openai.com/v1/models');
+    assert.equal(seenAuth[0], 'Bearer sk-dedicated-agent-key');
+
+    const conn = await service.testConnection();
+    assert.equal(conn.ok, true);
+    assert.equal(conn.model, 'gpt-4o');
+
+    // Start a run in readonly mode and confirm researchProfile is injected & write tools omitted
+    await service.startRun({ scope: { kind: 'library' }, message: '只读总结' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.match(savedPrompt, /主攻页岩气压裂数值模拟/);
+    assert.match(savedPrompt, /纯只读模式/);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

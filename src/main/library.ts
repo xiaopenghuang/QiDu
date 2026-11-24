@@ -423,6 +423,18 @@ export class LibraryService {
       return { paperId: id(row.paper_id), page: integer(row.page, '文本页码', 1, TEXT_PAGE_LIMIT), snippet: (start ? '…' : '') + content.slice(start, end) + (end < content.length ? '…' : '') };
     });
   }
+  getIndexedPages(paperId: string, startPage: number, endPage: number): TextPage[] {
+    const p = this.paper(paperId);
+    const from = integer(startPage, '起始页码', 1, TEXT_PAGE_LIMIT);
+    const to = integer(endPage, '结束页码', from, TEXT_PAGE_LIMIT);
+    const rows = this.db.prepare(
+      'SELECT t.page, t.text FROM text_pages t JOIN text_indexes i ON i.paper_id = t.paper_id WHERE t.paper_id = ? AND i.sha256 = ? AND t.page BETWEEN ? AND ? ORDER BY t.page',
+    ).all(p.id, p.sha256, from, to);
+    return rows.map(row => ({
+      page: integer(row.page, '文本页码', 1, TEXT_PAGE_LIMIT),
+      text: text(row.text, '页面文本', TEXT_LENGTH_LIMIT),
+    }));
+  }
   importLegacyData(raw: unknown): LegacyImportReport {
     this.ensureOpen(); const legacy = parseLegacyData(raw);
     return this.transaction(() => {

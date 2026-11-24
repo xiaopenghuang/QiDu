@@ -38,6 +38,22 @@ const aiRequest: import('../src/shared/contracts').AiAssistantRequest = {
 const aiResult: import('../src/shared/contracts').AiAssistantResult = {
   kind: 'overview', answer: '要点 [p.1]', citedPages: [1], model: 'deepseek-chat', cached: false, durationMs: 220, pagesUsed: 1,
 };
+const agentSessionSummary: import('../src/shared/contracts').AgentSessionSummary = {
+  id: 'session-1', title: '科研对话', scope: { kind: 'library' }, createdAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-25T00:00:00.000Z', messageCount: 2,
+};
+const agentSessions = [agentSessionSummary];
+const agentSessionDetail: import('../src/shared/contracts').AgentSessionDetail = { ...agentSessionSummary, messages: [] };
+const agentSendReq: import('../src/shared/contracts').AgentSendRequest = { scope: { kind: 'library' }, message: '总结专题论文' };
+const agentSendRes = { runId: 'run-1', sessionId: 'session-1' };
+const agentDecision: import('../src/shared/contracts').AgentApprovalDecision = { runId: 'run-1', approvalId: 'app-1', approved: true };
+const agentSettingsObj: import('../src/shared/contracts').AgentSettings = {
+  baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', configured: true, apiKeySet: true,
+  inheritedFromTranslation: false, temperature: 0.2, maxToolRounds: 8, writePolicy: 'ask', researchProfile: '', secureStorageAvailable: true,
+};
+const agentSettingsPatch: import('../src/shared/contracts').AgentSettingsPatch = { model: 'deepseek-reasoner', temperature: 0.1 };
+const agentFetchInput: import('../src/shared/contracts').AgentFetchModelsInput = { baseUrl: 'https://api.deepseek.com/v1' };
+const agentModels: import('../src/shared/contracts').AgentModelOption[] = [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }];
+const agentTestRes: import('../src/shared/contracts').AgentConnectionTestResult = { ok: true, model: 'deepseek-chat', durationMs: 180, message: 'ok' };
 const ranking: JournalRankingResult = { state: 'not-queried', ranking: null, message: '未查询' };
 const search: AcademicSearchRequest = { engine: 'arxiv', query: 'attention' };
 const browserState: EmbeddedBrowserState = { open: false, engine: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, downloads: [] };
@@ -90,6 +106,12 @@ class FakeBridge implements QiduAPI {
   onJournalRankingUpdated(listener: (ranking: JournalRanking) => void): () => void {
     this.calls.push({ method: 'onJournalRankingUpdated', args: [listener] });
     this.rankingListener = listener; return this.unsubscribeRanking;
+  }
+  agentListener: ((event: import('../src/shared/contracts').AgentStreamEvent) => void) | null = null;
+  unsubscribeAgent = () => { this.agentListener = null; };
+  onAgentEvent(listener: (event: import('../src/shared/contracts').AgentStreamEvent) => void): () => void {
+    this.calls.push({ method: 'onAgentEvent', args: [listener] });
+    this.agentListener = listener; return this.unsubscribeAgent;
   }
   readonly calls: BridgeCall[] = [];
   failure: Error | null = null;
@@ -147,6 +169,16 @@ class FakeBridge implements QiduAPI {
   revealPaperPdf(paperId: string): Promise<void> { return this.result('revealPaperPdf', [paperId], undefined); }
   setWindowTheme(theme: 'light' | 'dark'): Promise<void> { return this.result('setWindowTheme', [theme], undefined); }
   aiAssistantQuery(request: import('../src/shared/contracts').AiAssistantRequest): Promise<import('../src/shared/contracts').AiAssistantResult> { return this.result('aiAssistantQuery', [request], aiResult); }
+  agentListSessions(): Promise<import('../src/shared/contracts').AgentSessionSummary[]> { return this.result('agentListSessions', [], agentSessions); }
+  agentGetSession(sessionId: string): Promise<import('../src/shared/contracts').AgentSessionDetail | null> { return this.result('agentGetSession', [sessionId], agentSessionDetail); }
+  agentDeleteSession(sessionId: string): Promise<void> { return this.result('agentDeleteSession', [sessionId], undefined); }
+  agentSendMessage(request: import('../src/shared/contracts').AgentSendRequest): Promise<{ runId: string; sessionId: string }> { return this.result('agentSendMessage', [request], agentSendRes); }
+  agentResolveApproval(decision: import('../src/shared/contracts').AgentApprovalDecision): Promise<void> { return this.result('agentResolveApproval', [decision], undefined); }
+  agentAbortRun(runId: string): Promise<void> { return this.result('agentAbortRun', [runId], undefined); }
+  agentSettings(): Promise<import('../src/shared/contracts').AgentSettings> { return this.result('agentSettings', [], agentSettingsObj); }
+  updateAgentSettings(patch: import('../src/shared/contracts').AgentSettingsPatch): Promise<import('../src/shared/contracts').AgentSettings> { return this.result('updateAgentSettings', [patch], agentSettingsObj); }
+  agentFetchModels(input?: import('../src/shared/contracts').AgentFetchModelsInput): Promise<import('../src/shared/contracts').AgentModelOption[]> { return this.result('agentFetchModels', input === undefined ? [] : [input], agentModels); }
+  agentTestConnection(input?: import('../src/shared/contracts').AgentFetchModelsInput): Promise<import('../src/shared/contracts').AgentConnectionTestResult> { return this.result('agentTestConnection', input === undefined ? [] : [input], agentTestRes); }
   lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
   lookupMetadataWithProvider(id: string, query?: import('../src/shared/contracts').MetadataQuery, options?: import('../src/shared/metadata-provider').MetadataProviderOptions): Promise<import('../src/shared/metadata-provider').MetadataProviderResult> { return this.result('lookupMetadataWithProvider', [id, query, options], providerLookup); }
   reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
@@ -232,6 +264,16 @@ const cases = {
   revealPaperPdf: { args: ['paper-1'], value: undefined, invoke: api => api.revealPaperPdf('paper-1') },
   setWindowTheme: { args: ['dark'], value: undefined, invoke: api => api.setWindowTheme('dark') },
   aiAssistantQuery: { args: [aiRequest], value: aiResult, invoke: api => api.aiAssistantQuery(aiRequest) },
+  agentListSessions: { args: [], value: agentSessions, invoke: api => api.agentListSessions() },
+  agentGetSession: { args: ['session-1'], value: agentSessionDetail, invoke: api => api.agentGetSession('session-1') },
+  agentDeleteSession: { args: ['session-1'], value: undefined, invoke: api => api.agentDeleteSession('session-1') },
+  agentSendMessage: { args: [agentSendReq], value: agentSendRes, invoke: api => api.agentSendMessage(agentSendReq) },
+  agentResolveApproval: { args: [agentDecision], value: undefined, invoke: api => api.agentResolveApproval(agentDecision) },
+  agentAbortRun: { args: ['run-1'], value: undefined, invoke: api => api.agentAbortRun('run-1') },
+  agentSettings: { args: [], value: agentSettingsObj, invoke: api => api.agentSettings() },
+  updateAgentSettings: { args: [agentSettingsPatch], value: agentSettingsObj, invoke: api => api.updateAgentSettings(agentSettingsPatch) },
+  agentFetchModels: { args: [agentFetchInput], value: agentModels, invoke: api => api.agentFetchModels(agentFetchInput) },
+  agentTestConnection: { args: [agentFetchInput], value: agentTestRes, invoke: api => api.agentTestConnection(agentFetchInput) },
   lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
   lookupMetadataWithProvider: { args: ['paper-1', lookupQuery, providerOptions], value: providerLookup, invoke: api => api.lookupMetadataWithProvider('paper-1', lookupQuery, providerOptions) },
   reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },
@@ -269,7 +311,7 @@ const cases = {
   },
   searchFullText: { args: ['中文 Evidence'], value: hits, invoke: api => api.searchFullText('中文 Evidence') },
   importLegacy: { args: [], value: legacyReport, invoke: api => api.importLegacy() },
-} satisfies Record<Exclude<keyof QiduAPI, 'onEmbeddedBrowserState' | 'onJournalRankingUpdated'>, ForwardingCase>;
+} satisfies Record<Exclude<keyof QiduAPI, 'onEmbeddedBrowserState' | 'onJournalRankingUpdated' | 'onAgentEvent'>, ForwardingCase>;
 
 function assertSingleCall(bridge: FakeBridge, method: string, expectedArgs: unknown[]): void {
   assert.equal(bridge.calls.length, 1);
@@ -316,7 +358,7 @@ test('desktop adapter exposes only the contract methods, not bridge instance det
   const bridge = new FakeBridge();
   const api = createDesktopAPI(bridge);
   assert.notStrictEqual(api, bridge);
-  assert.deepEqual(Object.keys(api).sort(), [...Object.keys(cases), 'onEmbeddedBrowserState', 'onJournalRankingUpdated'].sort());
+  assert.deepEqual(Object.keys(api).sort(), [...Object.keys(cases), 'onEmbeddedBrowserState', 'onJournalRankingUpdated', 'onAgentEvent'].sort());
 });
 
 test('desktop adapter forwards background journal updates and removes the listener', () => {

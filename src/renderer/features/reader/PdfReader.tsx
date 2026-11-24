@@ -1424,12 +1424,14 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         <div id={domId('reader-ai')} className="reader-side-scroll" hidden={rightPanel !== 'ai'}>
           {active && rightPanel === 'ai' && (
             <ReaderAiPanel
+              api={api}
               paper={paper}
               busy={mutationBusy}
               onRunAssistant={runPaperAiAssistant}
               onJumpToPage={targetPage => void goToPage(targetPage)}
               onCopyText={value => { copyTextToClipboard(value); showToast('已复制 AI 内容'); }}
               onSaveToNote={saveAiContentToNote}
+              onLibraryMutated={() => { void changedRef.current(); }}
               onOpenSettings={onOpenSettings}
             />
           )}

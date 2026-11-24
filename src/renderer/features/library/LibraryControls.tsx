@@ -17,6 +17,7 @@ export type LibraryIconName =
   | 'resize'
   | 'comment'
   | 'note'
+  | 'sparkles'
   | 'comfortable'
   | 'compact';
 
@@ -37,6 +38,7 @@ const paths: Record<LibraryIconName, ReactNode> = {
   resize: <path d="M5 5v14M19 5v14M9 12h6M11 10l-2 2 2 2M13 10l2 2-2 2" />,
   comment: <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9A1.5 1.5 0 0 1 18.5 16H10l-4.5 3.5V16H5.5A1.5 1.5 0 0 1 4 14.5z" />,
   note: <><path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z" /><path d="M15 3.5V8h4M8.5 12h7M8.5 16h5" /></>,
+  sparkles: <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3zM18.5 15l.8 2.2L21.5 18l-2.2.8-.8 2.2-.8-2.2L15.5 18l2.2-.8.8-2.2z" />,
   comfortable: <><rect x="4" y="4" width="16" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="16" height="6.5" rx="1.5" /></>,
   compact: <><path d="M4 6h16M4 10h16M4 14h16M4 18h16" /></>,
 };

@@ -57,6 +57,21 @@ const api: QiduAPI = {
   revealPaperPdf: paperId => ipcRenderer.invoke('qidu:revealPaperPdf', paperId),
   setWindowTheme: theme => ipcRenderer.invoke('qidu:setWindowTheme', theme),
   aiAssistantQuery: request => ipcRenderer.invoke('qidu:aiAssistantQuery', request),
+  agentListSessions: () => ipcRenderer.invoke('qidu:agentListSessions'),
+  agentGetSession: sessionId => ipcRenderer.invoke('qidu:agentGetSession', sessionId),
+  agentDeleteSession: sessionId => ipcRenderer.invoke('qidu:agentDeleteSession', sessionId),
+  agentSendMessage: request => ipcRenderer.invoke('qidu:agentSendMessage', request),
+  agentResolveApproval: decision => ipcRenderer.invoke('qidu:agentResolveApproval', decision),
+  agentAbortRun: runId => ipcRenderer.invoke('qidu:agentAbortRun', runId),
+  agentSettings: () => ipcRenderer.invoke('qidu:agentSettings'),
+  updateAgentSettings: patch => ipcRenderer.invoke('qidu:updateAgentSettings', patch),
+  agentFetchModels: input => ipcRenderer.invoke('qidu:agentFetchModels', input),
+  agentTestConnection: input => ipcRenderer.invoke('qidu:agentTestConnection', input),
+  onAgentEvent: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/contracts').AgentStreamEvent) => listener(event);
+    ipcRenderer.on('qidu:agentEvent', receive);
+    return () => { ipcRenderer.removeListener('qidu:agentEvent', receive); };
+  },
   lookupMetadata: (id, query) => ipcRenderer.invoke('qidu:lookupMetadata', id, query),
   lookupMetadataWithProvider: (id, query, options) => ipcRenderer.invoke('qidu:lookupMetadataWithProvider', id, query, options),
   reidentifyMetadata: id => ipcRenderer.invoke('qidu:reidentifyMetadata', id),

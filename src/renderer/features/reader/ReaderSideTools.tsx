@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AiAssistantKind, AiAssistantResult, Paper, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
+import type { AiAssistantKind, AiAssistantResult, Paper, QiduAPI, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
 import { TRANSLATION_PROVIDERS } from '../../../shared/translation';
+import { AgentChatView } from '../agent/AgentChatView';
+import { AgentSettingsDialog } from '../agent/AgentSettingsDialog';
 import { ReaderIcon } from './ReaderIcons';
 
 function cleanError(cause: unknown, fallback: string): string {
@@ -178,12 +180,14 @@ export function ReaderTranslationPanel({
 }
 
 interface ReaderAiPanelProps {
+  api: QiduAPI;
   paper: Paper;
   busy: boolean;
   onRunAssistant(kind: AiAssistantKind, question?: string, forceRefresh?: boolean): Promise<AiAssistantResult>;
   onJumpToPage(page: number): void;
   onCopyText(text: string): void;
   onSaveToNote(heading: string, content: string): void;
+  onLibraryMutated?(): void;
   onOpenSettings?(): void;
 }
 
@@ -193,12 +197,17 @@ const QUICK_QUESTIONS = [
   '论文提到了哪些局限性或未来研究方向？',
 ];
 
-export function ReaderAiPanel({ paper, busy, onRunAssistant, onJumpToPage, onCopyText, onSaveToNote, onOpenSettings }: ReaderAiPanelProps) {
+export function ReaderAiPanel({ api, paper, busy, onRunAssistant, onJumpToPage, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
+  const [mode, setMode] = useState<'agent' | 'quick'>('agent');
+  const [agentSessionId, setAgentSessionId] = useState<string | null>(null);
+  const [showAgentSettings, setShowAgentSettings] = useState(false);
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState<AiAssistantKind | null>(null);
   const [overview, setOverview] = useState<AiAssistantResult | null>(null);
   const [qaHistory, setQaHistory] = useState<Array<{ question: string; result: AiAssistantResult }>>([]);
   const [error, setError] = useState('');
+
+  useEffect(() => { setAgentSessionId(null); }, [paper.id]);
 
   const runOverview = async (forceRefresh = false) => {
     if (loading) return;
@@ -230,101 +239,131 @@ export function ReaderAiPanel({ paper, busy, onRunAssistant, onJumpToPage, onCop
 
   return (
     <div className="reader-side-ai" aria-label="AI 文献辅助">
-      <h3>AI 文献助手</h3>
-      <p className="reader-muted">
-        仅在你点击按钮时发送本篇本地提取的正文切片至已配置的 AI 接口（DeepSeek / OpenAI / 硅基流动 / 本机 Ollama），所有回答要求附带可跳转的原文页码出处。
-      </p>
-
-      <div className="reader-ai-actions-row">
-        <button type="button" className="reader-pop-primary" disabled={loading !== null} onClick={() => void runOverview(false)}>
-          <ReaderIcon name="sparkles" size={13} />
-          <span>{loading === 'overview' ? '正在提炼速览…' : overview ? '查看结构化速览' : '生成论文速览'}</span>
-        </button>
-        {overview && (
-          <button type="button" disabled={loading !== null} onClick={() => void runOverview(true)}>重新生成</button>
-        )}
-        {onOpenSettings && (
-          <button type="button" className="reader-pop-link" onClick={onOpenSettings}>AI 设置</button>
-        )}
+      <div className="reader-ai-top-row">
+        <div className="reader-ai-mode-switch" role="group" aria-label="AI 辅助模式">
+          <button type="button" className={mode === 'agent' ? 'is-active' : ''} aria-pressed={mode === 'agent'} onClick={() => setMode('agent')}>科研 Agent</button>
+          <button type="button" className={mode === 'quick' ? 'is-active' : ''} aria-pressed={mode === 'quick'} onClick={() => setMode('quick')}>快速速览</button>
+        </div>
+        <button type="button" className="reader-ai-settings-btn" title="配置科研 Agent 模型与参数" onClick={() => setShowAgentSettings(true)}>设置</button>
       </div>
 
-      {error && (
-        <div className="reader-side-error" role="alert">
-          <p>{error}</p>
-          {onOpenSettings && <button type="button" onClick={onOpenSettings}>去配置 AI / Ollama</button>}
-        </div>
-      )}
+      {mode === 'agent' ? (
+        <AgentChatView
+          api={api}
+          scope={{ kind: 'paper', paperId: paper.id }}
+          sessionId={agentSessionId}
+          compact
+          disabled={busy}
+          scopeLabel={(paper.bibliographicTitle || paper.title).slice(0, 22)}
+          onSessionResolved={setAgentSessionId}
+          onLibraryMutated={onLibraryMutated}
+          onOpenCitation={cite => {
+            if (cite.paperId === paper.id) onJumpToPage(cite.page);
+          }}
+          onCopyText={onCopyText}
+          onSaveToNote={onSaveToNote}
+          onOpenSettings={() => setShowAgentSettings(true)}
+        />
+      ) : (
+        <>
+          <h3>快速结构化速览</h3>
+          <p className="reader-muted">
+            一键发送本篇本地提取的正文切片至已配置的 AI 接口，结果按原文哈希缓存在本地 SQLite 中。
+          </p>
 
-      {overview && (
-        <article className="reader-ai-card" aria-label="论文结构化速览">
-          <div className="reader-side-result-meta">
-            <span>结构化速览 · {overview.model} · 参考 {overview.pagesUsed} 页{overview.cached ? ' · 本地缓存' : ''}</span>
+          <div className="reader-ai-actions-row">
+            <button type="button" className="reader-pop-primary" disabled={loading !== null} onClick={() => void runOverview(false)}>
+              <ReaderIcon name="sparkles" size={13} />
+              <span>{loading === 'overview' ? '正在提炼速览…' : overview ? '查看结构化速览' : '生成论文速览'}</span>
+            </button>
+            {overview && (
+              <button type="button" disabled={loading !== null} onClick={() => void runOverview(true)}>重新生成</button>
+            )}
+            {onOpenSettings && (
+              <button type="button" className="reader-pop-link" onClick={onOpenSettings}>AI 设置</button>
+            )}
           </div>
-          <div className="reader-side-result-text">{overview.answer}</div>
-          {overview.citedPages.length > 0 && (
-            <div className="reader-ai-citations" aria-label="溯源页码">
-              <span>出处页码：</span>
-              {overview.citedPages.map(p => (
-                <button key={p} type="button" className="reader-ai-page-chip" onClick={() => onJumpToPage(p)}>p.{p}</button>
-              ))}
+
+          {error && (
+            <div className="reader-side-error" role="alert">
+              <p>{error}</p>
+              {onOpenSettings && <button type="button" onClick={onOpenSettings}>去配置 AI / Ollama</button>}
             </div>
           )}
-          <div className="reader-side-result-actions">
-            <button type="button" onClick={() => onCopyText(overview.answer)}>复制速览</button>
-            <button type="button" disabled={busy} onClick={() => onSaveToNote('AI 结构化速览 · ' + paper.title, overview.answer)}>转存为论文笔记</button>
-          </div>
-        </article>
-      )}
 
-      <form className="reader-ai-qa-form" onSubmit={event => { event.preventDefault(); void askQuestion(question); }}>
-        <label htmlFor="reader-ai-question">基于本篇论文提问</label>
-        <textarea
-          id="reader-ai-question"
-          rows={2}
-          maxLength={800}
-          value={question}
-          disabled={loading !== null}
-          placeholder="例如：本文使用了什么数据集？与基线相比提升了多少？"
-          onChange={event => setQuestion(event.target.value)}
-          onKeyDown={event => {
-            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && question.trim()) {
-              event.preventDefault();
-              void askQuestion(question);
-            }
-          }}
-        />
-        <div className="reader-ai-quick-prompts">
-          {QUICK_QUESTIONS.map(prompt => (
-            <button key={prompt} type="button" disabled={loading !== null} onClick={() => void askQuestion(prompt)}>{prompt}</button>
-          ))}
-        </div>
-        <button type="submit" className="reader-pop-primary" disabled={loading !== null || !question.trim()}>
-          {loading === 'qa' ? '正在检索原文并回答…' : '提问（Ctrl+Enter）'}
-        </button>
-      </form>
-
-      {qaHistory.length > 0 && (
-        <div className="reader-ai-history">
-          {qaHistory.map((item, idx) => (
-            <article key={idx} className="reader-ai-card">
-              <strong className="reader-ai-q">Q: {item.question}</strong>
-              <div className="reader-side-result-text">{item.result.answer}</div>
-              {item.result.citedPages.length > 0 && (
-                <div className="reader-ai-citations">
-                  <span>出处：</span>
-                  {item.result.citedPages.map(p => (
+          {overview && (
+            <article className="reader-ai-card" aria-label="论文结构化速览">
+              <div className="reader-side-result-meta">
+                <span>结构化速览 · {overview.model} · 参考 {overview.pagesUsed} 页{overview.cached ? ' · 本地缓存' : ''}</span>
+              </div>
+              <div className="reader-side-result-text">{overview.answer}</div>
+              {overview.citedPages.length > 0 && (
+                <div className="reader-ai-citations" aria-label="溯源页码">
+                  <span>出处页码：</span>
+                  {overview.citedPages.map(p => (
                     <button key={p} type="button" className="reader-ai-page-chip" onClick={() => onJumpToPage(p)}>p.{p}</button>
                   ))}
                 </div>
               )}
               <div className="reader-side-result-actions">
-                <button type="button" onClick={() => onCopyText(item.result.answer)}>复制</button>
-                <button type="button" disabled={busy} onClick={() => onSaveToNote('AI 问答：' + item.question, item.result.answer)}>转存笔记</button>
+                <button type="button" onClick={() => onCopyText(overview.answer)}>复制速览</button>
+                <button type="button" disabled={busy} onClick={() => onSaveToNote('AI 结构化速览 · ' + paper.title, overview.answer)}>转存为论文笔记</button>
               </div>
             </article>
-          ))}
-        </div>
+          )}
+
+          <form className="reader-ai-qa-form" onSubmit={event => { event.preventDefault(); void askQuestion(question); }}>
+            <label htmlFor="reader-ai-question">单轮快速提问</label>
+            <textarea
+              id="reader-ai-question"
+              rows={2}
+              maxLength={800}
+              value={question}
+              disabled={loading !== null}
+              placeholder="例如：本文使用了什么数据集？与基线相比提升了多少？"
+              onChange={event => setQuestion(event.target.value)}
+              onKeyDown={event => {
+                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && question.trim()) {
+                  event.preventDefault();
+                  void askQuestion(question);
+                }
+              }}
+            />
+            <div className="reader-ai-quick-prompts">
+              {QUICK_QUESTIONS.map(prompt => (
+                <button key={prompt} type="button" disabled={loading !== null} onClick={() => void askQuestion(prompt)}>{prompt}</button>
+              ))}
+            </div>
+            <button type="submit" className="reader-pop-primary" disabled={loading !== null || !question.trim()}>
+              {loading === 'qa' ? '正在检索原文并回答…' : '提问（Ctrl+Enter）'}
+            </button>
+          </form>
+
+          {qaHistory.length > 0 && (
+            <div className="reader-ai-history">
+              {qaHistory.map((item, idx) => (
+                <article key={idx} className="reader-ai-card">
+                  <strong className="reader-ai-q">Q: {item.question}</strong>
+                  <div className="reader-side-result-text">{item.result.answer}</div>
+                  {item.result.citedPages.length > 0 && (
+                    <div className="reader-ai-citations">
+                      <span>出处：</span>
+                      {item.result.citedPages.map(p => (
+                        <button key={p} type="button" className="reader-ai-page-chip" onClick={() => onJumpToPage(p)}>p.{p}</button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="reader-side-result-actions">
+                    <button type="button" onClick={() => onCopyText(item.result.answer)}>复制</button>
+                    <button type="button" disabled={busy} onClick={() => onSaveToNote('AI 问答：' + item.question, item.result.answer)}>转存笔记</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
       )}
+      <AgentSettingsDialog api={api} open={showAgentSettings} onClose={() => setShowAgentSettings(false)} />
     </div>
   );
 }

@@ -2169,8 +2169,15 @@
 
 .qidu-reader .reader-side-translate,
 .qidu-reader .reader-side-ai {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+  min-height: 100%;
+}
+
+.qidu-reader .reader-side-ai > .agent-chat {
+  flex: 1;
+  min-height: 360px;
 }
 
 .qidu-reader .reader-side-translate h3,

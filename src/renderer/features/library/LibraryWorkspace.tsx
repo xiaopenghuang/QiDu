@@ -15,6 +15,7 @@ import { loadLibraryDensity, loadLibrarySort, paperReadingProgress, saveLibraryD
 import { annotationStyle } from '../reader/annotation-edit';
 import { ANNOTATION_STYLE_LABELS, formatQuickBibtex, loadAppTheme, loadSavedReaderTabs, resolveEffectiveAppTheme, saveAppTheme, type AppThemeMode } from '../reader/reader-preferences';
 import { AcademicSearchScene } from './AcademicSearchScene';
+import { ResearchAgentScene } from '../agent/ResearchAgentScene';
 import { PublicationBadge } from '../research/PublicationInfo';
 import { JournalRankingsProvider, PaperRankingTags } from '../research/JournalRankingTags';
 import { ConfirmProvider, useConfirm } from './ConfirmDialog';
@@ -22,6 +23,7 @@ import { ResizeHandle, usePanelWidth, useWindowWidth } from './ResizablePanel';
 import { attachExternalDropGuard, finalImportProgress, importCollectionId, importDropBlockReason, importReportSummary, isExternalFileDrag, partitionDroppedPdfs, startImportFeedbackAutoClose, startImportProgressPolling } from './import-ui';
 import { canFocus, createFocusHandoff, nextCardTarget, nextTabIndex, selectionCheckState, tabStops, type FocusHandoff } from './library-a11y';
 import qiduIconUrl from '../../assets/qidu-icon.png';
+import qiduAgentIconUrl from '../../assets/qidu-agent-icon.png';
 import './library-workspace.css';
 const EMPTY: LibrarySnapshot = { papers: [], collections: [], notes: [], annotations: [], topicNotes: [], trash: [], textIndexes: [] };
 const statusNames = { unread: '未读', reading: '在读', read: '已读' };
@@ -47,7 +49,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   const [readerBusy, setReaderBusy] = useState(false);
   const readerBusyRef = useRef(false);
   const onReaderBusyChange = useCallback((value: boolean) => { readerBusyRef.current = value; setReaderBusy(value); }, []);
-  const [scene, setScene] = useState<'library' | 'academic'>('library');
+  const [scene, setScene] = useState<'library' | 'academic' | 'agent'>('library');
   const sceneRef = useRef(scene); sceneRef.current = scene;
   const academicQueryNonce = useRef(0);
   const [academicQuery, setAcademicQuery] = useState<{ text: string; nonce: number } | undefined>();
@@ -268,7 +270,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   useEffect(() => { setSelection(current => pruneSelection(current, JSON.parse(visibleKey) as string[])); setMenu(null); }, [filter, query, tag, visibleKey]);
   const topicMatches = snapshot.topicNotes.filter(note => (!collection || note.collectionId === collection.id) && matches(note.title + ' ' + note.text));
   const title = inTrash ? '回收站' : filter === 'all' ? '全部文献' : filter === 'starred' ? '我的收藏' : collection ? collection.name : statusNames[filter as keyof typeof statusNames] ?? '研究专题';
-  const changeScene = (next: 'library' | 'academic') => {
+  const changeScene = (next: 'library' | 'academic' | 'agent') => {
     const state = editorState.current;
     if (next === scene || busyRef.current || readingRef.current || state.metadataSaving || state.notesSaving || state.topicSaving) return;
     cancelRowClick(); setMenu(null); setShowNewCollection(false); setExternalDropHint(''); setDropError(''); setDropCollection(null);
@@ -658,14 +660,17 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       <div className="app-titlebar" aria-hidden="true">
         <span className="app-titlebar-brand"><img className="app-titlebar-icon" src={qiduIconUrl} alt="" width={18} height={18} /><span>栖读</span></span>
         <span className="app-titlebar-sep">/</span>
-        <span className="app-titlebar-context">{scene === 'academic' ? '学术搜索' : title}</span>
+        <span className="app-titlebar-context">{scene === 'academic' ? '学术搜索' : scene === 'agent' ? '科研助手' : title}</span>
       </div>
       <div className="workbench">
       <div className={'navigation-shell' + (navCollapsed ? ' is-collapsed' : '')} style={{ width: navCollapsed ? 28 : navigation.width }} inert={overlayDetails}>
         {navCollapsed && <button type="button" className="panel-toggle collapsed-nav-toggle" aria-label="展开侧边栏" title="展开侧边栏" onClick={() => collapseNavigation(false)}>›</button>}
         <aside id="library-navigation" className="sidebar" hidden={navCollapsed} aria-label="主导航">
           <div className="import-area sidebar-top-actions"><Button className="primary import-button" onClick={importFiles} disabled={locked || reading || scene !== 'library'}><Icon name="plus" />导入 PDF</Button><button type="button" className="panel-toggle" aria-label="收起侧边栏" title="收起侧边栏" onClick={() => collapseNavigation(true)}>‹</button></div>
-          <nav className="primary-nav" aria-label="研究工作区"><button type="button" className={'nav-item academic-search-entry' + (scene === 'academic' ? ' active' : '')} aria-current={scene === 'academic' ? 'page' : undefined} aria-controls="academic-search-scene" disabled={reading || locked} onClick={() => changeScene('academic')}><Icon name="search" /><span>学术搜索</span></button></nav>
+          <nav className="primary-nav" aria-label="研究工作区">
+            <button type="button" className={'nav-item academic-search-entry' + (scene === 'academic' ? ' active' : '')} aria-current={scene === 'academic' ? 'page' : undefined} aria-controls="academic-search-scene" disabled={reading || locked} onClick={() => changeScene('academic')}><Icon name="search" /><span>学术搜索</span></button>
+            <button type="button" className={'nav-item academic-search-entry' + (scene === 'agent' ? ' active' : '')} aria-current={scene === 'agent' ? 'page' : undefined} aria-controls="research-agent-scene" disabled={reading || locked} onClick={() => changeScene('agent')}><img className="agent-nav-logo" src={qiduAgentIconUrl} alt="" width={16} height={16} /><span>科研助手</span></button>
+          </nav>
           <nav className="library-nav" aria-label="文献库">
             {([['all', '全部文献', 'library'], ['starred', '我的收藏', 'star'], ['unread', '未读', 'unread'], ['reading', '在读', 'reading'], ['read', '已读', 'read'], ['trash', '回收站', 'trash']] as const satisfies readonly [string, string, LibraryIconName][]).map(([key, label, icon]) => <button type="button" key={key} disabled={reading || locked} aria-current={scene === 'library' && filter === key ? 'page' : undefined} className={'nav-item ' + (scene === 'library' && filter === key ? 'active' : '')} onClick={() => changeFilter(key)}><Icon name={icon} /><span>{label}</span><small>{key === 'trash' ? snapshot.trash.length : snapshot.papers.filter(p => key === 'all' || (key === 'starred' ? p.starred : p.status === key)).length}</small></button>)}
           </nav>
@@ -685,6 +690,15 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       </div>
       <div className="workspace">
         <AcademicSearchScene api={api} active={scene === 'academic' && !reading} disabled={locked || reading} browserVisible={!showSettings && !renaming && !menu && !citationExport} papers={snapshot.papers} libraryEpoch={libraryEpoch} externalQuery={academicQuery} canApply={canApplySearchResult} onMutation={mutateFromSearch} onReturn={() => changeScene('library')} />
+        <ResearchAgentScene
+          api={api}
+          active={scene === 'agent' && !reading}
+          disabled={locked || reading}
+          papers={snapshot.papers}
+          collections={snapshot.collections}
+          onRefreshLibrary={refresh}
+          onOpenPaperPage={(paperId, page) => { void choose(paperId, true, undefined, { page }); }}
+        />
         <div className="library-workspace-view" hidden={scene !== 'library'} inert={scene !== 'library'}>
           <header className="workspace-header" inert={overlayDetails} aria-label="文献库工具栏"><label className="search-box"><Icon name="search" /><input ref={searchInputRef} disabled={locked || reading} type="search" aria-label="检索文献、笔记和批注" placeholder="搜索文献、作者、标签或批注" value={query} onChange={e => setQuery(e.target.value)} />{!query && <kbd className="search-shortcut" aria-hidden="true">Ctrl+K</kbd>}</label><div className="workspace-tools">{readerCount > 0 ? <button type="button" className="reader-resume" disabled={locked} onClick={async event => { const origin = event.currentTarget; if (busyRef.current || readerBusyRef.current || !await canDiscard()) return; readerReturnTarget.current = origin; resetEditors(); setReading(true); }}>继续阅读 · {readerCount}</button> : restorableTabIds.length > 0 && <button type="button" className="reader-restore-tabs" disabled={locked} title="恢复上次关闭前打开的阅读标签" onClick={event => void restoreLastSession(event.currentTarget)}>恢复上次阅读（{restorableTabIds.length}）</button>}{!showDetails && (paper || trashEntry) && <button type="button" className="detail-reopen" disabled={locked} onClick={() => openDetails()}>展开信息 ‹</button>}{!inTrash && <button ref={fullTextTrigger} type="button" aria-expanded={showFullText} aria-controls="library-fulltext" disabled={locked} onClick={() => showFullText ? closeFullText() : setShowFullText(true)}>全文检索</button>}</div></header>
           {(error || notice || (busy && !indexing && !importing)) && <div inert={overlayDetails} className={'feedback ' + (error ? 'error' : '')} role={error ? 'alert' : 'status'}>{error || notice || '正在处理…'}<Button className="text-button" onClick={() => { const focus = createFocusHandoff(document.activeElement instanceof HTMLElement ? document.activeElement : null); setError(''); setNotice(''); focus.complete(() => listPanel.current ?? fullTextTrigger.current ?? newCollectionTrigger.current); }}>关闭提示</Button></div>}

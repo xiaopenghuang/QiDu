@@ -9,6 +9,9 @@ import { FileOperationGate, ImportBatchRunner } from './import-batch';
 import { ResearchService } from './research';
 import { TranslationService } from './translation';
 import { runGroundedAiAssistant } from './ai-assistant';
+import { ResearchAgentService } from './agent/harness';
+import { adaptLibraryForAgent } from './agent/tools';
+import type { AgentApprovalDecision, AgentFetchModelsInput, AgentSendRequest, AgentSettingsPatch } from '../shared/contracts';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
@@ -37,6 +40,7 @@ const fileOperations = new FileOperationGate();
 let importBatch: ImportBatchRunner;
 let research: ResearchService;
 let translation: TranslationService;
+let researchAgent: ResearchAgentService;
 let academicSearch: AcademicSearchService;
 let searchWorkflow: AcademicSearchWorkflow;
 function resolveSearchResult(value: unknown, expected: unknown): AcademicSearchResult {
@@ -200,6 +204,16 @@ function registerIPC() {
     setCache: (key, value) => translation.setAssistantCache(key, value),
     fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
   }));
+  handle('agentListSessions', () => researchAgent.listSessions());
+  handle('agentGetSession', sessionId => researchAgent.getSession(id(sessionId)));
+  handle('agentDeleteSession', sessionId => researchAgent.deleteSession(id(sessionId)));
+  handle('agentSendMessage', request => researchAgent.startRun(object(request) as unknown as AgentSendRequest));
+  handle('agentResolveApproval', decision => researchAgent.resolveApproval(object(decision) as unknown as AgentApprovalDecision));
+  handle('agentAbortRun', runId => researchAgent.abortRun(id(runId)));
+  handle('agentSettings', () => researchAgent.getSettings());
+  handle('updateAgentSettings', patch => researchAgent.updateSettings(object(patch) as unknown as AgentSettingsPatch));
+  handle('agentFetchModels', input => researchAgent.fetchModels(input === undefined ? undefined : object(input) as unknown as AgentFetchModelsInput));
+  handle('agentTestConnection', input => researchAgent.testConnection(input === undefined ? undefined : object(input) as unknown as AgentFetchModelsInput));
   handle('importPdfs', value => fileOperation(async () => {
     const options = importOptions(value);
     const result = await dialog.showOpenDialog(window!, { title: '导入 PDF 文献', filters: [{ name: 'PDF 文献', extensions: ['pdf'] }], properties: ['openFile', 'multiSelections'] });
@@ -381,6 +395,13 @@ else {
         // Use Electron Chromium's net.fetch so Windows system proxy / PAC / VPN work automatically.
         fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
       });
+      researchAgent = new ResearchAgentService(app.getPath('userData'), {
+        library: adaptLibraryForAgent(library),
+        getAiCredentials: () => translation.getAiCredentialsForAssistant(),
+        vault,
+        emit: event => { if (window && !window.isDestroyed()) window.webContents.send('qidu:agentEvent', event); },
+        fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
+      });
       metadataQueue = new AutomaticMetadataQueue({
         paper: paperId => library.snapshot().papers.find(paper => paper.id === paperId),
         extract: paper => extractPdfMetadata(new Uint8Array(library.readPdf(paper.id)), paper.filename),
@@ -404,5 +425,5 @@ else {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0 && library) createWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   // before-quit can still be cancelled by a dirty renderer's beforeunload handler.
-  app.on('will-quit', () => { metadataQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); translation?.close(); library?.close(); });
+  app.on('will-quit', () => { metadataQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); researchAgent?.close(); translation?.close(); library?.close(); });
 }
