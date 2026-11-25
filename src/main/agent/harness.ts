@@ -4,28 +4,43 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AGENT_SKILLS,
+  estimateAgentTokens,
   extractAgentCitations,
+  formatTokenCount,
   type AgentApiProtocol,
   type AgentApprovalDecision,
   type AgentChatMessage,
+  type AgentCompactResult,
   type AgentConnectionTestResult,
+  type AgentContextUsage,
+  type AgentCustomSkill,
+  type AgentCustomSkillInput,
   type AgentFetchModelsInput,
+  type AgentMemoryCategory,
+  type AgentMemoryEntry,
+  type AgentMemoryInput,
+  type AgentMentionRef,
   type AgentModelOption,
   type AgentReasoningEffort,
   type AgentScope,
   type AgentSendRequest,
+  type AgentSessionCompaction,
   type AgentSessionDetail,
   type AgentSessionSummary,
   type AgentSettings,
   type AgentSettingsPatch,
-  type AgentSkillId,
   type AgentStreamEvent,
   type AgentToolStep,
   type AgentWritePolicy,
 } from '../../shared/agent';
 import type { TranslationVault } from '../translation';
 import { validateAiBaseUrl, type ProviderCredentials } from '../translation-providers';
-import { AGENT_TOOL_DEFINITIONS, prepareAgentToolCall, type AgentLibraryPort } from './tools';
+import {
+  AGENT_TOOL_DEFINITIONS,
+  prepareAgentToolCall,
+  type AgentLibraryPort,
+  type AgentOnlineSearchPort,
+} from './tools';
 import type { extractPdfPagesRange } from './pdf-pages';
 import {
   buildConnectionTestRequest,
@@ -40,15 +55,62 @@ import {
 } from './protocols';
 
 const LOCAL_HTTP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
-const WRITE_TOOL_NAMES = new Set(['save_paper_note', 'save_topic_note', 'update_paper_organization']);
+const WRITE_TOOL_NAMES = new Set(['save_paper_note', 'save_topic_note', 'update_paper_organization', 'save_research_memory', 'save_online_reference']);
+const ONLINE_TOOL_NAMES = new Set(['search_online_literature', 'save_online_reference']);
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/v1';
 const DEFAULT_MODEL = 'deepseek-chat';
 const DEFAULT_TEMPERATURE = 0.2;
 const DEFAULT_MAX_TOOL_ROUNDS = 8;
+const DEFAULT_CONTEXT_WINDOW_TOKENS = 128000;
+const MIN_CONTEXT_WINDOW_TOKENS = 8000;
+const MAX_CONTEXT_WINDOW_TOKENS = 1000000;
+const DEFAULT_AUTO_COMPACT_THRESHOLD = 0.75;
+const KEEP_RECENT_MESSAGES = 4;
 const MAX_REJECTIONS_PER_RUN = 2;
 const REQUEST_TIMEOUT_MS = 60000;
 const MODELS_TIMEOUT_MS = 15000;
-const HISTORY_WINDOW = 16;
+const MAX_HISTORY_MESSAGES_HARD_CAP = 60;
+
+function normalizeContextWindowTokens(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_CONTEXT_WINDOW_TOKENS;
+  return Math.max(MIN_CONTEXT_WINDOW_TOKENS, Math.min(MAX_CONTEXT_WINDOW_TOKENS, Math.round(n)));
+}
+
+function normalizeAutoCompactThreshold(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_AUTO_COMPACT_THRESHOLD;
+  if (n <= 0) return 0;
+  return Math.max(0.5, Math.min(0.95, Math.round(n * 100) / 100));
+}
+
+function foldOlderToolOutputs(messages: LlmMessage[], maxContextTokens: number): void {
+  const toolIndices: number[] = [];
+  let totalTokens = 0;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === 'tool') toolIndices.push(i);
+    if (typeof m.content === 'string') totalTokens += estimateAgentTokens(m.content);
+  }
+  const pressureHigh = totalTokens > maxContextTokens * 0.6;
+  if (toolIndices.length <= 2 && !pressureHigh) return;
+
+  const keepLastCount = pressureHigh ? 1 : 2;
+  const foldableIndices = toolIndices.slice(0, Math.max(0, toolIndices.length - keepLastCount));
+  for (const idx of foldableIndices) {
+    const msg = messages[idx];
+    if (msg.role !== 'tool' || typeof msg.content !== 'string') continue;
+    if (msg.content.startsWith('[已折叠早期工具输出')) continue;
+    if (msg.content.length <= 900) continue;
+    const head = msg.content.slice(0, 420).trim();
+    const tail = msg.content.slice(-180).trim();
+    messages[idx] = {
+      role: 'tool',
+      tool_call_id: msg.tool_call_id,
+      content: `[已折叠早期工具输出 · 原长 ${msg.content.length} 字，如需重查可再调用对应工具]\n${head}\n…\n${tail}`,
+    };
+  }
+}
 
 interface ActiveRun {
   controller: AbortController;
@@ -58,6 +120,7 @@ interface ActiveRun {
 
 export interface ResearchAgentDeps {
   library: AgentLibraryPort;
+  onlineSearch?: AgentOnlineSearchPort;
   getAiCredentials(): Promise<ProviderCredentials>;
   vault?: TranslationVault;
   emit(event: AgentStreamEvent): void;
@@ -77,9 +140,17 @@ function validateScope(raw: unknown): AgentScope {
   return { kind: 'library' };
 }
 
-function validateSkillId(raw: unknown): AgentSkillId | undefined {
+function validateSkillId(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
-  return AGENT_SKILLS.some(skill => skill.id === raw) ? (raw as AgentSkillId) : undefined;
+  const clean = raw.trim();
+  return /^[a-zA-Z0-9-]{1,100}$/.test(clean) ? clean : undefined;
+}
+
+function normalizeMemoryCategory(raw: unknown): AgentMemoryCategory {
+  if (raw === 'profile' || raw === 'finding' || raw === 'preference' || raw === 'terminology') {
+    return raw;
+  }
+  return 'finding';
 }
 
 function safeJsonParse(raw: string): unknown {
@@ -148,7 +219,169 @@ export class ResearchAgentService {
         key TEXT PRIMARY KEY,
         value BLOB NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS agent_memories (
+        id TEXT PRIMARY KEY,
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 1,
+        source TEXT NOT NULL DEFAULT 'user',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS idx_agent_memories_pinned ON agent_memories(pinned DESC, updated_at DESC);
+      CREATE TABLE IF NOT EXISTS agent_skills (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        description TEXT NOT NULL,
+        short_prompt TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS agent_session_compactions (
+        session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE,
+        summary TEXT NOT NULL,
+        compacted_through_seq INTEGER NOT NULL,
+        compacted_count INTEGER NOT NULL,
+        model TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      ) STRICT;
     `);
+  }
+
+  listMemories(): AgentMemoryEntry[] {
+    const rows = this.db.prepare(`
+      SELECT id, category, title, content, pinned, source, created_at, updated_at
+      FROM agent_memories
+      ORDER BY pinned DESC, updated_at DESC
+      LIMIT 120
+    `).all();
+    return rows.map(row => ({
+      id: String(row.id),
+      category: normalizeMemoryCategory(row.category),
+      title: String(row.title),
+      content: String(row.content),
+      pinned: Number(row.pinned) === 1,
+      source: row.source === 'agent' ? 'agent' : 'user',
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    }));
+  }
+
+  saveMemory(raw: AgentMemoryInput, source: 'user' | 'agent' = 'user'): AgentMemoryEntry {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('记忆参数无效');
+    const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 80) : '';
+    const content = typeof raw.content === 'string' ? raw.content.trim().slice(0, 2000) : '';
+    if (!title) throw new Error('记忆标题不能为空');
+    if (!content) throw new Error('记忆内容不能为空');
+    const category = normalizeMemoryCategory(raw.category);
+    const pinned = raw.pinned !== false ? 1 : 0;
+    const now = new Date().toISOString();
+    const existingId = typeof raw.id === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(raw.id) ? raw.id : '';
+    const existing = existingId
+      ? this.db.prepare('SELECT id, source, created_at FROM agent_memories WHERE id = ?').get(existingId)
+      : undefined;
+    if (existing) {
+      this.db.prepare('UPDATE agent_memories SET category = ?, title = ?, content = ?, pinned = ?, updated_at = ? WHERE id = ?')
+        .run(category, title, content, pinned, now, existingId);
+      return {
+        id: existingId,
+        category,
+        title,
+        content,
+        pinned: pinned === 1,
+        source: existing.source === 'agent' ? 'agent' : 'user',
+        createdAt: String(existing.created_at),
+        updatedAt: now,
+      };
+    }
+    const id = randomUUID();
+    this.db.prepare(`
+      INSERT INTO agent_memories (id, category, title, content, pinned, source, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, category, title, content, pinned, source, now, now);
+    return { id, category, title, content, pinned: pinned === 1, source, createdAt: now, updatedAt: now };
+  }
+
+  deleteMemory(memoryId: string): void {
+    if (typeof memoryId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(memoryId)) return;
+    this.db.prepare('DELETE FROM agent_memories WHERE id = ?').run(memoryId);
+  }
+
+  listCustomSkills(): AgentCustomSkill[] {
+    const rows = this.db.prepare(`
+      SELECT id, label, description, short_prompt, instructions, enabled, created_at, updated_at
+      FROM agent_skills
+      ORDER BY updated_at DESC
+      LIMIT 40
+    `).all();
+    return rows.map(row => ({
+      id: String(row.id),
+      label: String(row.label),
+      description: String(row.description),
+      shortPrompt: String(row.short_prompt),
+      instructions: String(row.instructions),
+      enabled: Number(row.enabled) === 1,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    }));
+  }
+
+  saveCustomSkill(raw: AgentCustomSkillInput): AgentCustomSkill {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('技能参数无效');
+    const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 32) : '';
+    const description = typeof raw.description === 'string' ? raw.description.trim().slice(0, 140) : '';
+    const shortPrompt = typeof raw.shortPrompt === 'string' ? raw.shortPrompt.trim().slice(0, 1200) : '';
+    const instructions = typeof raw.instructions === 'string' ? raw.instructions.trim().slice(0, 3000) : '';
+    if (!label) throw new Error('技能名称不能为空');
+    if (!instructions) throw new Error('技能工作流指令不能为空');
+    const enabled = raw.enabled !== false ? 1 : 0;
+    const now = new Date().toISOString();
+    const existingId = typeof raw.id === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(raw.id) ? raw.id : '';
+    const existing = existingId
+      ? this.db.prepare('SELECT id, created_at FROM agent_skills WHERE id = ?').get(existingId)
+      : undefined;
+    const effectiveShortPrompt = shortPrompt || `请按「${label}」科研工作流处理当前任务。`;
+    const effectiveDesc = description || effectiveShortPrompt.slice(0, 60);
+    if (existing) {
+      this.db.prepare(`
+        UPDATE agent_skills
+        SET label = ?, description = ?, short_prompt = ?, instructions = ?, enabled = ?, updated_at = ?
+        WHERE id = ?
+      `).run(label, effectiveDesc, effectiveShortPrompt, instructions, enabled, now, existingId);
+      return {
+        id: existingId,
+        label,
+        description: effectiveDesc,
+        shortPrompt: effectiveShortPrompt,
+        instructions,
+        enabled: enabled === 1,
+        createdAt: String(existing.created_at),
+        updatedAt: now,
+      };
+    }
+    const id = 'skill-' + randomUUID().slice(0, 12);
+    this.db.prepare(`
+      INSERT INTO agent_skills (id, label, description, short_prompt, instructions, enabled, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, label, effectiveDesc, effectiveShortPrompt, instructions, enabled, now, now);
+    return {
+      id,
+      label,
+      description: effectiveDesc,
+      shortPrompt: effectiveShortPrompt,
+      instructions,
+      enabled: enabled === 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  deleteCustomSkill(skillId: string): void {
+    if (typeof skillId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(skillId)) return;
+    this.db.prepare('DELETE FROM agent_skills WHERE id = ?').run(skillId);
   }
 
   private readSetting(key: string): string | null {
@@ -180,11 +413,32 @@ export class ResearchAgentService {
     return this.readSetting('dedicated') === '1' || this.hasStoredSecretKey() || this.readSetting('baseUrl') !== null;
   }
 
+  private readContextPolicy(): {
+    contextWindowTokens: number;
+    autoCompactThreshold: number;
+    writePolicy: AgentWritePolicy;
+    allowOnlineSearch: boolean;
+    researchProfile: string;
+  } {
+    const windowRaw = this.readSetting('contextWindowTokens');
+    const contextWindowTokens = windowRaw !== null ? normalizeContextWindowTokens(windowRaw) : DEFAULT_CONTEXT_WINDOW_TOKENS;
+    const thresholdRaw = this.readSetting('autoCompactThreshold');
+    const autoCompactThreshold = thresholdRaw !== null ? normalizeAutoCompactThreshold(thresholdRaw) : DEFAULT_AUTO_COMPACT_THRESHOLD;
+    const policyRaw = this.readSetting('writePolicy');
+    const writePolicy: AgentWritePolicy = policyRaw === 'readonly' ? 'readonly' : 'ask';
+    const allowOnlineSearch = this.readSetting('allowOnlineSearch') !== '0';
+    const researchProfile = this.readSetting('researchProfile') ?? '';
+    return { contextWindowTokens, autoCompactThreshold, writePolicy, allowOnlineSearch, researchProfile };
+  }
+
   private async resolveRuntimeConfig(): Promise<{
     baseUrl: string;
     protocol: AgentApiProtocol;
     model: string;
     reasoningEffort: AgentReasoningEffort;
+    allowOnlineSearch: boolean;
+    contextWindowTokens: number;
+    autoCompactThreshold: number;
     apiKey: string;
     inheritedFromTranslation: boolean;
     temperature: number;
@@ -196,9 +450,7 @@ export class ResearchAgentService {
     const temperature = Number.isFinite(tempRaw) ? Math.max(0, Math.min(1, Math.round(tempRaw * 100) / 100)) : DEFAULT_TEMPERATURE;
     const roundsRaw = Number(this.readSetting('maxToolRounds'));
     const maxToolRounds = Number.isInteger(roundsRaw) && roundsRaw >= 1 && roundsRaw <= 16 ? roundsRaw : DEFAULT_MAX_TOOL_ROUNDS;
-    const policyRaw = this.readSetting('writePolicy');
-    const writePolicy: AgentWritePolicy = policyRaw === 'readonly' ? 'readonly' : 'ask';
-    const researchProfile = this.readSetting('researchProfile') ?? '';
+    const { contextWindowTokens, autoCompactThreshold, writePolicy, allowOnlineSearch, researchProfile } = this.readContextPolicy();
     const protocol = normalizeAgentProtocol(this.readSetting('protocol'));
     const reasoningEffort = normalizeReasoningEffort(this.readSetting('reasoningEffort'));
 
@@ -206,7 +458,7 @@ export class ResearchAgentService {
       const baseUrl = validateAiBaseUrl(this.readSetting('baseUrl') || DEFAULT_BASE_URL);
       const model = this.readSetting('model') || DEFAULT_MODEL;
       const apiKey = await this.readSecretKey();
-      return { baseUrl, protocol, model, reasoningEffort, apiKey, inheritedFromTranslation: false, temperature, maxToolRounds, writePolicy, researchProfile };
+      return { baseUrl, protocol, model, reasoningEffort, allowOnlineSearch, contextWindowTokens, autoCompactThreshold, apiKey, inheritedFromTranslation: false, temperature, maxToolRounds, writePolicy, researchProfile };
     }
 
     const fallback = await this.deps.getAiCredentials();
@@ -215,7 +467,7 @@ export class ResearchAgentService {
     const apiKey = fallback.apiKey?.trim() ?? '';
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     const inherited = Boolean(apiKey || (fallback.baseUrl && isLocal));
-    return { baseUrl, protocol, model, reasoningEffort, apiKey, inheritedFromTranslation: inherited, temperature, maxToolRounds, writePolicy, researchProfile };
+    return { baseUrl, protocol, model, reasoningEffort, allowOnlineSearch, contextWindowTokens, autoCompactThreshold, apiKey, inheritedFromTranslation: inherited, temperature, maxToolRounds, writePolicy, researchProfile };
   }
 
   private readAvailableModels(activeModel: string): string[] {
@@ -236,6 +488,9 @@ export class ResearchAgentService {
       model: resolved.model,
       availableModels,
       reasoningEffort: resolved.reasoningEffort,
+      allowOnlineSearch: resolved.allowOnlineSearch,
+      contextWindowTokens: resolved.contextWindowTokens,
+      autoCompactThreshold: resolved.autoCompactThreshold,
       configured: Boolean(resolved.apiKey || isLocal),
       apiKeySet: Boolean(resolved.apiKey),
       inheritedFromTranslation: resolved.inheritedFromTranslation,
@@ -268,6 +523,15 @@ export class ResearchAgentService {
         throw new Error('不支持的思考强度等级');
       }
       this.writeSetting('reasoningEffort', rawPatch.reasoningEffort);
+    }
+    if (typeof rawPatch.allowOnlineSearch === 'boolean') {
+      this.writeSetting('allowOnlineSearch', rawPatch.allowOnlineSearch ? '1' : '0');
+    }
+    if (typeof rawPatch.contextWindowTokens === 'number' && Number.isFinite(rawPatch.contextWindowTokens)) {
+      this.writeSetting('contextWindowTokens', String(normalizeContextWindowTokens(rawPatch.contextWindowTokens)));
+    }
+    if (typeof rawPatch.autoCompactThreshold === 'number' && Number.isFinite(rawPatch.autoCompactThreshold)) {
+      this.writeSetting('autoCompactThreshold', String(normalizeAutoCompactThreshold(rawPatch.autoCompactThreshold)));
     }
     let nextActiveModel: string | null = null;
     if (typeof rawPatch.model === 'string') {
@@ -467,22 +731,209 @@ export class ResearchAgentService {
     }));
   }
 
+  private readSessionCompaction(sessionId: string): AgentSessionCompaction | null {
+    const row = this.db.prepare(
+      'SELECT summary, compacted_through_seq, compacted_count, model, updated_at FROM agent_session_compactions WHERE session_id = ?',
+    ).get(sessionId);
+    if (!row) return null;
+    const summary = String(row.summary ?? '').trim();
+    if (!summary) return null;
+    return {
+      summary,
+      compactedThroughSeq: Number(row.compacted_through_seq) || 0,
+      compactedMessageCount: Number(row.compacted_count) || 0,
+      updatedAt: String(row.updated_at ?? ''),
+      ...(row.model ? { model: String(row.model) } : {}),
+    };
+  }
+
+  private computeSessionContextUsage(
+    scope: AgentScope,
+    messages: readonly AgentChatMessage[],
+    compaction: AgentSessionCompaction | null,
+    skillId?: string,
+  ): AgentContextUsage {
+    const policy = this.readContextPolicy();
+    const systemPrompt = this.buildSystemPrompt(
+      scope,
+      skillId,
+      policy.researchProfile,
+      policy.writePolicy,
+      policy.allowOnlineSearch,
+    );
+    const systemTokens = estimateAgentTokens(systemPrompt) + 380; // reserve modest overhead for tool schemas
+    const summaryTokens = compaction?.summary ? estimateAgentTokens(compaction.summary) + 40 : 0;
+    const compactedThroughSeq = compaction?.compactedThroughSeq ?? 0;
+
+    let historyTokens = 0;
+    let activeMessagesCount = 0;
+    let compactedMessagesCount = 0;
+    for (const msg of messages) {
+      const seq = msg.seq ?? 0;
+      if (compactedThroughSeq > 0 && seq > 0 && seq <= compactedThroughSeq) {
+        compactedMessagesCount++;
+      } else {
+        activeMessagesCount++;
+        historyTokens += estimateAgentTokens(msg.content.slice(0, 12000)) + 16;
+      }
+    }
+    const estimatedTokens = systemTokens + summaryTokens + historyTokens;
+    const maxTokens = policy.contextWindowTokens;
+    const ratio = maxTokens > 0 ? Math.round((estimatedTokens / maxTokens) * 1000) / 1000 : 0;
+
+    return {
+      estimatedTokens,
+      maxTokens,
+      ratio,
+      systemTokens,
+      summaryTokens,
+      historyTokens,
+      activeMessagesCount,
+      compactedMessagesCount,
+      totalMessagesCount: messages.length,
+      autoCompactThreshold: policy.autoCompactThreshold,
+    };
+  }
+
   getSession(sessionId: string): AgentSessionDetail | null {
     if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(sessionId)) return null;
     const row = this.db.prepare('SELECT id, title, scope_json, created_at, updated_at FROM agent_sessions WHERE id = ?').get(sessionId);
     if (!row) return null;
-    const msgRows = this.db.prepare('SELECT payload FROM agent_messages WHERE session_id = ? ORDER BY seq ASC').all(sessionId);
-    const messages = msgRows
-      .map(r => safeJsonParse(String(r.payload)) as AgentChatMessage)
-      .filter(m => m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant'));
+    const msgRows = this.db.prepare('SELECT seq, payload FROM agent_messages WHERE session_id = ? ORDER BY seq ASC').all(sessionId);
+    const messages: AgentChatMessage[] = [];
+    for (const r of msgRows) {
+      const parsed = safeJsonParse(String(r.payload)) as AgentChatMessage | null;
+      if (!parsed || typeof parsed.id !== 'string' || (parsed.role !== 'user' && parsed.role !== 'assistant')) continue;
+      messages.push({ ...parsed, seq: Number(r.seq) });
+    }
+    const scope = validateScope(safeJsonParse(String(row.scope_json)));
+    const compaction = this.readSessionCompaction(sessionId);
+    const contextUsage = this.computeSessionContextUsage(scope, messages, compaction);
     return {
       id: String(row.id),
       title: String(row.title),
-      scope: validateScope(safeJsonParse(String(row.scope_json))),
+      scope,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
       messageCount: messages.length,
       messages,
+      compaction,
+      contextUsage,
+    };
+  }
+
+  async compactSession(sessionId: string, opts?: { runState?: ActiveRun }): Promise<AgentCompactResult> {
+    if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(sessionId)) {
+      throw new Error('会话 ID 无效');
+    }
+    const session = this.getSession(sessionId);
+    if (!session) throw new Error('目标会话不存在');
+
+    const prevCompaction = session.compaction ?? null;
+    const prevThroughSeq = prevCompaction?.compactedThroughSeq ?? 0;
+    const beforeUsage = session.contextUsage ?? this.computeSessionContextUsage(session.scope, session.messages, prevCompaction);
+
+    const activeMessages = session.messages.filter(m => (m.seq ?? 0) > prevThroughSeq);
+    if (activeMessages.length <= KEEP_RECENT_MESSAGES + 1) {
+      return {
+        sessionId,
+        compacted: false,
+        message: `当前活跃对话仅 ${activeMessages.length} 条（至少保留最近 ${KEEP_RECENT_MESSAGES} 条完整原文），暂无需压缩`,
+        compaction: prevCompaction,
+        contextUsage: beforeUsage,
+      };
+    }
+
+    const runtime = await this.resolveRuntimeConfig();
+    const isLocal = LOCAL_HTTP_HOSTS.has(new URL(runtime.baseUrl).hostname.toLowerCase());
+    if (!runtime.apiKey && !isLocal) {
+      throw new Error('尚未配置科研 Agent 模型密钥，无法调用模型压缩上下文');
+    }
+
+    const toFold = activeMessages.slice(0, activeMessages.length - KEEP_RECENT_MESSAGES);
+    const newThroughSeq = toFold[toFold.length - 1]?.seq ?? prevThroughSeq;
+    const totalCompactedCount = session.messages.filter(m => (m.seq ?? 0) <= newThroughSeq).length;
+
+    const transcriptParts: string[] = [];
+    let budgetChars = 36000;
+    if (prevCompaction?.summary) {
+      const prevBlock = `【此前已压缩摘要】\n${prevCompaction.summary.slice(0, 8000)}`;
+      transcriptParts.push(prevBlock);
+      budgetChars -= prevBlock.length;
+    }
+    for (const msg of toFold) {
+      const roleLabel = msg.role === 'user' ? '研究者' : '科研助手';
+      const body = msg.content.slice(0, 4500);
+      const piece = `[#${msg.seq ?? '?'} ${roleLabel}]\n${body}`;
+      if (piece.length > budgetChars && transcriptParts.length > 0) break;
+      transcriptParts.push(piece);
+      budgetChars -= piece.length;
+    }
+
+    const compactMessages: LlmMessage[] = [
+      {
+        role: 'system',
+        content: [
+          '你是科研对话上下文压缩器。请将历史科研对话提炼为结构化、高保真的中文研究摘要，供后续多轮科研分析无缝接续。',
+          '必须严格保留：',
+          '1) 当前研究目标、限定范围与已确定的关键约束；',
+          '2) 已查证过的论文（尽量保留 paperId 与题名）及所有重要的 [p.X] / [paper:<id>|p.X] 原文页码出处；',
+          '3) 核心实验指标、基线对比结论、公式/方法要点与审稿质疑；',
+          '4) 已落库的笔记/记忆操作结果，以及尚未完成或待继续追问的问题。',
+          '输出控制在 600–1400 字以内，条理清晰、禁止编造原文未出现的数据。',
+        ].join('\n'),
+      },
+      {
+        role: 'user',
+        content: `请压缩以下早期科研对话内容：\n\n${transcriptParts.join('\n\n---\n\n')}`,
+      },
+    ];
+
+    const runState: ActiveRun = opts?.runState ?? { controller: new AbortController(), aborted: false, pendingApproval: null };
+    const turn = await this.callModelStreaming(
+      runtime.baseUrl,
+      runtime.protocol,
+      runtime.model,
+      'low',
+      runtime.apiKey,
+      0.1,
+      compactMessages,
+      runState,
+      () => undefined,
+      () => undefined,
+      null,
+    );
+
+    const summary = turn.text.trim().slice(0, 6000);
+    if (!summary) throw new Error('模型未返回有效的压缩摘要');
+
+    const now = new Date().toISOString();
+    this.db.prepare(`
+      INSERT INTO agent_session_compactions (session_id, summary, compacted_through_seq, compacted_count, model, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        summary = excluded.summary,
+        compacted_through_seq = excluded.compacted_through_seq,
+        compacted_count = excluded.compacted_count,
+        model = excluded.model,
+        updated_at = excluded.updated_at
+    `).run(sessionId, summary, newThroughSeq, totalCompactedCount, runtime.model, now);
+
+    const compaction: AgentSessionCompaction = {
+      summary,
+      compactedThroughSeq: newThroughSeq,
+      compactedMessageCount: totalCompactedCount,
+      updatedAt: now,
+      model: runtime.model,
+    };
+    const afterUsage = this.computeSessionContextUsage(session.scope, session.messages, compaction);
+    const savedTokens = Math.max(0, beforeUsage.estimatedTokens - afterUsage.estimatedTokens);
+    return {
+      sessionId,
+      compacted: true,
+      message: `已压缩 ${toFold.length} 条早期消息（累计折叠 ${totalCompactedCount} 条），释放约 ${formatTokenCount(savedTokens)} tokens`,
+      compaction,
+      contextUsage: afterUsage,
     };
   }
 
@@ -518,9 +969,13 @@ export class ResearchAgentService {
     if (!messageText) throw new Error('请输入你想让科研助手执行的任务或问题');
     const scope = validateScope(rawRequest.scope);
     const skillId = validateSkillId(rawRequest.skillId);
+    const mentions = this.validateMentions(rawRequest.mentions);
 
     const runtime = await this.resolveRuntimeConfig();
-    const { baseUrl, protocol, model, reasoningEffort, apiKey, temperature, maxToolRounds, writePolicy, researchProfile } = runtime;
+    const {
+      baseUrl, protocol, model, reasoningEffort, allowOnlineSearch,
+      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds, writePolicy, researchProfile,
+    } = runtime;
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     if (!apiKey && !isLocal) {
       throw new Error('尚未配置科研 Agent 模型密钥，请点击右上角「Agent 设置」配置接口与密钥');
@@ -548,6 +1003,7 @@ export class ResearchAgentService {
       content: messageText,
       createdAt: now,
       ...(skillId ? { skillId } : {}),
+      ...(mentions.length > 0 ? { mentions } : {}),
     };
     this.appendMessage(sessionId, userMessage);
 
@@ -558,19 +1014,118 @@ export class ResearchAgentService {
     this.deps.emit({ type: 'run_started', runId, sessionId, model, userMessage });
 
     // Execute loop asynchronously so invoke returns { runId, sessionId } immediately while events stream.
-    void this.executeLoop(runId, sessionId, scope, skillId, { baseUrl, protocol, model, reasoningEffort, apiKey, temperature, maxToolRounds, writePolicy, researchProfile }, runState);
+    void this.executeLoop(runId, sessionId, scope, skillId, mentions, {
+      baseUrl, protocol, model, reasoningEffort, allowOnlineSearch,
+      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds, writePolicy, researchProfile,
+    }, runState);
     return { runId, sessionId };
+  }
+
+  private validateMentions(raw: unknown): AgentMentionRef[] {
+    if (!Array.isArray(raw) || raw.length === 0) return [];
+    const snap = this.deps.library.snapshot();
+    const papersById = new Map(snap.papers.map(p => [p.id, p]));
+    const colsById = new Map(snap.collections.map(c => [c.id, c]));
+    const out: AgentMentionRef[] = [];
+    const seen = new Set<string>();
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as { kind?: unknown; id?: unknown };
+      if (typeof obj.id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(obj.id)) continue;
+      if (obj.kind === 'paper') {
+        const paper = papersById.get(obj.id);
+        if (!paper) continue;
+        const key = `paper:${paper.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ kind: 'paper', id: paper.id, label: (paper.bibliographicTitle?.trim() || paper.title).slice(0, 120) });
+      } else if (obj.kind === 'collection') {
+        const col = colsById.get(obj.id);
+        if (!col) continue;
+        const key = `collection:${col.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ kind: 'collection', id: col.id, label: col.name.slice(0, 80) });
+      }
+      if (out.length >= 12) break;
+    }
+    return out;
   }
 
   private appendMessage(sessionId: string, message: AgentChatMessage): void {
     const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM agent_messages WHERE session_id = ?').get(sessionId);
     const nextSeq = (Number(seqRow?.max_seq) || 0) + 1;
+    message.seq = nextSeq;
     this.db.prepare('INSERT INTO agent_messages (id, session_id, seq, payload, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(message.id, sessionId, nextSeq, JSON.stringify(message), message.createdAt);
     this.db.prepare('UPDATE agent_sessions SET updated_at = ? WHERE id = ?').run(message.createdAt, sessionId);
   }
 
-  private buildSystemPrompt(scope: AgentScope, skillId: AgentSkillId | undefined, researchProfile: string, writePolicy: AgentWritePolicy): string {
+  private resolveSkillInstructions(skillId: string | undefined): { label: string; instructions: string } | null {
+    if (!skillId) return null;
+    const builtIn = AGENT_SKILLS.find(s => s.id === skillId);
+    if (builtIn) return { label: builtIn.label, instructions: builtIn.instructions };
+    const custom = this.listCustomSkills().find(s => s.id === skillId && s.enabled);
+    if (custom) return { label: custom.label, instructions: custom.instructions };
+    return null;
+  }
+
+  private buildPinnedMemoriesBlock(): string {
+    const all = this.listMemories();
+    if (!all.length) return '';
+    const pinned = all.filter(m => m.pinned);
+    const archivedCount = all.length - pinned.length;
+    const catNames: Record<AgentMemoryCategory, string> = {
+      profile: '研究背景',
+      finding: '课题结论',
+      preference: '写作偏好',
+      terminology: '术语约定',
+    };
+    const lines: string[] = [];
+    let budget = 2400;
+    for (const mem of pinned.slice(0, 12)) {
+      const entry = `- [${catNames[mem.category]}] ${mem.title}：${mem.content}`;
+      if (entry.length > budget) break;
+      lines.push(entry);
+      budget -= entry.length;
+    }
+    if (!lines.length && archivedCount === 0) return '';
+    const suffix = archivedCount > 0
+      ? `\n（另有 ${archivedCount} 条归档记忆可按需调用 search_research_memory 检索）`
+      : '';
+    return `\n\n【长期科研记忆（用户核准沉淀）】\n${lines.join('\n')}${suffix}`;
+  }
+
+  private buildMentionsBlock(mentions: readonly AgentMentionRef[] | undefined): string {
+    if (!mentions || mentions.length === 0) return '';
+    const snap = this.deps.library.snapshot();
+    const lines: string[] = [];
+    for (const m of mentions) {
+      if (m.kind === 'paper') {
+        const p = snap.papers.find(item => item.id === m.id);
+        if (!p) continue;
+        const title = p.bibliographicTitle?.trim() || p.title;
+        lines.push(`- [论文] paperId=${p.id} | 《${title}》 | 作者：${p.authors || '未知'} | 年份：${p.year ?? '未知'} | 页数：${p.pageCount || '未知'}`);
+      } else {
+        const col = snap.collections.find(c => c.id === m.id);
+        if (!col) continue;
+        const members = snap.papers.filter(p => p.collectionId === col.id);
+        const preview = members.slice(0, 8).map(p => `${p.id}(《${(p.bibliographicTitle?.trim() || p.title).slice(0, 32)}》)`).join('、');
+        lines.push(`- [专题] collectionId=${col.id} | 「${col.name}」（共 ${members.length} 篇${preview ? `：${preview}` : ''}）`);
+      }
+    }
+    if (lines.length === 0) return '';
+    return `\n\n【本轮 @ 明确指定的对比/研读对象】\n用户在提问中明确 @ 指定了以下对象，请优先围绕这些文献直接调用 read_paper_pages(paperId=...)、read_paper_notes_and_annotations 或 search_fulltext 进行横向对比或精读查证，每条结论务必附 [paper:<paperId>|p.页码]：\n${lines.join('\n')}`;
+  }
+
+  private buildSystemPrompt(
+    scope: AgentScope,
+    skillId: string | undefined,
+    researchProfile: string,
+    writePolicy: AgentWritePolicy,
+    allowOnlineSearch: boolean,
+    mentions?: readonly AgentMentionRef[],
+  ): string {
     const snap = this.deps.library.snapshot();
     let scopeContext = `当前工作范围：全部本地文献库（共 ${snap.papers.length} 篇论文，${snap.collections.length} 个研究专题）。`;
     if (scope.kind === 'paper') {
@@ -590,12 +1145,18 @@ export class ResearchAgentService {
     const profileBlock = researchProfile.trim()
       ? `\n\n【研究者画像与偏好】\n${researchProfile.trim()}`
       : '';
-    const skillBlock = skillId
-      ? `\n\n【已启用科研技能：${AGENT_SKILLS.find(s => s.id === skillId)?.label ?? skillId}】\n${AGENT_SKILLS.find(s => s.id === skillId)?.instructions ?? ''}`
+    const memoryBlock = this.buildPinnedMemoriesBlock();
+    const mentionsBlock = this.buildMentionsBlock(mentions);
+    const resolvedSkill = this.resolveSkillInstructions(skillId);
+    const skillBlock = resolvedSkill
+      ? `\n\n【已启用科研技能：${resolvedSkill.label}】\n${resolvedSkill.instructions}`
       : '';
     const writeRule = writePolicy === 'readonly'
       ? '3. 当前为【纯只读模式】：禁止调用任何写入工具，仅以高质量 Markdown 文本呈现结果。'
-      : '3. 写入操作最小化且尊重审批：save_paper_note、save_topic_note、update_paper_organization 会弹窗请用户批准；仅在用户明确要求保存/整理，或完成高质量综述后合理提议时调用。若用户拒绝某次写入，不要反复重试，直接给出文字结果即可。';
+      : '3. 写入操作最小化且尊重审批：save_paper_note、save_topic_note、update_paper_organization、save_research_memory、save_online_reference 均会弹窗请用户批准；仅在用户明确要求或完成高价值分析后合理提议调用。若用户拒绝，不要重复重试。';
+    const onlineRule = allowOnlineSearch && this.deps.onlineSearch
+      ? '5. 本地优先，联网补缺：优先查证用户本地 PDF 文献库；仅当本地覆盖不足或用户要求拓展相关文献时调用 search_online_literature（OpenAlex/Crossref），严禁编造 DOI 或联网结果。'
+      : '5. 当前为【纯离线检索模式】：严禁假装联网，仅基于本地 PDF 文献库与长期记忆作答。';
 
     return [
       '你是「栖读（Qidu）」内置的本地专属科研智能体（Research Agent）。',
@@ -606,19 +1167,24 @@ export class ResearchAgentService {
       '2. 原文出处溯源：回答中凡是涉及具体论文的论断、数字或方法细节，必须标注出处：聚焦单篇时用 [p.页码]（例如 [p.3]），涉及多篇或跨库检索时用 [paper:<paperId>|p.页码]（例如 [paper:abc-123|p.4]）。严禁编造页码或未在原文中出现的指标。',
       writeRule,
       '4. 语言清晰严谨：默认用简体中文作答，保留关键英文学术术语与符号，善用分点与 Markdown 表格。',
-    ].join('\n') + profileBlock + skillBlock;
+      onlineRule,
+    ].join('\n') + profileBlock + memoryBlock + mentionsBlock + skillBlock;
   }
 
   private async executeLoop(
     runId: string,
     sessionId: string,
     scope: AgentScope,
-    skillId: AgentSkillId | undefined,
+    skillId: string | undefined,
+    mentions: readonly AgentMentionRef[],
     cfg: {
       baseUrl: string;
       protocol: AgentApiProtocol;
       model: string;
       reasoningEffort: AgentReasoningEffort;
+      allowOnlineSearch: boolean;
+      contextWindowTokens: number;
+      autoCompactThreshold: number;
       apiKey: string;
       temperature: number;
       maxToolRounds: number;
@@ -627,7 +1193,10 @@ export class ResearchAgentService {
     },
     runState: ActiveRun,
   ): Promise<void> {
-    const { baseUrl, protocol, model, reasoningEffort, apiKey, temperature, maxToolRounds, writePolicy, researchProfile } = cfg;
+    const {
+      baseUrl, protocol, model, reasoningEffort, allowOnlineSearch,
+      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds, writePolicy, researchProfile,
+    } = cfg;
     const toolSteps: AgentToolStep[] = [];
     let accumulatedText = '';
     let accumulatedReasoning = '';
@@ -635,23 +1204,85 @@ export class ResearchAgentService {
     let rejectionCount = 0;
 
     try {
-      const session = this.getSession(sessionId);
-      const historyMessages = (session?.messages ?? []).slice(-HISTORY_WINDOW);
+      let session = this.getSession(sessionId);
+      let compaction = session?.compaction ?? null;
+      const initialUsage = session
+        ? this.computeSessionContextUsage(scope, session.messages, compaction, skillId)
+        : null;
+
+      // Auto-compact older turns when estimated usage reaches the configured threshold
+      if (
+        session
+        && initialUsage
+        && autoCompactThreshold > 0
+        && initialUsage.ratio >= autoCompactThreshold
+        && initialUsage.activeMessagesCount > KEEP_RECENT_MESSAGES + 1
+      ) {
+        try {
+          const compacted = await this.compactSession(sessionId, { runState });
+          if (compacted.compacted && compacted.compaction) {
+            compaction = compacted.compaction;
+            session = this.getSession(sessionId);
+            this.deps.emit({
+              type: 'context_compacted',
+              runId,
+              sessionId,
+              compaction: compacted.compaction,
+              contextUsage: compacted.contextUsage,
+            });
+          }
+        } catch {
+          // Graceful fallback: never block the user's request if auto-compaction fails
+        }
+      }
+
+      if (runState.aborted) {
+        this.deps.emit({ type: 'run_error', runId, sessionId, error: '已停止生成', aborted: true });
+        return;
+      }
+
+      const systemPrompt = this.buildSystemPrompt(scope, skillId, researchProfile, writePolicy, allowOnlineSearch, mentions);
+      const summaryBlock = compaction?.summary
+        ? `【早期对话压缩摘要（已折叠前 ${compaction.compactedMessageCount} 条消息；如需细节可重新查证原文）】\n${compaction.summary}`
+        : '';
+      const systemTokens = estimateAgentTokens(systemPrompt) + estimateAgentTokens(summaryBlock) + 420;
+      const historyTokenBudget = Math.max(3000, Math.floor(contextWindowTokens * 0.72) - systemTokens);
+
+      const compactedThroughSeq = compaction?.compactedThroughSeq ?? 0;
+      const candidateMessages = (session?.messages ?? [])
+        .filter(m => compactedThroughSeq === 0 || (m.seq ?? 0) > compactedThroughSeq)
+        .slice(-MAX_HISTORY_MESSAGES_HARD_CAP);
+
+      const selectedHistory: AgentChatMessage[] = [];
+      let usedHistoryTokens = 0;
+      for (let idx = candidateMessages.length - 1; idx >= 0; idx--) {
+        const msg = candidateMessages[idx];
+        const msgTokens = estimateAgentTokens(msg.content.slice(0, 12000)) + 20;
+        if (selectedHistory.length > 0 && usedHistoryTokens + msgTokens > historyTokenBudget) {
+          break;
+        }
+        selectedHistory.unshift(msg);
+        usedHistoryTokens += msgTokens;
+      }
+
       const llmMessages: LlmMessage[] = [
-        { role: 'system', content: this.buildSystemPrompt(scope, skillId, researchProfile, writePolicy) },
-        ...historyMessages.map<LlmMessage>(m => (
+        { role: 'system', content: summaryBlock ? `${systemPrompt}\n\n${summaryBlock}` : systemPrompt },
+        ...selectedHistory.map<LlmMessage>(m => (
           m.role === 'user'
             ? { role: 'user', content: m.content.slice(0, 12000) }
             : { role: 'assistant', content: m.content.slice(0, 12000) }
         )),
       ];
 
-      const activeTools = (writePolicy === 'readonly'
-        ? AGENT_TOOL_DEFINITIONS.filter(t => !WRITE_TOOL_NAMES.has(t.function.name))
-        : AGENT_TOOL_DEFINITIONS) as unknown as readonly LlmToolDefinition[];
+      const activeTools = AGENT_TOOL_DEFINITIONS.filter(t => {
+        if (writePolicy === 'readonly' && WRITE_TOOL_NAMES.has(t.function.name)) return false;
+        if ((!allowOnlineSearch || !this.deps.onlineSearch) && ONLINE_TOOL_NAMES.has(t.function.name)) return false;
+        return true;
+      }) as unknown as readonly LlmToolDefinition[];
 
       for (let round = 0; round < maxToolRounds; round++) {
         if (runState.aborted) break;
+        if (round > 0) foldOlderToolOutputs(llmMessages, contextWindowTokens);
 
         const turn = await this.callModelStreaming(baseUrl, protocol, model, reasoningEffort, apiKey, temperature, llmMessages, runState, delta => {
           accumulatedText += delta;
@@ -687,6 +1318,12 @@ export class ResearchAgentService {
           const parsedArgs = safeJsonParse(call.arguments);
           const prepared = prepareAgentToolCall(call.name, parsedArgs, {
             library: this.deps.library,
+            memory: {
+              list: () => this.listMemories(),
+              save: (input, src) => this.saveMemory(input, src),
+            },
+            onlineSearch: this.deps.onlineSearch,
+            allowOnlineSearch,
             extractPdfRange: this.deps.extractPdfRange,
           });
 
@@ -813,7 +1450,15 @@ export class ResearchAgentService {
         ...(citations.length ? { citations } : {}),
       };
       this.appendMessage(sessionId, assistantMessage);
-      this.deps.emit({ type: 'run_finished', runId, sessionId, message: assistantMessage, mutatedLibrary });
+      const updatedSession = this.getSession(sessionId);
+      this.deps.emit({
+        type: 'run_finished',
+        runId,
+        sessionId,
+        message: assistantMessage,
+        mutatedLibrary,
+        ...(updatedSession?.contextUsage ? { contextUsage: updatedSession.contextUsage } : {}),
+      });
     } catch (cause) {
       if (runState.aborted) {
         this.deps.emit({ type: 'run_error', runId, sessionId, error: '已停止生成', aborted: true });

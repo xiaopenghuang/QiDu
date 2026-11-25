@@ -163,13 +163,13 @@ export function buildCyclingPlaceholders(
   const active = papers;
   const lines: string[] = [];
   if (collections[0]) {
-    lines.push(`对比「${collections[0].name}」专题的方法与指标，或输入 / 选技能…`);
+    lines.push(`对比「${collections[0].name}」专题的方法与指标，键入 @ 可指定多篇论文…`);
   }
   if (active[0]) {
-    lines.push(`深挖《${shortTitle(active[0], 20)}》的方法与局限，或输入 / 选技能…`);
+    lines.push(`深挖《${shortTitle(active[0], 20)}》的方法与局限，键入 @ 对比论文、/ 选技能…`);
   }
   lines.push(
-    '问文献、对指标、写综述，或键入 / 唤出技能…',
+    '键入 @ 指定多篇论文对比，键入 / 唤出科研技能或 /compact 压缩上下文…',
     '让 Agent 跨文献查证原文页码，再决定是否落库笔记…',
   );
   return lines;

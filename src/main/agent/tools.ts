@@ -1,4 +1,14 @@
-import type { AgentToolPermission, LibrarySnapshot, Paper, TextPage, TextSearchHit } from '../../shared/contracts';
+import type { AcademicSearchPage, AcademicSearchSource } from '../../shared/academic-search';
+import type {
+  AgentMemoryCategory,
+  AgentMemoryEntry,
+  AgentMemoryInput,
+  AgentToolPermission,
+  LibrarySnapshot,
+  Paper,
+  TextPage,
+  TextSearchHit,
+} from '../../shared/contracts';
 import type { LibraryService } from '../library';
 import { extractPdfPagesRange } from './pdf-pages';
 
@@ -12,8 +22,21 @@ export interface AgentLibraryPort {
   updatePaper(paperId: string, patch: { tags?: string[]; collectionId?: string | null; status?: Paper['status'] }): void;
 }
 
+export interface AgentMemoryPort {
+  list(): AgentMemoryEntry[];
+  save(input: AgentMemoryInput, source: 'user' | 'agent'): AgentMemoryEntry;
+}
+
+export interface AgentOnlineSearchPort {
+  search(query: string, source: AcademicSearchSource): Promise<AcademicSearchPage>;
+  saveReference(resultId: string, retrievedAt: string): { id: string; title: string };
+}
+
 export interface AgentToolContext {
   library: AgentLibraryPort;
+  memory?: AgentMemoryPort;
+  onlineSearch?: AgentOnlineSearchPort;
+  allowOnlineSearch?: boolean;
   extractPdfRange?: typeof extractPdfPagesRange;
 }
 
@@ -172,6 +195,69 @@ export const AGENT_TOOL_DEFINITIONS: readonly OpenAiToolDefinition[] = [
           status: { type: 'string', enum: ['unread', 'reading', 'read'], description: '可选阅读状态' },
         },
         required: ['paperId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_research_memory',
+      description: '检索用户已保存的长期科研记忆（研究背景、课题核证结论、写作偏好、术语约定），避免遗忘跨会话沉淀的知识。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '可选关键词，留空则返回全部记忆条目的摘要' },
+          category: { type: 'string', enum: ['profile', 'finding', 'preference', 'terminology'], description: '可选分类筛选' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_research_memory',
+      description: '【写入操作·需用户批准】将值得跨会话长期沉淀的课题结论、研究方向、写作偏好或术语约定写入本地记忆库。',
+      parameters: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', enum: ['profile', 'finding', 'preference', 'terminology'], description: '记忆分类' },
+          title: { type: 'string', description: '简短记忆标题（不超过 60 字）' },
+          content: { type: 'string', description: '精炼可复用的记忆内容（建议附关键依据或指标）' },
+          pinned: { type: 'boolean', description: '是否置顶为常驻核心记忆（默认 true）' },
+        },
+        required: ['category', 'title', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_online_literature',
+      description: '联网检索 OpenAlex 或 Crossref 学术文献库，返回真实带 DOI 的题名、作者、年份、期刊与摘要片段，用于补充本地文献库未涵盖的相关研究。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '中英文学术检索关键词' },
+          source: { type: 'string', enum: ['openalex', 'crossref'], description: '数据源（默认 openalex，支持摘要筛选）' },
+          limit: { type: 'integer', description: '返回条数上限（1-10，默认 6）' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_online_reference',
+      description: '【写入操作·需用户批准】将 search_online_literature 查到的指定在线文献书目保存到栖读本地「已保存书目」库中。',
+      parameters: {
+        type: 'object',
+        properties: {
+          resultId: { type: 'string', description: 'search_online_literature 返回的 resultId' },
+          retrievedAt: { type: 'string', description: '对应的 retrievedAt 时间戳' },
+          title: { type: 'string', description: '文献题名（用于在审批卡片中清晰展示）' },
+        },
+        required: ['resultId', 'retrievedAt'],
       },
     },
   },
@@ -469,6 +555,146 @@ export function prepareAgentToolCall(
           return {
             output: JSON.stringify({ updated: true, paperId, patch }),
             summary: `已更新《${targetTitle.slice(0, 24)}》归类信息`,
+            mutatedLibrary: true,
+          };
+        },
+      };
+    }
+
+    case 'search_research_memory': {
+      const query = asString(args.query, 200).toLowerCase();
+      const catRaw = asString(args.category, 30);
+      const category = catRaw === 'profile' || catRaw === 'finding' || catRaw === 'preference' || catRaw === 'terminology' ? catRaw : undefined;
+      return {
+        name: toolName,
+        label: '检索科研长期记忆',
+        permission: 'read',
+        argsSummary: query ? `检索“${query}”` : category ? `分类：${category}` : '列出全部长期记忆',
+        async execute() {
+          if (!ctx.memory) return { output: '长期记忆库尚未启用。', summary: '无记忆' };
+          const all = ctx.memory.list();
+          const matched = all.filter(item => {
+            if (category && item.category !== category) return false;
+            if (!query) return true;
+            const hay = `${item.title} ${item.content}`.toLowerCase();
+            return query.split(/\s+/).every(token => hay.includes(token));
+          });
+          return {
+            output: truncateOutput(JSON.stringify({
+              total: matched.length,
+              memories: matched.slice(0, 20).map(m => ({
+                id: m.id,
+                category: m.category,
+                title: m.title,
+                content: m.content,
+                pinned: m.pinned,
+                updatedAt: m.updatedAt,
+              })),
+            }, null, 2)),
+            summary: `命中 ${matched.length} 条长期记忆`,
+          };
+        },
+      };
+    }
+
+    case 'save_research_memory': {
+      const catRaw = asString(args.category, 30);
+      const category: AgentMemoryCategory =
+        catRaw === 'profile' || catRaw === 'finding' || catRaw === 'preference' || catRaw === 'terminology'
+          ? catRaw
+          : 'finding';
+      const title = asString(args.title, 80);
+      const content = asString(args.content, 2000);
+      const pinned = args.pinned !== false;
+      const catNames: Record<AgentMemoryCategory, string> = {
+        profile: '研究背景',
+        finding: '课题结论',
+        preference: '写作偏好',
+        terminology: '术语约定',
+      };
+      return {
+        name: toolName,
+        label: '写入科研长期记忆',
+        permission: 'write',
+        argsSummary: `[${catNames[category]}] ${title || '新记忆'}`,
+        preview: `分类：${catNames[category]}${pinned ? '（置顶为常驻记忆）' : '（归档按需检索）'}\n标题：${title}\n\n内容：\n${content}`,
+        async execute() {
+          if (!ctx.memory) throw new Error('长期记忆服务未就绪');
+          if (!title || !content) throw new Error('保存记忆需要有效的 title 和 content');
+          const saved = ctx.memory.save({ category, title, content, pinned }, 'agent');
+          return {
+            output: JSON.stringify({ saved: true, memoryId: saved.id, title: saved.title, pinned: saved.pinned }),
+            summary: `已记入长期记忆「${saved.title.slice(0, 22)}」`,
+          };
+        },
+      };
+    }
+
+    case 'search_online_literature': {
+      const query = asString(args.query, 200);
+      const sourceRaw = asString(args.source, 20).toLowerCase();
+      const source: AcademicSearchSource = sourceRaw === 'crossref' ? 'crossref' : 'openalex';
+      const limit = asInt(args.limit, 6, 1, 10);
+      return {
+        name: toolName,
+        label: `联网检索 (${source === 'crossref' ? 'Crossref' : 'OpenAlex'})`,
+        permission: 'read',
+        argsSummary: `检索“${query}”`,
+        async execute() {
+          if (!ctx.allowOnlineSearch) {
+            return {
+              output: '当前 Agent 已关闭联网检索权限（纯离线模式）。请仅基于本地文献库作答，或提示用户在「Agent 设置 → 行为与画像」开启联网学术检索。',
+              summary: '离线模式已拦截联网',
+            };
+          }
+          if (!ctx.onlineSearch) {
+            return { output: '当前环境未挂载联网学术检索服务。', summary: '服务不可用' };
+          }
+          if (!query) return { output: '请提供检索关键词。', summary: '空检索词' };
+          const page = await ctx.onlineSearch.search(query, source);
+          const items = page.items.slice(0, limit).map(item => ({
+            resultId: item.id,
+            retrievedAt: item.retrievedAt,
+            source: item.source,
+            title: item.metadata.title,
+            authors: item.metadata.authors,
+            year: item.metadata.year,
+            venue: item.metadata.venue,
+            doi: item.metadata.doi,
+            url: item.url,
+            abstract: item.abstract.slice(0, 500),
+          }));
+          return {
+            output: truncateOutput(JSON.stringify({
+              source: page.source,
+              query: page.query,
+              matchedCount: page.total,
+              returned: items.length,
+              items,
+            }, null, 2)),
+            summary: `联网命中 ${page.total} 篇（返回 ${items.length} 篇）`,
+          };
+        },
+      };
+    }
+
+    case 'save_online_reference': {
+      const resultId = asString(args.resultId, 300);
+      const retrievedAt = asString(args.retrievedAt, 40);
+      const titleHint = asString(args.title, 200);
+      return {
+        name: toolName,
+        label: '保存联网书目到本地库',
+        permission: 'write',
+        argsSummary: titleHint ? `《${titleHint.slice(0, 28)}》` : resultId.slice(0, 32),
+        preview: `目标操作：保存至栖读「已保存书目」列表（不下载或伪造 PDF）\n题名：${titleHint || resultId}\nresultId：${resultId}`,
+        async execute() {
+          if (!ctx.onlineSearch) throw new Error('联网书目保存服务未就绪');
+          if (!resultId || !retrievedAt) throw new Error('缺少 resultId 或 retrievedAt，请先执行联网检索');
+          const saved = ctx.onlineSearch.saveReference(resultId, retrievedAt);
+          return {
+            output: JSON.stringify({ saved: true, referenceId: saved.id, title: saved.title }),
+            summary: `已保存书目《${saved.title.slice(0, 24)}》`,
             mutatedLibrary: true,
           };
         },

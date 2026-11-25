@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AgentCitation, AgentReasoningEffort, AgentScope, AgentSessionSummary, AgentSettings, Collection, Paper, QiduAPI } from '../../../shared/contracts';
+import type { AgentCitation, AgentCustomSkill, AgentReasoningEffort, AgentScope, AgentSessionSummary, AgentSettings, Collection, Paper, QiduAPI } from '../../../shared/contracts';
 import { AgentChatView } from './AgentChatView';
 import { AgentSettingsDialog } from './AgentSettingsDialog';
 import './agent.css';
@@ -33,6 +33,7 @@ export function ResearchAgentScene({
   const [sessionsOpen, setSessionsOpen] = useState<boolean>(() => loadSessionsOpen());
   const [showSettings, setShowSettings] = useState(false);
   const [agentSettings, setAgentSettings] = useState<AgentSettings | null>(null);
+  const [customSkills, setCustomSkills] = useState<AgentCustomSkill[]>([]);
   const [sessionResetNonce, setSessionResetNonce] = useState(0);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
@@ -58,13 +59,21 @@ export function ResearchAgentScene({
     } catch { /* ignore */ }
   }, [api]);
 
+  const loadCustomSkills = useCallback(async () => {
+    try {
+      const list = await api.agentListCustomSkills();
+      setCustomSkills(list);
+    } catch { /* ignore */ }
+  }, [api]);
+
   useEffect(() => {
     if (active) {
       void loadSessions();
       void loadSettings();
+      void loadCustomSkills();
       setRefreshNonce(n => n + 1);
     }
-  }, [active, loadSessions, loadSettings]);
+  }, [active, loadCustomSkills, loadSessions, loadSettings]);
 
   const handleSelectModel = useCallback(async (modelId: string) => {
     const clean = modelId.trim();
@@ -236,6 +245,7 @@ export function ResearchAgentScene({
           scopeLabel={scopeLabel}
           papers={papers}
           collections={collections}
+          customSkills={customSkills}
           currentModel={agentSettings?.configured ? agentSettings.model : undefined}
           availableModels={availableModels}
           reasoningEffort={agentSettings?.reasoningEffort ?? 'auto'}
@@ -258,7 +268,14 @@ export function ResearchAgentScene({
         api={api}
         open={showSettings}
         onClose={() => setShowSettings(false)}
-        onSaved={updated => setAgentSettings(updated)}
+        onSaved={updated => {
+          setAgentSettings(updated);
+          setRefreshNonce(n => n + 1);
+        }}
+        onDataChanged={() => {
+          void loadCustomSkills();
+          setRefreshNonce(n => n + 1);
+        }}
       />
     </section>
   );

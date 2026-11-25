@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractAgentCitations, type AgentStreamEvent } from '../src/shared/agent';
+import { estimateAgentTokens, extractAgentCitations, type AgentStreamEvent } from '../src/shared/agent';
 import { ResearchAgentService } from '../src/main/agent/harness';
 import type { AgentLibraryPort } from '../src/main/agent/tools';
 import type { LibrarySnapshot, Paper } from '../src/shared/contracts';
@@ -461,6 +461,353 @@ test('ResearchAgentService supports openai-responses and anthropic-messages prot
     const claudeReq = seenRequests.find(r => r.url.endsWith('/messages') && r.body.stream === true);
     assert.equal(claudeReq?.headers['x-api-key'], 'sk-relay');
     assert.equal(claudeReq?.headers['anthropic-version'], '2023-06-01');
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ResearchAgentService Phase 2: layered research memory, custom skills progressive disclosure, and online literature tools', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-phase2-'));
+  const fake = makeFakeLibrary();
+  const savedRefs: Array<{ resultId: string; retrievedAt: string }> = [];
+  const seenSystems: string[] = [];
+  const seenToolSets: string[][] = [];
+  let service!: ResearchAgentService;
+  let onDone: ((event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void) | null = null;
+  let fetchRound = 0;
+
+  service = new ResearchAgentService(dir, {
+    library: fake.port,
+    onlineSearch: {
+      async search(query, source) {
+        return {
+          query,
+          page: 1,
+          pageSize: 8,
+          total: 1,
+          items: [{
+            id: 'openalex:W12345',
+            source: source === 'crossref' ? 'crossref' : 'openalex',
+            metadata: {
+              title: 'Mamba-based Selective State Space Models for Seismic Inversion',
+              authors: 'Chen Lin, Wang Hao',
+              year: 2025,
+              venue: 'Geophysics',
+              doi: '10.1190/geo-2025-001',
+            },
+            abstract: 'Selective state space models reduce long-sequence complexity to linear time.',
+            url: 'https://doi.org/10.1190/geo-2025-001',
+            retrievedAt: '2026-11-25T10:00:00.000Z',
+          }],
+        };
+      },
+      saveReference(resultId, expectedRetrievedAt) {
+        savedRefs.push({ resultId, retrievedAt: expectedRetrievedAt });
+        return {
+          id: 'ref-saved-1',
+          title: 'Mamba-based Selective State Space Models for Seismic Inversion',
+        };
+      },
+    },
+    getAiCredentials: async () => ({ baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: 'sk-phase2' }),
+    emit: event => {
+      if (event.type === 'tool_approval_required') {
+        service.resolveApproval({ runId: event.runId, approvalId: event.approval.approvalId, approved: true });
+      }
+      if (event.type === 'run_finished') onDone?.(event);
+    },
+    fetchImpl: async (_input, init) => {
+      fetchRound++;
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+        tools?: Array<{ function: { name: string } }>;
+      };
+      const sys = body.messages?.find(m => m.role === 'system')?.content ?? '';
+      seenSystems.push(sys);
+      seenToolSets.push((body.tools ?? []).map(t => t.function.name));
+
+      // Run 1: search archival memory -> save new memory (approved) -> final text
+      if (fetchRound === 1) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: null,
+              tool_calls: [{ id: 'tc_mem_1', function: { name: 'search_research_memory', arguments: JSON.stringify({ query: '跨井验证' }) } }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (fetchRound === 2) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: null,
+              tool_calls: [{
+                id: 'tc_mem_2',
+                function: {
+                  name: 'save_research_memory',
+                  arguments: JSON.stringify({
+                    title: '新沉淀实验结论',
+                    category: 'finding',
+                    content: 'Mamba 变体在长序列测井任务上比 Transformer 提速 2.4x。',
+                    pinned: false,
+                  }),
+                },
+              }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (fetchRound === 3) {
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: '已检索归档记忆并沉淀新结论。' } }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      // Run 2 (online enabled): search_online_literature -> save_online_reference (approved) -> final text
+      if (fetchRound === 4) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: null,
+              tool_calls: [{ id: 'tc_online_1', function: { name: 'search_online_literature', arguments: JSON.stringify({ query: 'Mamba seismic', source: 'openalex' }) } }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (fetchRound === 5) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: null,
+              tool_calls: [{
+                id: 'tc_online_2',
+                function: {
+                  name: 'save_online_reference',
+                  arguments: JSON.stringify({ resultId: 'openalex:W12345', retrievedAt: '2026-11-25T10:00:00.000Z' }),
+                },
+              }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '已完成在线查漏补缺并保存书目。' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  try {
+    // 1. Seed 1 pinned core memory + 1 archival memory + 1 custom skill
+    const coreMem = service.saveMemory({
+      title: '统一评估口径',
+      category: 'preference',
+      content: '所有实验必须报告 Macro-F1 与 95% 置信区间。',
+      pinned: true,
+    });
+    const archivalMem = service.saveMemory({
+      title: '跨井验证切分',
+      category: 'finding',
+      content: '按区块做 5 折跨井验证避免数据泄漏。',
+      pinned: false,
+    });
+    assert.equal(service.listMemories().length, 2);
+
+    const customSkill = service.saveCustomSkill({
+      label: '公式核验',
+      description: '核对论文核心公式与边界条件',
+      shortPrompt: '核查本文数学公式',
+      instructions: 'CUSTOM_FORMULA_SKILL_RULE: 必须逐项核对符号表与假设前提。',
+      enabled: true,
+    });
+    assert.equal(service.listCustomSkills().length, 1);
+
+    // Run 1: Trigger custom skill + verify core memory auto-injected & archival count hinted
+    let doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({ scope: { kind: 'library' }, message: '核对跨井验证并沉淀结论', skillId: customSkill.id });
+    const run1 = await doneP;
+    assert.match(seenSystems[0], /统一评估口径/);
+    assert.match(seenSystems[0], /Macro-F1/);
+    assert.match(seenSystems[0], /另有 1 条归档记忆可按需调用 search_research_memory 检索/);
+    assert.match(seenSystems[0], /CUSTOM_FORMULA_SKILL_RULE/);
+    assert.equal(run1.message.toolCalls?.length, 2);
+    assert.equal(run1.message.toolCalls?.[0].name, 'search_research_memory');
+    assert.equal(run1.message.toolCalls?.[1].name, 'save_research_memory');
+    assert.equal(run1.message.toolCalls?.[1].status, 'done');
+    assert.equal(service.listMemories().length, 3);
+    assert.ok(service.listMemories().some(m => m.title === '新沉淀实验结论' && m.source === 'agent'));
+
+    // Run 2: No skill invoked (progressive disclosure: custom skill instructions NOT injected), online search & save reference
+    doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({ scope: { kind: 'library' }, message: '联网查一下 Mamba 地震反演论文并存书目' });
+    const run2 = await doneP;
+    assert.doesNotMatch(seenSystems[3], /CUSTOM_FORMULA_SKILL_RULE/);
+    assert.ok(seenToolSets[3].includes('search_online_literature'));
+    assert.ok(seenToolSets[3].includes('save_online_reference'));
+    assert.equal(run2.mutatedLibrary, true);
+    assert.equal(savedRefs.length, 1);
+    assert.equal(savedRefs[0].resultId, 'openalex:W12345');
+
+    // Run 3: Turn off allowOnlineSearch -> online tools must be completely omitted
+    const offlineSettings = await service.updateSettings({ allowOnlineSearch: false });
+    assert.equal(offlineSettings.allowOnlineSearch, false);
+    doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({ scope: { kind: 'library' }, message: '纯离线总结' });
+    await doneP;
+    const lastTools = seenToolSets[seenToolSets.length - 1];
+    assert.ok(!lastTools.includes('search_online_literature'));
+    assert.ok(!lastTools.includes('save_online_reference'));
+
+    // Cleanup delete operations
+    service.deleteMemory(coreMem.id);
+    service.deleteMemory(archivalMem.id);
+    service.deleteCustomSkill(customSkill.id);
+    assert.equal(service.listMemories().length, 1);
+    assert.equal(service.listCustomSkills().length, 0);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ResearchAgentService supports configurable context window, manual & auto compaction, and tool-output folding', async () => {
+  assert.ok(estimateAgentTokens('压裂压力预测 RMSE 下降 18%') > 10);
+
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-compact-'));
+  const fake = makeFakeLibrary();
+  const seenPayloads: Array<{ system: string; messages: Array<{ role: string; content: string | null }> }> = [];
+  const compactEvents: Extract<AgentStreamEvent, { type: 'context_compacted' }>[] = [];
+  let onDone: ((event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void) | null = null;
+  let toolTestActive = false;
+  let toolRound = 0;
+
+  const service = new ResearchAgentService(dir, {
+    library: {
+      ...fake.port,
+      getIndexedPages(paperId, startPage, endPage) {
+        const pages = [];
+        for (let p = startPage; p <= Math.min(endPage, 6); p++) {
+          pages.push({ page: p, text: `Page ${p} detailed text of ${paperId}: ` + 'A'.repeat(1600) });
+        }
+        return pages;
+      },
+    },
+    getAiCredentials: async () => ({ baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: 'sk-compact' }),
+    emit: event => {
+      if (event.type === 'context_compacted') compactEvents.push(event);
+      if (event.type === 'run_finished') onDone?.(event);
+    },
+    fetchImpl: async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: Array<{ role: string; content: string | null }>;
+      };
+      const msgs = body.messages ?? [];
+      const sys = msgs.find(m => m.role === 'system')?.content ?? '';
+      seenPayloads.push({ system: sys, messages: msgs });
+
+      if (sys.includes('你是科研对话上下文压缩器')) {
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: '## 压缩摘要\n- 已确认 paper-1 核心结论 RMSE 下降 18% [paper:paper-1|p.2]。' } }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (toolTestActive) {
+        toolRound++;
+        if (toolRound <= 3) {
+          return new Response(JSON.stringify({
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{ id: `tc_fold_${toolRound}`, function: { name: 'read_paper_pages', arguments: JSON.stringify({ paperId: 'paper-1', startPage: toolRound, endPage: toolRound }) } }],
+              },
+            }],
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: '已完成多轮读取并核验 [paper:paper-1|p.3]。' } }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '回复内容：' + '科研分析详情。'.repeat(180) } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  try {
+    // 1. Configure tight 8K window and manual-only first to test manual compactSession
+    const cfg1 = await service.updateSettings({ contextWindowTokens: 8000, autoCompactThreshold: 0 });
+    assert.equal(cfg1.contextWindowTokens, 8000);
+    assert.equal(cfg1.autoCompactThreshold, 0);
+
+    // Run 3 turns (6 messages)
+    let sessionId: string | undefined;
+    for (let i = 1; i <= 3; i++) {
+      const doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+      const started = await service.startRun({ sessionId, scope: { kind: 'library' }, message: `第 ${i} 轮提问：` + '文献背景描述。'.repeat(90) });
+      sessionId = started.sessionId;
+      await doneP;
+    }
+    assert.ok(sessionId);
+
+    const before = service.getSession(sessionId);
+    assert.equal(before?.messages.length, 6);
+    assert.ok((before?.contextUsage?.estimatedTokens ?? 0) > 2000);
+
+    // Manual compaction folds early messages while keeping full messages intact in UI
+    const compacted = await service.compactSession(sessionId);
+    assert.equal(compacted.compacted, true);
+    assert.equal(compacted.compaction?.compactedMessageCount, 2);
+    assert.equal(compacted.compaction?.compactedThroughSeq, 2);
+    assert.ok(compacted.contextUsage.estimatedTokens < (before?.contextUsage?.estimatedTokens ?? 0));
+
+    const after = service.getSession(sessionId);
+    assert.equal(after?.messages.length, 6); // UI history preserved!
+    assert.equal(after?.compaction?.compactedMessageCount, 2);
+
+    // Next turn injects the compacted summary into system prompt and skips compacted seq <= 2
+    let doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({ sessionId, scope: { kind: 'library' }, message: '基于前面结论继续追问' });
+    await doneP;
+    const lastReq = seenPayloads[seenPayloads.length - 1];
+    assert.match(lastReq.system, /早期对话压缩摘要/);
+    assert.match(lastReq.system, /RMSE 下降 18%/);
+    assert.ok(!lastReq.messages.some(m => typeof m.content === 'string' && m.content.includes('第 1 轮提问')));
+
+    // 2. Enable low auto-compact threshold (0.5) and send another long turn -> auto-compaction fires
+    await service.updateSettings({ contextWindowTokens: 8000, autoCompactThreshold: 0.5 });
+    for (let i = 0; i < 2; i++) {
+      doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+      await service.startRun({ sessionId, scope: { kind: 'library' }, message: `超长追问 ${i}：` + '详细实验数据与讨论。'.repeat(180) });
+      await doneP;
+    }
+    assert.ok(compactEvents.length >= 1, 'Expected auto-compaction event to fire');
+    assert.ok((compactEvents[compactEvents.length - 1].compaction.compactedMessageCount) > 2);
+
+    // 3. Multi-round tool output folding compresses oldest long tool outputs
+    toolTestActive = true;
+    await service.updateSettings({ contextWindowTokens: 16000, autoCompactThreshold: 0 });
+    doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({
+      scope: { kind: 'library' },
+      message: '横向对比这两篇论文的方法',
+      mentions: [
+        { kind: 'paper', id: 'paper-1', label: 'Physics-Informed Fracturing Pressure Model' },
+        { kind: 'paper', id: 'paper-2', label: 'Shale Gas Sandout Early Warning' },
+        { kind: 'paper', id: 'nonexistent-id', label: 'Fake Paper' },
+      ],
+    });
+    await doneP;
+    const finalToolReq = seenPayloads[seenPayloads.length - 1];
+    assert.match(finalToolReq.system, /本轮 @ 明确指定的对比\/研读对象/);
+    assert.match(finalToolReq.system, /paperId=paper-1/);
+    assert.match(finalToolReq.system, /paperId=paper-2/);
+    assert.doesNotMatch(finalToolReq.system, /nonexistent-id/);
+    const toolMsgs = finalToolReq.messages.filter(m => m.role === 'tool');
+    assert.equal(toolMsgs.length, 3);
+    assert.match(String(toolMsgs[0].content), /^\[已折叠早期工具输出/);
+    assert.doesNotMatch(String(toolMsgs[2].content), /^\[已折叠早期工具输出/);
   } finally {
     service.close();
     rmSync(dir, { recursive: true, force: true });

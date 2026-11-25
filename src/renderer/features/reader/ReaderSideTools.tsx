@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentSessionSummary, AgentSettings, AiAssistantKind, AiAssistantResult, Paper, QiduAPI, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
+import type { AgentCustomSkill, AgentSessionSummary, AgentSettings, AiAssistantKind, AiAssistantResult, Paper, QiduAPI, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
 import { TRANSLATION_PROVIDERS } from '../../../shared/translation';
 import { AgentChatView } from '../agent/AgentChatView';
 import { AgentSettingsDialog } from '../agent/AgentSettingsDialog';
@@ -205,6 +205,7 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
   const [showAgentSettings, setShowAgentSettings] = useState(false);
   const [agentSettings, setAgentSettings] = useState<AgentSettings | null>(null);
+  const [customSkills, setCustomSkills] = useState<AgentCustomSkill[]>([]);
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState<AiAssistantKind | null>(null);
   const [overview, setOverview] = useState<AiAssistantResult | null>(null);
@@ -231,10 +232,18 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant
     void loadAgentSessions();
   }, [handoffSession, loadAgentSessions]);
 
+  const loadCustomSkills = useCallback(async () => {
+    try {
+      const list = await api.agentListCustomSkills();
+      setCustomSkills(list);
+    } catch { /* ignore */ }
+  }, [api]);
+
   // Load settings & auto-resume latest paper-scoped session if no handoff was provided
   useEffect(() => {
     let cancelled = false;
     void api.agentSettings().then(data => { if (!cancelled) setAgentSettings(data); }).catch(() => undefined);
+    void loadCustomSkills();
     void loadAgentSessions().then(list => {
       if (cancelled) return;
       if (handoffSession?.sessionId) {
@@ -248,7 +257,7 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant
       });
     });
     return () => { cancelled = true; };
-  }, [api, handoffSession?.sessionId, loadAgentSessions, paper.id]);
+  }, [api, handoffSession?.sessionId, loadAgentSessions, loadCustomSkills, paper.id]);
 
   const runOverview = async (forceRefresh = false) => {
     if (loading) return;
@@ -321,6 +330,7 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant
             compact
             disabled={busy}
             scopeLabel={(paper.bibliographicTitle || paper.title).slice(0, 22)}
+            customSkills={customSkills}
             currentModel={agentSettings?.configured ? agentSettings.model : undefined}
             availableModels={agentSettings?.availableModels}
             reasoningEffort={agentSettings?.reasoningEffort ?? 'auto'}
@@ -445,7 +455,13 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant
           )}
         </>
       )}
-      <AgentSettingsDialog api={api} open={showAgentSettings} onClose={() => setShowAgentSettings(false)} onSaved={setAgentSettings} />
+      <AgentSettingsDialog
+        api={api}
+        open={showAgentSettings}
+        onClose={() => setShowAgentSettings(false)}
+        onSaved={setAgentSettings}
+        onDataChanged={() => { void loadCustomSkills(); }}
+      />
     </div>
   );
 }

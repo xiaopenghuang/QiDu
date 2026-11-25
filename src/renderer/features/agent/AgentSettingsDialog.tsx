@@ -1,7 +1,27 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AGENT_API_PROTOCOLS, AGENT_PROVIDER_PRESETS, AGENT_REASONING_LEVELS } from '../../../shared/agent';
-import type { AgentApiProtocol, AgentModelOption, AgentReasoningEffort, AgentSettings, AgentWritePolicy, QiduAPI } from '../../../shared/contracts';
-import qiduAgentIconUrl from '../../assets/qidu-agent-icon.png';
+import {
+  AGENT_API_PROTOCOLS,
+  AGENT_AUTO_COMPACT_PRESETS,
+  AGENT_CONTEXT_WINDOW_PRESETS,
+  AGENT_CUSTOM_SKILL_TEMPLATES,
+  AGENT_MEMORY_CATEGORIES,
+  AGENT_PROVIDER_PRESETS,
+  AGENT_REASONING_LEVELS,
+  AGENT_SKILLS,
+  formatTokenCount,
+} from '../../../shared/agent';
+import type {
+  AgentApiProtocol,
+  AgentCustomSkill,
+  AgentMemoryCategory,
+  AgentMemoryEntry,
+  AgentModelOption,
+  AgentReasoningEffort,
+  AgentSettings,
+  AgentWritePolicy,
+  QiduAPI,
+} from '../../../shared/contracts';
+import { AgentLogoMark } from './AgentLogoMark';
 import './agent.css';
 
 interface AgentSettingsDialogProps {
@@ -9,9 +29,10 @@ interface AgentSettingsDialogProps {
   open: boolean;
   onClose(): void;
   onSaved?(settings: AgentSettings): void;
+  onDataChanged?(): void;
 }
 
-type SettingsTab = 'connection' | 'models' | 'behavior';
+type SettingsTab = 'connection' | 'models' | 'memory' | 'skills' | 'behavior';
 
 function cleanError(cause: unknown, fallback: string): string {
   if (!(cause instanceof Error)) return fallback;
@@ -50,7 +71,7 @@ function previewEndpoint(baseUrl: string, protocol: AgentApiProtocol): string {
   return /\/chat\/completions$/i.test(clean) ? clean : clean.replace(suffixRe, '') + '/chat/completions';
 }
 
-export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettingsDialogProps) {
+export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged }: AgentSettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>('connection');
   const [settings, setSettings] = useState<AgentSettings | null>(null);
@@ -64,7 +85,29 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
   const [temperature, setTemperature] = useState(0.2);
   const [maxToolRounds, setMaxToolRounds] = useState(8);
   const [writePolicy, setWritePolicy] = useState<AgentWritePolicy>('ask');
+  const [allowOnlineSearch, setAllowOnlineSearch] = useState(true);
+  const [contextWindowTokens, setContextWindowTokens] = useState(128000);
+  const [autoCompactThreshold, setAutoCompactThreshold] = useState(0.75);
   const [researchProfile, setResearchProfile] = useState('');
+
+  // Long-term Research Memory state
+  const [memories, setMemories] = useState<AgentMemoryEntry[]>([]);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [memTitle, setMemTitle] = useState('');
+  const [memCategory, setMemCategory] = useState<AgentMemoryCategory>('finding');
+  const [memContent, setMemContent] = useState('');
+  const [memPinned, setMemPinned] = useState(true);
+  const [memBusy, setMemBusy] = useState(false);
+
+  // Custom Skills state
+  const [customSkills, setCustomSkills] = useState<AgentCustomSkill[]>([]);
+  const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
+  const [skillLabel, setSkillLabel] = useState('');
+  const [skillDesc, setSkillDesc] = useState('');
+  const [skillShortPrompt, setSkillShortPrompt] = useState('');
+  const [skillInstructions, setSkillInstructions] = useState('');
+  const [skillEnabled, setSkillEnabled] = useState(true);
+  const [skillBusy, setSkillBusy] = useState(false);
 
   const [models, setModels] = useState<AgentModelOption[]>([]);
   const [modelFilter, setModelFilter] = useState('');
@@ -91,7 +134,23 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
     setCustomModelInput('');
     setModels([]);
     setModelFilter('');
-    void api.agentSettings().then(data => {
+    setEditingMemoryId(null);
+    setMemTitle('');
+    setMemCategory('finding');
+    setMemContent('');
+    setMemPinned(true);
+    setEditingSkillId(null);
+    setSkillLabel('');
+    setSkillDesc('');
+    setSkillShortPrompt('');
+    setSkillInstructions('');
+    setSkillEnabled(true);
+
+    void Promise.all([
+      api.agentSettings(),
+      api.agentListMemories().catch(() => [] as AgentMemoryEntry[]),
+      api.agentListCustomSkills().catch(() => [] as AgentCustomSkill[]),
+    ]).then(([data, memList, skillList]) => {
       if (cancelled) return;
       setSettings(data);
       setBaseUrl(data.baseUrl);
@@ -102,7 +161,12 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
       setTemperature(data.temperature);
       setMaxToolRounds(data.maxToolRounds);
       setWritePolicy(data.writePolicy);
+      setAllowOnlineSearch(data.allowOnlineSearch ?? true);
+      setContextWindowTokens(data.contextWindowTokens ?? 128000);
+      setAutoCompactThreshold(data.autoCompactThreshold ?? 0.75);
       setResearchProfile(data.researchProfile);
+      setMemories(memList);
+      setCustomSkills(skillList);
     }).catch(cause => {
       if (!cancelled) setErrorMsg(cleanError(cause, '读取 Agent 设置失败'));
     });
@@ -121,7 +185,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
   }, [baseUrl]);
 
   const enabledSet = useMemo(() => new Set(enabledModels), [enabledModels]);
-  const busy = fetchingModels || testing || saving;
+  const busy = fetchingModels || testing || saving || memBusy || skillBusy;
   const localEndpoint = isLoopbackUrl(baseUrl);
   const resolvedEndpoint = previewEndpoint(baseUrl, protocol);
 
@@ -225,6 +289,153 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
     }
   };
 
+  // --- Long-term Research Memory CRUD ---
+  const resetMemoryForm = () => {
+    setEditingMemoryId(null);
+    setMemTitle('');
+    setMemCategory('finding');
+    setMemContent('');
+    setMemPinned(true);
+  };
+
+  const handleSaveMemory = async () => {
+    if (busy || !memTitle.trim() || !memContent.trim()) return;
+    setMemBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await api.agentSaveMemory({
+        ...(editingMemoryId ? { id: editingMemoryId } : {}),
+        title: memTitle.trim(),
+        category: memCategory,
+        content: memContent.trim(),
+        pinned: memPinned,
+      });
+      const refreshed = await api.agentListMemories();
+      setMemories(refreshed);
+      resetMemoryForm();
+      setStatusMsg(editingMemoryId ? '已更新研究记忆' : '已存入长期研究记忆库');
+      onDataChanged?.();
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '保存研究记忆失败'));
+    } finally {
+      setMemBusy(false);
+    }
+  };
+
+  const handleToggleMemoryPin = async (entry: AgentMemoryEntry) => {
+    if (busy) return;
+    setMemBusy(true);
+    setErrorMsg('');
+    try {
+      await api.agentSaveMemory({
+        id: entry.id,
+        title: entry.title,
+        category: entry.category,
+        content: entry.content,
+        pinned: !entry.pinned,
+      });
+      setMemories(await api.agentListMemories());
+      setStatusMsg(!entry.pinned ? `已置顶「${entry.title}」为核心记忆` : `已将「${entry.title}」转为归档按需检索`);
+      onDataChanged?.();
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '切换记忆置顶状态失败'));
+    } finally {
+      setMemBusy(false);
+    }
+  };
+
+  const handleDeleteMemory = async (entry: AgentMemoryEntry) => {
+    if (busy) return;
+    setMemBusy(true);
+    setErrorMsg('');
+    try {
+      await api.agentDeleteMemory(entry.id);
+      if (editingMemoryId === entry.id) resetMemoryForm();
+      setMemories(await api.agentListMemories());
+      setStatusMsg(`已删除记忆「${entry.title}」`);
+      onDataChanged?.();
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '删除研究记忆失败'));
+    } finally {
+      setMemBusy(false);
+    }
+  };
+
+  // --- Custom Skills CRUD ---
+  const resetSkillForm = () => {
+    setEditingSkillId(null);
+    setSkillLabel('');
+    setSkillDesc('');
+    setSkillShortPrompt('');
+    setSkillInstructions('');
+    setSkillEnabled(true);
+  };
+
+  const handleSaveSkill = async () => {
+    if (busy || !skillLabel.trim() || !skillInstructions.trim()) return;
+    setSkillBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await api.agentSaveCustomSkill({
+        ...(editingSkillId ? { id: editingSkillId } : {}),
+        label: skillLabel.trim(),
+        description: skillDesc.trim() || '自定义科研工作流技能',
+        shortPrompt: skillShortPrompt.trim() || `请按「${skillLabel.trim()}」技能规范分析当前文献。`,
+        instructions: skillInstructions.trim(),
+        enabled: skillEnabled,
+      });
+      setCustomSkills(await api.agentListCustomSkills());
+      resetSkillForm();
+      setStatusMsg(editingSkillId ? '已更新自定义技能' : '已创建自定义科研技能，可在 / 菜单直接调用');
+      onDataChanged?.();
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '保存自定义技能失败'));
+    } finally {
+      setSkillBusy(false);
+    }
+  };
+
+  const handleToggleSkillEnabled = async (skill: AgentCustomSkill) => {
+    if (busy) return;
+    setSkillBusy(true);
+    setErrorMsg('');
+    try {
+      await api.agentSaveCustomSkill({
+        id: skill.id,
+        label: skill.label,
+        description: skill.description,
+        shortPrompt: skill.shortPrompt,
+        instructions: skill.instructions,
+        enabled: !skill.enabled,
+      });
+      setCustomSkills(await api.agentListCustomSkills());
+      onDataChanged?.();
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '切换技能启用状态失败'));
+    } finally {
+      setSkillBusy(false);
+    }
+  };
+
+  const handleDeleteSkill = async (skill: AgentCustomSkill) => {
+    if (busy) return;
+    setSkillBusy(true);
+    setErrorMsg('');
+    try {
+      await api.agentDeleteCustomSkill(skill.id);
+      if (editingSkillId === skill.id) resetSkillForm();
+      setCustomSkills(await api.agentListCustomSkills());
+      setStatusMsg(`已删除自定义技能「${skill.label}」`);
+      onDataChanged?.();
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '删除自定义技能失败'));
+    } finally {
+      setSkillBusy(false);
+    }
+  };
+
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -253,12 +464,18 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
         temperature,
         maxToolRounds,
         writePolicy,
+        allowOnlineSearch,
+        contextWindowTokens,
+        autoCompactThreshold,
         researchProfile,
       });
       setSettings(updated);
       setProtocol(updated.protocol);
       setModel(updated.model);
       setEnabledModels(updated.availableModels);
+      setAllowOnlineSearch(updated.allowOnlineSearch);
+      setContextWindowTokens(updated.contextWindowTokens);
+      setAutoCompactThreshold(updated.autoCompactThreshold);
       setCustomModelInput('');
       setApiKeyInput('');
       setStatusMsg(`已保存（${AGENT_API_PROTOCOLS.find(p => p.id === updated.protocol)?.label ?? updated.protocol} · 默认 ${updated.model} · 共 ${updated.availableModels.length} 个模型）`);
@@ -269,6 +486,8 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
       setSaving(false);
     }
   };
+
+  const pinnedMemoryCount = memories.filter(m => m.pinned).length;
 
   return (
     <dialog
@@ -284,10 +503,10 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
       <header className="agent-settings-head">
         <div className="agent-settings-head-top">
           <div className="agent-settings-head-brand">
-            <img className="agent-settings-logo" src={qiduAgentIconUrl} alt="" width={32} height={32} />
+            <AgentLogoMark className="agent-settings-logo" size={34} motion="idle" />
             <div>
               <h2>科研 Agent 设置</h2>
-              <p>独立管理中转协议、多模型切换列表与研究偏好（密钥经系统加密保存）</p>
+              <p>管理中转协议、多模型切换、长期研究记忆与自定义技能（密钥经系统加密保存）</p>
             </div>
           </div>
           <button type="button" className="agent-settings-close" aria-label="关闭 Agent 设置" disabled={busy} onClick={onClose}>×</button>
@@ -311,6 +530,24 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
             onClick={() => setActiveTab('models')}
           >
             模型列表 ({enabledModels.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'memory'}
+            className={'agent-settings-tab' + (activeTab === 'memory' ? ' is-active' : '')}
+            onClick={() => setActiveTab('memory')}
+          >
+            记忆库 ({memories.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'skills'}
+            className={'agent-settings-tab' + (activeTab === 'skills' ? ' is-active' : '')}
+            onClick={() => setActiveTab('skills')}
+          >
+            技能库 ({AGENT_SKILLS.length + customSkills.filter(s => s.enabled).length})
           </button>
           <button
             type="button"
@@ -578,6 +815,326 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
             </div>
           )}
 
+          {activeTab === 'memory' && (
+            <div className="agent-settings-panel" role="tabpanel" aria-label="长期研究记忆库">
+              <section className="agent-settings-card">
+                <div className="agent-settings-label-row">
+                  <span className="agent-settings-label">
+                    {editingMemoryId ? '编辑研究记忆' : '新增长期研究记忆'}
+                  </span>
+                  <span className="agent-protocol-hint">
+                    置顶记忆自动注入对话（当前 {pinnedMemoryCount} 条置顶 / 共 {memories.length} 条）
+                  </span>
+                </div>
+
+                <div className="agent-inline-grid-2">
+                  <label className="agent-field">
+                    <span>记忆标题</span>
+                    <input
+                      type="text"
+                      value={memTitle}
+                      maxLength={120}
+                      disabled={busy}
+                      placeholder="例如：核心基线指标约定 / 实验数据切分规则"
+                      onChange={event => setMemTitle(event.target.value)}
+                    />
+                  </label>
+                  <label className="agent-field">
+                    <span>记忆分类</span>
+                    <select
+                      aria-label="记忆分类"
+                      value={memCategory}
+                      disabled={busy}
+                      onChange={event => setMemCategory(event.target.value as AgentMemoryCategory)}
+                    >
+                      {AGENT_MEMORY_CATEGORIES.map(cat => (
+                        <option key={cat.id} value={cat.id}>{cat.label} · {cat.hint}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <label className="agent-field">
+                  <span>记忆正文（事实、结论、术语或偏好）</span>
+                  <textarea
+                    rows={3}
+                    maxLength={2000}
+                    disabled={busy}
+                    value={memContent}
+                    placeholder="例如：本研究统一采用 5 折跨井交叉验证；中文写作保留 State Space Model、RFE 等英文缩写。"
+                    onChange={event => setMemContent(event.target.value)}
+                  />
+                </label>
+
+                <div className="agent-subform-footer">
+                  <label className="agent-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={memPinned}
+                      disabled={busy}
+                      onChange={event => setMemPinned(event.target.checked)}
+                    />
+                    <span>置顶为核心记忆（每次对话自动注入；取消勾选则归档按需检索）</span>
+                  </label>
+                  <div className="agent-subform-btns">
+                    {editingMemoryId && (
+                      <button type="button" disabled={busy} onClick={resetMemoryForm}>取消编辑</button>
+                    )}
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy || !memTitle.trim() || !memContent.trim()}
+                      onClick={() => void handleSaveMemory()}
+                    >
+                      {memBusy ? '保存中…' : editingMemoryId ? '更新记忆' : '+ 存入记忆库'}
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section className="agent-settings-card">
+                <div className="agent-settings-label-row">
+                  <span className="agent-settings-label">已存研究记忆（{memories.length}）</span>
+                  <span className="agent-protocol-hint">Agent 亦可在对话中经你审批后沉淀新记忆</span>
+                </div>
+                {memories.length === 0 ? (
+                  <p className="agent-empty-hint">
+                    暂无长期研究记忆。可记录你的核心研究假设、统一评估指标、术语偏好或已验证的跨论文结论。
+                  </p>
+                ) : (
+                  <div className="agent-entity-list">
+                    {memories.map(item => {
+                      const catLabel = AGENT_MEMORY_CATEGORIES.find(c => c.id === item.category)?.label ?? item.category;
+                      return (
+                        <article key={item.id} className={'agent-entity-item' + (item.pinned ? ' is-pinned' : '')}>
+                          <div className="agent-entity-head">
+                            <div className="agent-entity-title-wrap">
+                              <strong>{item.title}</strong>
+                              <span className="agent-entity-tag">{catLabel}</span>
+                              {item.pinned && <span className="agent-entity-tag is-core">置顶核心</span>}
+                              {item.source === 'agent' && <span className="agent-entity-tag is-agent">智能体沉淀</span>}
+                            </div>
+                            <div className="agent-entity-actions">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleToggleMemoryPin(item)}
+                              >
+                                {item.pinned ? '取消置顶' : '置顶'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setEditingMemoryId(item.id);
+                                  setMemTitle(item.title);
+                                  setMemCategory(item.category);
+                                  setMemContent(item.content);
+                                  setMemPinned(item.pinned);
+                                }}
+                              >
+                                编辑
+                              </button>
+                              <button
+                                type="button"
+                                className="is-danger"
+                                disabled={busy}
+                                onClick={() => void handleDeleteMemory(item)}
+                              >
+                                删除
+                              </button>
+                            </div>
+                          </div>
+                          <p className="agent-entity-content">{item.content}</p>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'skills' && (
+            <div className="agent-settings-panel" role="tabpanel" aria-label="自定义科研技能库">
+              <section className="agent-settings-card">
+                <div className="agent-settings-label-row">
+                  <span className="agent-settings-label">内置科研技能（{AGENT_SKILLS.length} 个 · 按需注入）</span>
+                  <span className="agent-protocol-hint">键入 / 唤出，仅在调用时注入指令，节省上下文</span>
+                </div>
+                <div className="agent-builtin-skills-strip">
+                  {AGENT_SKILLS.map(skill => (
+                    <span key={skill.id} className="agent-builtin-skill-pill" title={skill.description}>
+                      /{skill.label}
+                    </span>
+                  ))}
+                </div>
+              </section>
+
+              <section className="agent-settings-card">
+                <div className="agent-settings-label-row">
+                  <span className="agent-settings-label">
+                    {editingSkillId ? '编辑自定义技能' : '新建自定义技能'}
+                  </span>
+                  <div className="agent-template-chips">
+                    <span className="agent-protocol-hint">快速套用模板：</span>
+                    {AGENT_CUSTOM_SKILL_TEMPLATES.map(tpl => (
+                      <button
+                        key={tpl.label}
+                        type="button"
+                        className="agent-template-chip"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingSkillId(null);
+                          setSkillLabel(tpl.label);
+                          setSkillDesc(tpl.description);
+                          setSkillShortPrompt(tpl.shortPrompt);
+                          setSkillInstructions(tpl.instructions);
+                          setSkillEnabled(true);
+                        }}
+                      >
+                        + {tpl.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="agent-inline-grid-2">
+                  <label className="agent-field">
+                    <span>技能命令名（显示为 /名称）</span>
+                    <input
+                      type="text"
+                      value={skillLabel}
+                      maxLength={32}
+                      disabled={busy}
+                      placeholder="例如：公式核验 / 审稿回复"
+                      onChange={event => setSkillLabel(event.target.value)}
+                    />
+                  </label>
+                  <label className="agent-field">
+                    <span>简短说明</span>
+                    <input
+                      type="text"
+                      value={skillDesc}
+                      maxLength={120}
+                      disabled={busy}
+                      placeholder="例如：核对公式符号定义、假设边界与推导跳步"
+                      onChange={event => setSkillDesc(event.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <label className="agent-field">
+                  <span>点击技能按钮时的默认提示词（可选）</span>
+                  <input
+                    type="text"
+                    value={skillShortPrompt}
+                    maxLength={240}
+                    disabled={busy}
+                    placeholder="例如：请核查当前论文中的核心数学公式与假设边界，并附 [p.X] 出处。"
+                    onChange={event => setSkillShortPrompt(event.target.value)}
+                  />
+                </label>
+
+                <label className="agent-field">
+                  <span>技能执行规范（仅在本次对话触发该技能时注入给 Agent）</span>
+                  <textarea
+                    rows={4}
+                    maxLength={4000}
+                    disabled={busy}
+                    value={skillInstructions}
+                    placeholder="例如：先用 search_paper_chunks 与 read_paper_pages 定位公式上下文，再按「1) 符号表 2) 假设条件 3) 推导核查 4) 复现注意」四段结构化输出，每条附 [p.X]。"
+                    onChange={event => setSkillInstructions(event.target.value)}
+                  />
+                </label>
+
+                <div className="agent-subform-footer">
+                  <label className="agent-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={skillEnabled}
+                      disabled={busy}
+                      onChange={event => setSkillEnabled(event.target.checked)}
+                    />
+                    <span>立即启用并显示在 / 技能菜单与首页技能栏</span>
+                  </label>
+                  <div className="agent-subform-btns">
+                    {editingSkillId && (
+                      <button type="button" disabled={busy} onClick={resetSkillForm}>取消编辑</button>
+                    )}
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy || !skillLabel.trim() || !skillInstructions.trim()}
+                      onClick={() => void handleSaveSkill()}
+                    >
+                      {skillBusy ? '保存中…' : editingSkillId ? '更新技能' : '+ 保存技能'}
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section className="agent-settings-card">
+                <div className="agent-settings-label-row">
+                  <span className="agent-settings-label">我的自定义技能（{customSkills.length}）</span>
+                </div>
+                {customSkills.length === 0 ? (
+                  <p className="agent-empty-hint">
+                    暂无自定义技能。点击上方「公式核验 / 实验消融设计 / 投稿润色」模板可一键创建，或编写你课题组专属的分析规范。
+                  </p>
+                ) : (
+                  <div className="agent-entity-list">
+                    {customSkills.map(skill => (
+                      <article key={skill.id} className={'agent-entity-item' + (!skill.enabled ? ' is-disabled' : '')}>
+                        <div className="agent-entity-head">
+                          <div className="agent-entity-title-wrap">
+                            <strong>/{skill.label}</strong>
+                            <span className={'agent-entity-tag' + (skill.enabled ? ' is-core' : '')}>
+                              {skill.enabled ? '已启用' : '已停用'}
+                            </span>
+                          </div>
+                          <div className="agent-entity-actions">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleSkillEnabled(skill)}
+                            >
+                              {skill.enabled ? '停用' : '启用'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingSkillId(skill.id);
+                                setSkillLabel(skill.label);
+                                setSkillDesc(skill.description);
+                                setSkillShortPrompt(skill.shortPrompt);
+                                setSkillInstructions(skill.instructions);
+                                setSkillEnabled(skill.enabled);
+                              }}
+                            >
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              className="is-danger"
+                              disabled={busy}
+                              onClick={() => void handleDeleteSkill(skill)}
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </div>
+                        <p className="agent-entity-desc">{skill.description}</p>
+                        <p className="agent-entity-content">{skill.instructions}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
           {activeTab === 'behavior' && (
             <div className="agent-settings-panel" role="tabpanel" aria-label="行为与画像">
               <section className="agent-settings-card agent-settings-behavior">
@@ -634,6 +1191,66 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
                 </div>
 
                 <div className="agent-behavior-item agent-behavior-wide">
+                  <div className="agent-settings-label-row">
+                    <span className="agent-settings-label">上下文窗口上限（Context Window）</span>
+                    <span className="agent-protocol-hint">按当前模型能力设定（8K–1000K tokens）</span>
+                  </div>
+                  <div className="agent-window-row">
+                    <div className="agent-seg-group">
+                      {AGENT_CONTEXT_WINDOW_PRESETS.map(preset => (
+                        <button
+                          key={preset.tokens}
+                          type="button"
+                          className={contextWindowTokens === preset.tokens ? 'is-active' : ''}
+                          disabled={busy}
+                          onClick={() => setContextWindowTokens(preset.tokens)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="agent-window-custom">
+                      <input
+                        type="number"
+                        min={8}
+                        max={1000}
+                        step={8}
+                        aria-label="自定义上下文窗口（千 tokens）"
+                        value={Math.round(contextWindowTokens / 1000)}
+                        disabled={busy}
+                        onChange={event => {
+                          const k = Number(event.target.value);
+                          if (Number.isFinite(k) && k > 0) {
+                            setContextWindowTokens(Math.max(8000, Math.min(1000000, Math.round(k) * 1000)));
+                          }
+                        }}
+                      />
+                      <span>K</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="agent-behavior-item agent-behavior-wide">
+                  <div className="agent-settings-label-row">
+                    <span className="agent-settings-label">长对话自动压缩（Auto-Compact）</span>
+                    <span className="agent-protocol-hint">超过阈值自动将早期轮次折叠为带页码出处摘要，对话内也可随时输入 /compact</span>
+                  </div>
+                  <div className="agent-seg-group">
+                    {AGENT_AUTO_COMPACT_PRESETS.map(preset => (
+                      <button
+                        key={preset.ratio}
+                        type="button"
+                        className={Math.abs(autoCompactThreshold - preset.ratio) < 0.02 ? 'is-active' : ''}
+                        disabled={busy}
+                        onClick={() => setAutoCompactThreshold(preset.ratio)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="agent-behavior-item agent-behavior-wide">
                   <span className="agent-settings-label">文献库写入权限</span>
                   <div className="agent-seg-group">
                     <button
@@ -651,6 +1268,28 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
                       onClick={() => setWritePolicy('readonly')}
                     >
                       纯只读模式（禁止任何写入）
+                    </button>
+                  </div>
+                </div>
+
+                <div className="agent-behavior-item agent-behavior-wide">
+                  <span className="agent-settings-label">在线学术文献检索（OpenAlex / Crossref）</span>
+                  <div className="agent-seg-group">
+                    <button
+                      type="button"
+                      className={allowOnlineSearch ? 'is-active' : ''}
+                      disabled={busy}
+                      onClick={() => setAllowOnlineSearch(true)}
+                    >
+                      允许联网查漏补缺（推荐）
+                    </button>
+                    <button
+                      type="button"
+                      className={!allowOnlineSearch ? 'is-active' : ''}
+                      disabled={busy}
+                      onClick={() => setAllowOnlineSearch(false)}
+                    >
+                      纯离线模式（仅查本地 PDF 库）
                     </button>
                   </div>
                 </div>
@@ -681,7 +1320,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved }: AgentSettin
 
         <footer className="agent-settings-footer">
           <span className="agent-settings-footer-summary">
-            {AGENT_API_PROTOCOLS.find(p => p.id === protocol)?.label} · {model || '未选模型'}
+            {AGENT_API_PROTOCOLS.find(p => p.id === protocol)?.label} · {model || '未选模型'} · 窗口 {formatTokenCount(contextWindowTokens)} · {allowOnlineSearch ? '联网开' : '纯离线'}
           </span>
           <div className="agent-settings-footer-btns">
             <button type="button" disabled={busy} onClick={onClose}>关闭</button>

@@ -5,7 +5,7 @@ export type AgentScope =
   | { kind: 'collection'; collectionId: string }
   | { kind: 'paper'; paperId: string };
 
-export type AgentSkillId = 'deep-read' | 'compare-matrix' | 'critique' | 'literature-review';
+export type AgentSkillId = 'deep-read' | 'compare-matrix' | 'critique' | 'literature-review' | 'storm-review';
 
 export interface AgentSkillMeta {
   id: AgentSkillId;
@@ -44,6 +44,85 @@ export const AGENT_SKILLS: readonly AgentSkillMeta[] = [
     description: '先梳理演进脉络与技术分支，再基于本地原文起草带出处综述',
     instructions: '使用“学术综述起草”工作流：先检索并阅读范围内论文，按技术演进或方法流派归类，先列清晰的主题大纲，再撰写连贯的学术中文综述段落（附每条论断对应的论文与页码出处），最后可询问用户是否批准保存为专题笔记。',
   },
+  {
+    id: 'storm-review',
+    label: '深度综述',
+    shortPrompt: '请按 STORM 研究流程：先梳理本地文献（必要时联网补查）给出多视角综述大纲，再逐节核证原文页码与定量指标，撰写结构化深度综述报告。',
+    description: 'STORM 三段式：多视角大纲规划 → 逐节原文核证 → 带对比表与出处的综述报告',
+    instructions: '使用“Stanford STORM 风格多视角核证综述”工作流：\n1. 【盘点与大纲】先调用 list_library_papers 与 search_fulltext 盘点范围内本地文献；若允许联网且本地覆盖不足，可调用 search_online_literature 补充关键代表作，先列出清晰的多视角综述大纲（研究问题演进、核心方法流派、实验工况与基线对比、现存瓶颈与未来方向）；\n2. 【逐节原文核证】针对大纲核心章节调用 read_paper_pages 核实具体公式、数据集与定量指标，禁止凭记忆编造任何数字；\n3. 【成稿与沉淀】输出结构化 Markdown 报告（含方法-数据集-指标对比表与精确 [paper:<id>|p.X] 或 [p.X] 出处），文末可提议是否批准保存为专题笔记或提炼核心发现写入长期科研记忆。',
+  },
+];
+
+export type AgentMemoryCategory = 'profile' | 'finding' | 'preference' | 'terminology';
+
+export const AGENT_MEMORY_CATEGORIES: readonly { id: AgentMemoryCategory; label: string; hint: string }[] = [
+  { id: 'profile', label: '研究背景', hint: '学科方向、研究课题与关注重点' },
+  { id: 'finding', label: '课题结论', hint: '跨论文核证过的核心结论与基线规律' },
+  { id: 'preference', label: '写作偏好', hint: '输出格式、语言风格与引用规范' },
+  { id: 'terminology', label: '术语约定', hint: '中英文专有名词译法与符号定义' },
+];
+
+export interface AgentMemoryEntry {
+  id: string;
+  category: AgentMemoryCategory;
+  title: string;
+  content: string;
+  pinned: boolean;
+  source: 'user' | 'agent';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentMemoryInput {
+  id?: string;
+  category: AgentMemoryCategory;
+  title: string;
+  content: string;
+  pinned?: boolean;
+}
+
+export interface AgentCustomSkill {
+  id: string;
+  label: string;
+  description: string;
+  shortPrompt: string;
+  instructions: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentCustomSkillInput {
+  id?: string;
+  label: string;
+  description: string;
+  shortPrompt: string;
+  instructions: string;
+  enabled?: boolean;
+}
+
+export const AGENT_CUSTOM_SKILL_TEMPLATES: readonly Omit<AgentCustomSkillInput, 'id'>[] = [
+  {
+    label: '公式核验',
+    description: '逐行拆解论文关键数学公式、变量物理含义与推导假设',
+    shortPrompt: '请定位并逐行拆解本文的核心数学公式、变量含义、边界假设与潜在推导跳跃，附对应页码。',
+    instructions: '先读取包含核心公式的原文页码，列出每个公式的编号与所在页码，逐项解释符号定义、物理或统计假设、推导步骤的严谨性，以及复现时容易踩坑的实现细节。',
+    enabled: true,
+  },
+  {
+    label: '实验消融设计',
+    description: '基于当前文献短板设计可直接落地的对比基线与消融实验方案',
+    shortPrompt: '请基于当前文献库的基线设置与局限，为我的新方法设计一份完整的对比实验与消融实验方案。',
+    instructions: '先检索并查阅范围内论文的实验章节与评价指标，总结通用数据集、对比基线与核心指标，再输出【1. 推荐对比基线】【2. 关键消融变量设计】【3. 统计显著性与泛化验证】【4. 审稿人可能追问的补充实验】，每项参考均注明原文页码。',
+    enabled: true,
+  },
+  {
+    label: '投稿润色',
+    description: '对照顶刊学术表达风格润色段落并核对术语一致性',
+    shortPrompt: '请按顶刊学术表达标准润色我提供的段落，保留专业术语准确性并说明修改理由。',
+    instructions: '结合研究者的术语约定与写作偏好，从逻辑衔接、学术措辞、时态与精炼度出发给出【润色版本】与【关键改动说明】，严禁篡改原实验数字与科学结论。',
+    enabled: true,
+  },
 ];
 
 export type AgentToolPermission = 'read' | 'write';
@@ -73,17 +152,54 @@ export interface AgentCitation {
   page: number;
 }
 
+export interface AgentMentionRef {
+  kind: 'paper' | 'collection';
+  id: string;
+  label: string;
+}
+
 export interface AgentChatMessage {
   id: string;
+  seq?: number;
   role: 'user' | 'assistant';
   content: string;
   reasoning?: string;
   createdAt: string;
-  skillId?: AgentSkillId;
+  skillId?: string;
+  mentions?: AgentMentionRef[];
   toolCalls?: AgentToolStep[];
   citations?: AgentCitation[];
   model?: string;
   error?: string;
+}
+
+export interface AgentContextUsage {
+  estimatedTokens: number;
+  maxTokens: number;
+  ratio: number;
+  systemTokens: number;
+  summaryTokens: number;
+  historyTokens: number;
+  activeMessagesCount: number;
+  compactedMessagesCount: number;
+  totalMessagesCount: number;
+  autoCompactThreshold: number;
+}
+
+export interface AgentSessionCompaction {
+  summary: string;
+  compactedThroughSeq: number;
+  compactedMessageCount: number;
+  updatedAt: string;
+  model?: string;
+}
+
+export interface AgentCompactResult {
+  sessionId: string;
+  compacted: boolean;
+  message: string;
+  compaction: AgentSessionCompaction | null;
+  contextUsage: AgentContextUsage;
 }
 
 export interface AgentSessionSummary {
@@ -97,13 +213,16 @@ export interface AgentSessionSummary {
 
 export interface AgentSessionDetail extends AgentSessionSummary {
   messages: AgentChatMessage[];
+  compaction?: AgentSessionCompaction | null;
+  contextUsage?: AgentContextUsage;
 }
 
 export interface AgentSendRequest {
   sessionId?: string;
   scope: AgentScope;
   message: string;
-  skillId?: AgentSkillId;
+  skillId?: string;
+  mentions?: AgentMentionRef[];
 }
 
 export interface AgentPendingApproval {
@@ -185,12 +304,29 @@ export const AGENT_PROVIDER_PRESETS: readonly AgentProviderPreset[] = [
   { id: 'custom', label: '自定义中转', baseUrl: '', defaultModel: '', custom: true },
 ];
 
+export const AGENT_CONTEXT_WINDOW_PRESETS: readonly { tokens: number; label: string }[] = [
+  { tokens: 32000, label: '32K' },
+  { tokens: 64000, label: '64K' },
+  { tokens: 128000, label: '128K' },
+  { tokens: 200000, label: '200K' },
+];
+
+export const AGENT_AUTO_COMPACT_PRESETS: readonly { ratio: number; label: string }[] = [
+  { ratio: 0.65, label: '65%' },
+  { ratio: 0.75, label: '75%（推荐）' },
+  { ratio: 0.85, label: '85%' },
+  { ratio: 0, label: '仅手动' },
+];
+
 export interface AgentSettings {
   baseUrl: string;
   protocol: AgentApiProtocol;
   model: string;
   availableModels: string[];
   reasoningEffort: AgentReasoningEffort;
+  allowOnlineSearch: boolean;
+  contextWindowTokens: number;
+  autoCompactThreshold: number;
   configured: boolean;
   apiKeySet: boolean;
   inheritedFromTranslation: boolean;
@@ -207,6 +343,9 @@ export interface AgentSettingsPatch {
   model?: string;
   availableModels?: string[];
   reasoningEffort?: AgentReasoningEffort;
+  allowOnlineSearch?: boolean;
+  contextWindowTokens?: number;
+  autoCompactThreshold?: number;
   apiKey?: string;
   clearApiKey?: boolean;
   temperature?: number;
@@ -236,13 +375,42 @@ export interface AgentConnectionTestResult {
 
 export type AgentStreamEvent =
   | { type: 'run_started'; runId: string; sessionId: string; model: string; userMessage: AgentChatMessage }
+  | { type: 'context_compacted'; runId: string; sessionId: string; compaction: AgentSessionCompaction; contextUsage: AgentContextUsage }
   | { type: 'reasoning_delta'; runId: string; sessionId: string; delta: string }
   | { type: 'text_delta'; runId: string; sessionId: string; delta: string }
   | { type: 'tool_start'; runId: string; sessionId: string; step: AgentToolStep }
   | { type: 'tool_approval_required'; runId: string; sessionId: string; approval: AgentPendingApproval }
   | { type: 'tool_result'; runId: string; sessionId: string; step: AgentToolStep }
-  | { type: 'run_finished'; runId: string; sessionId: string; message: AgentChatMessage; mutatedLibrary: boolean }
+  | { type: 'run_finished'; runId: string; sessionId: string; message: AgentChatMessage; mutatedLibrary: boolean; contextUsage?: AgentContextUsage }
   | { type: 'run_error'; runId: string; sessionId: string; error: string; aborted?: boolean };
+
+/** CJK-aware lightweight token estimator (avoids external tokenizer binaries while staying realistic for CN/EN papers). */
+export function estimateAgentTokens(text: string): number {
+  if (!text) return 0;
+  let cjk = 0;
+  let nonCjk = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (
+      (code >= 0x4e00 && code <= 0x9fff)
+      || (code >= 0x3400 && code <= 0x4dbf)
+      || (code >= 0x3000 && code <= 0x303f)
+      || (code >= 0xff00 && code <= 0xffef)
+    ) {
+      cjk++;
+    } else {
+      nonCjk++;
+    }
+  }
+  return Math.ceil(cjk * 1.45 + nonCjk * 0.28);
+}
+
+export function formatTokenCount(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0';
+  if (tokens >= 100000) return `${Math.round(tokens / 1000)}k`;
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(tokens));
+}
 
 /** Extract validated citations like [paper:<id>|p.3] or [p.3] (when scoped to a single paper). */
 export function extractAgentCitations(

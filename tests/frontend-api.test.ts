@@ -48,12 +48,25 @@ const agentSendRes = { runId: 'run-1', sessionId: 'session-1' };
 const agentDecision: import('../src/shared/contracts').AgentApprovalDecision = { runId: 'run-1', approvalId: 'app-1', approved: true };
 const agentSettingsObj: import('../src/shared/contracts').AgentSettings = {
   baseUrl: 'https://api.deepseek.com/v1', protocol: 'openai-chat', model: 'deepseek-chat', availableModels: ['deepseek-chat', 'deepseek-reasoner'], reasoningEffort: 'auto', configured: true, apiKeySet: true,
-  inheritedFromTranslation: false, temperature: 0.2, maxToolRounds: 8, writePolicy: 'ask', researchProfile: '', secureStorageAvailable: true,
+  inheritedFromTranslation: false, temperature: 0.2, maxToolRounds: 8, writePolicy: 'ask', allowOnlineSearch: true, contextWindowTokens: 128000, autoCompactThreshold: 0.75, researchProfile: '', secureStorageAvailable: true,
 };
-const agentSettingsPatch: import('../src/shared/contracts').AgentSettingsPatch = { protocol: 'openai-responses', model: 'deepseek-reasoner', availableModels: ['deepseek-chat', 'deepseek-reasoner'], reasoningEffort: 'high', temperature: 0.1 };
+const agentSettingsPatch: import('../src/shared/contracts').AgentSettingsPatch = { protocol: 'openai-responses', model: 'deepseek-reasoner', availableModels: ['deepseek-chat', 'deepseek-reasoner'], reasoningEffort: 'high', temperature: 0.1, allowOnlineSearch: false, contextWindowTokens: 64000, autoCompactThreshold: 0.85 };
+const agentCompactRes: import('../src/shared/contracts').AgentCompactResult = {
+  sessionId: 'session-1',
+  compacted: true,
+  message: '已压缩 4 条早期消息',
+  compaction: { summary: '压缩摘要', compactedThroughSeq: 4, compactedMessageCount: 4, updatedAt: '2026-11-25T00:00:00.000Z', model: 'deepseek-chat' },
+  contextUsage: { estimatedTokens: 1200, maxTokens: 128000, ratio: 0.009, systemTokens: 600, summaryTokens: 200, historyTokens: 400, activeMessagesCount: 4, compactedMessagesCount: 4, totalMessagesCount: 8, autoCompactThreshold: 0.75 },
+};
 const agentFetchInput: import('../src/shared/contracts').AgentFetchModelsInput = { baseUrl: 'https://api.deepseek.com/v1' };
 const agentModels: import('../src/shared/contracts').AgentModelOption[] = [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }];
 const agentTestRes: import('../src/shared/contracts').AgentConnectionTestResult = { ok: true, model: 'deepseek-chat', durationMs: 180, message: 'ok' };
+const agentMemoryInput: import('../src/shared/contracts').AgentMemoryInput = { title: '核心假设', category: 'finding', content: '统一 5 折交叉验证', pinned: true };
+const agentMemoryEntry: import('../src/shared/contracts').AgentMemoryEntry = { id: 'mem-1', title: '核心假设', category: 'finding', content: '统一 5 折交叉验证', pinned: true, source: 'user', createdAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-25T00:00:00.000Z' };
+const agentMemories = [agentMemoryEntry];
+const agentCustomSkillInput: import('../src/shared/contracts').AgentCustomSkillInput = { label: '公式核验', description: '核对公式符号', shortPrompt: '核查公式', instructions: '按符号表与假设核查', enabled: true };
+const agentCustomSkill: import('../src/shared/contracts').AgentCustomSkill = { id: 'skill-1', label: '公式核验', description: '核对公式符号', shortPrompt: '核查公式', instructions: '按符号表与假设核查', enabled: true, createdAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-25T00:00:00.000Z' };
+const agentCustomSkills = [agentCustomSkill];
 const ranking: JournalRankingResult = { state: 'not-queried', ranking: null, message: '未查询' };
 const search: AcademicSearchRequest = { engine: 'arxiv', query: 'attention' };
 const browserState: EmbeddedBrowserState = { open: false, engine: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, downloads: [] };
@@ -172,6 +185,7 @@ class FakeBridge implements QiduAPI {
   agentListSessions(): Promise<import('../src/shared/contracts').AgentSessionSummary[]> { return this.result('agentListSessions', [], agentSessions); }
   agentGetSession(sessionId: string): Promise<import('../src/shared/contracts').AgentSessionDetail | null> { return this.result('agentGetSession', [sessionId], agentSessionDetail); }
   agentDeleteSession(sessionId: string): Promise<void> { return this.result('agentDeleteSession', [sessionId], undefined); }
+  agentCompactSession(sessionId: string): Promise<import('../src/shared/contracts').AgentCompactResult> { return this.result('agentCompactSession', [sessionId], agentCompactRes); }
   agentSendMessage(request: import('../src/shared/contracts').AgentSendRequest): Promise<{ runId: string; sessionId: string }> { return this.result('agentSendMessage', [request], agentSendRes); }
   agentResolveApproval(decision: import('../src/shared/contracts').AgentApprovalDecision): Promise<void> { return this.result('agentResolveApproval', [decision], undefined); }
   agentAbortRun(runId: string): Promise<void> { return this.result('agentAbortRun', [runId], undefined); }
@@ -179,6 +193,12 @@ class FakeBridge implements QiduAPI {
   updateAgentSettings(patch: import('../src/shared/contracts').AgentSettingsPatch): Promise<import('../src/shared/contracts').AgentSettings> { return this.result('updateAgentSettings', [patch], agentSettingsObj); }
   agentFetchModels(input?: import('../src/shared/contracts').AgentFetchModelsInput): Promise<import('../src/shared/contracts').AgentModelOption[]> { return this.result('agentFetchModels', input === undefined ? [] : [input], agentModels); }
   agentTestConnection(input?: import('../src/shared/contracts').AgentFetchModelsInput): Promise<import('../src/shared/contracts').AgentConnectionTestResult> { return this.result('agentTestConnection', input === undefined ? [] : [input], agentTestRes); }
+  agentListMemories(): Promise<import('../src/shared/contracts').AgentMemoryEntry[]> { return this.result('agentListMemories', [], agentMemories); }
+  agentSaveMemory(input: import('../src/shared/contracts').AgentMemoryInput): Promise<import('../src/shared/contracts').AgentMemoryEntry> { return this.result('agentSaveMemory', [input], agentMemoryEntry); }
+  agentDeleteMemory(memoryId: string): Promise<void> { return this.result('agentDeleteMemory', [memoryId], undefined); }
+  agentListCustomSkills(): Promise<import('../src/shared/contracts').AgentCustomSkill[]> { return this.result('agentListCustomSkills', [], agentCustomSkills); }
+  agentSaveCustomSkill(input: import('../src/shared/contracts').AgentCustomSkillInput): Promise<import('../src/shared/contracts').AgentCustomSkill> { return this.result('agentSaveCustomSkill', [input], agentCustomSkill); }
+  agentDeleteCustomSkill(skillId: string): Promise<void> { return this.result('agentDeleteCustomSkill', [skillId], undefined); }
   lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
   lookupMetadataWithProvider(id: string, query?: import('../src/shared/contracts').MetadataQuery, options?: import('../src/shared/metadata-provider').MetadataProviderOptions): Promise<import('../src/shared/metadata-provider').MetadataProviderResult> { return this.result('lookupMetadataWithProvider', [id, query, options], providerLookup); }
   reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
@@ -267,6 +287,7 @@ const cases = {
   agentListSessions: { args: [], value: agentSessions, invoke: api => api.agentListSessions() },
   agentGetSession: { args: ['session-1'], value: agentSessionDetail, invoke: api => api.agentGetSession('session-1') },
   agentDeleteSession: { args: ['session-1'], value: undefined, invoke: api => api.agentDeleteSession('session-1') },
+  agentCompactSession: { args: ['session-1'], value: agentCompactRes, invoke: api => api.agentCompactSession('session-1') },
   agentSendMessage: { args: [agentSendReq], value: agentSendRes, invoke: api => api.agentSendMessage(agentSendReq) },
   agentResolveApproval: { args: [agentDecision], value: undefined, invoke: api => api.agentResolveApproval(agentDecision) },
   agentAbortRun: { args: ['run-1'], value: undefined, invoke: api => api.agentAbortRun('run-1') },
@@ -274,6 +295,12 @@ const cases = {
   updateAgentSettings: { args: [agentSettingsPatch], value: agentSettingsObj, invoke: api => api.updateAgentSettings(agentSettingsPatch) },
   agentFetchModels: { args: [agentFetchInput], value: agentModels, invoke: api => api.agentFetchModels(agentFetchInput) },
   agentTestConnection: { args: [agentFetchInput], value: agentTestRes, invoke: api => api.agentTestConnection(agentFetchInput) },
+  agentListMemories: { args: [], value: agentMemories, invoke: api => api.agentListMemories() },
+  agentSaveMemory: { args: [agentMemoryInput], value: agentMemoryEntry, invoke: api => api.agentSaveMemory(agentMemoryInput) },
+  agentDeleteMemory: { args: ['mem-1'], value: undefined, invoke: api => api.agentDeleteMemory('mem-1') },
+  agentListCustomSkills: { args: [], value: agentCustomSkills, invoke: api => api.agentListCustomSkills() },
+  agentSaveCustomSkill: { args: [agentCustomSkillInput], value: agentCustomSkill, invoke: api => api.agentSaveCustomSkill(agentCustomSkillInput) },
+  agentDeleteCustomSkill: { args: ['skill-1'], value: undefined, invoke: api => api.agentDeleteCustomSkill('skill-1') },
   lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
   lookupMetadataWithProvider: { args: ['paper-1', lookupQuery, providerOptions], value: providerLookup, invoke: api => api.lookupMetadataWithProvider('paper-1', lookupQuery, providerOptions) },
   reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },

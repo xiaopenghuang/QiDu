@@ -60,6 +60,7 @@ const api: QiduAPI = {
   agentListSessions: () => ipcRenderer.invoke('qidu:agentListSessions'),
   agentGetSession: sessionId => ipcRenderer.invoke('qidu:agentGetSession', sessionId),
   agentDeleteSession: sessionId => ipcRenderer.invoke('qidu:agentDeleteSession', sessionId),
+  agentCompactSession: sessionId => ipcRenderer.invoke('qidu:agentCompactSession', sessionId),
   agentSendMessage: request => ipcRenderer.invoke('qidu:agentSendMessage', request),
   agentResolveApproval: decision => ipcRenderer.invoke('qidu:agentResolveApproval', decision),
   agentAbortRun: runId => ipcRenderer.invoke('qidu:agentAbortRun', runId),
@@ -67,6 +68,12 @@ const api: QiduAPI = {
   updateAgentSettings: patch => ipcRenderer.invoke('qidu:updateAgentSettings', patch),
   agentFetchModels: input => ipcRenderer.invoke('qidu:agentFetchModels', input),
   agentTestConnection: input => ipcRenderer.invoke('qidu:agentTestConnection', input),
+  agentListMemories: () => ipcRenderer.invoke('qidu:agentListMemories'),
+  agentSaveMemory: input => ipcRenderer.invoke('qidu:agentSaveMemory', input),
+  agentDeleteMemory: memoryId => ipcRenderer.invoke('qidu:agentDeleteMemory', memoryId),
+  agentListCustomSkills: () => ipcRenderer.invoke('qidu:agentListCustomSkills'),
+  agentSaveCustomSkill: input => ipcRenderer.invoke('qidu:agentSaveCustomSkill', input),
+  agentDeleteCustomSkill: skillId => ipcRenderer.invoke('qidu:agentDeleteCustomSkill', skillId),
   onAgentEvent: listener => {
     const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/contracts').AgentStreamEvent) => listener(event);
     ipcRenderer.on('qidu:agentEvent', receive);

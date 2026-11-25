@@ -11,7 +11,7 @@ import { TranslationService } from './translation';
 import { runGroundedAiAssistant } from './ai-assistant';
 import { ResearchAgentService } from './agent/harness';
 import { adaptLibraryForAgent } from './agent/tools';
-import type { AgentApprovalDecision, AgentFetchModelsInput, AgentSendRequest, AgentSettingsPatch } from '../shared/contracts';
+import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch } from '../shared/contracts';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
@@ -207,6 +207,7 @@ function registerIPC() {
   handle('agentListSessions', () => researchAgent.listSessions());
   handle('agentGetSession', sessionId => researchAgent.getSession(id(sessionId)));
   handle('agentDeleteSession', sessionId => researchAgent.deleteSession(id(sessionId)));
+  handle('agentCompactSession', sessionId => researchAgent.compactSession(id(sessionId)));
   handle('agentSendMessage', request => researchAgent.startRun(object(request) as unknown as AgentSendRequest));
   handle('agentResolveApproval', decision => researchAgent.resolveApproval(object(decision) as unknown as AgentApprovalDecision));
   handle('agentAbortRun', runId => researchAgent.abortRun(id(runId)));
@@ -214,6 +215,12 @@ function registerIPC() {
   handle('updateAgentSettings', patch => researchAgent.updateSettings(object(patch) as unknown as AgentSettingsPatch));
   handle('agentFetchModels', input => researchAgent.fetchModels(input === undefined ? undefined : object(input) as unknown as AgentFetchModelsInput));
   handle('agentTestConnection', input => researchAgent.testConnection(input === undefined ? undefined : object(input) as unknown as AgentFetchModelsInput));
+  handle('agentListMemories', () => researchAgent.listMemories());
+  handle('agentSaveMemory', input => researchAgent.saveMemory(object(input) as unknown as AgentMemoryInput, 'user'));
+  handle('agentDeleteMemory', memoryId => researchAgent.deleteMemory(id(memoryId)));
+  handle('agentListCustomSkills', () => researchAgent.listCustomSkills());
+  handle('agentSaveCustomSkill', input => researchAgent.saveCustomSkill(object(input) as unknown as AgentCustomSkillInput));
+  handle('agentDeleteCustomSkill', skillId => researchAgent.deleteCustomSkill(id(skillId)));
   handle('importPdfs', value => fileOperation(async () => {
     const options = importOptions(value);
     const result = await dialog.showOpenDialog(window!, { title: '导入 PDF 文献', filters: [{ name: 'PDF 文献', extensions: ['pdf'] }], properties: ['openFile', 'multiSelections'] });
@@ -430,6 +437,14 @@ if (!app.requestSingleInstanceLock()) {
       });
       researchAgent = new ResearchAgentService(app.getPath('userData'), {
         library: adaptLibraryForAgent(library),
+        onlineSearch: {
+          search: (query, source) => academicSearch.search({ query, source, page: 1 }),
+          saveReference: (resultId, retrievedAt) => {
+            const resolved = resolveSearchResult(resultId, retrievedAt);
+            const saved = library.saveReference(resolved);
+            return { id: saved.id, title: saved.result.metadata.title };
+          },
+        },
         getAiCredentials: () => translation.getAiCredentialsForAssistant(),
         vault,
         emit: event => { if (window && !window.isDestroyed()) window.webContents.send('qidu:agentEvent', event); },
