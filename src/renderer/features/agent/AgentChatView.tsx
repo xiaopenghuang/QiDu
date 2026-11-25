@@ -1,10 +1,11 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AGENT_REASONING_LEVELS, AGENT_SKILLS, formatTokenCount } from '../../../shared/agent';
 import type {
   AgentChatMessage,
   AgentCitation,
   AgentContextUsage,
   AgentCustomSkill,
+  AgentImageAttachment,
   AgentMentionRef,
   AgentPendingApproval,
   AgentReasoningEffort,
@@ -129,10 +130,48 @@ function useTypewriter(phrases: readonly string[], enabled: boolean): string {
   return current.slice(0, charCount);
 }
 
+async function fileToScaledImageAttachment(file: File): Promise<AgentImageAttachment | null> {
+  const mime = file.type;
+  if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') return null;
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('读取剪贴板图片失败'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('解析图片失败'));
+    el.src = rawDataUrl;
+  });
+  const maxDim = 1500;
+  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(4, Math.round((img.naturalWidth || 1) * scale));
+  canvas.height = Math.max(4, Math.round((img.naturalHeight || 1) * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const outMime: 'image/png' | 'image/jpeg' = mime === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  const dataUrl = outMime === 'image/jpeg' ? canvas.toDataURL('image/jpeg', 0.9) : canvas.toDataURL('image/png');
+  canvas.width = 0;
+  canvas.height = 0;
+  return {
+    id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    dataUrl,
+    mimeType: outMime,
+    label: file.name && file.name !== 'image.png' ? file.name.slice(0, 40) : '粘贴截图',
+  };
+}
+
 export interface AgentChatViewProps {
   api: QiduAPI;
   scope: AgentScope;
   sessionId: string | null;
+  pendingVisual?: { prompt: string; image: AgentImageAttachment; nonce: number };
   resetNonce?: number;
   refreshNonce?: number;
   compact?: boolean;
@@ -156,7 +195,7 @@ export interface AgentChatViewProps {
 }
 
 export function AgentChatView({
-  api, scope, sessionId, resetNonce = 0, refreshNonce = 0, compact = false, disabled = false, scopeLabel,
+  api, scope, sessionId, pendingVisual, resetNonce = 0, refreshNonce = 0, compact = false, disabled = false, scopeLabel,
   papers = [], collections = [], customSkills = [], currentModel, availableModels = [], reasoningEffort = 'auto',
   onSelectModel, onSelectReasoning, onScopeChange, onSessionResolved, onLibraryMutated,
   onOpenCitation, onCopyText, onSaveToNote, onOpenSettings,
@@ -169,7 +208,9 @@ export function AgentChatView({
   const [input, setInput] = useState('');
   const [activeSkill, setActiveSkill] = useState<string | undefined>(undefined);
   const [mentions, setMentions] = useState<AgentMentionRef[]>([]);
+  const [attachedImages, setAttachedImages] = useState<AgentImageAttachment[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const handledVisualNonceRef = useRef<number | undefined>(undefined);
   const [streamingText, setStreamingText] = useState('');
   const [streamingReasoning, setStreamingReasoning] = useState('');
   const [streamingModel, setStreamingModel] = useState('');
@@ -471,10 +512,15 @@ export function AgentChatView({
     }
   }, [api, compacting, disabled]);
 
-  const send = useCallback(async (overrideText?: string, overrideSkill?: string) => {
+  const send = useCallback(async (
+    overrideText?: string,
+    overrideSkill?: string,
+    overrideImages?: readonly AgentImageAttachment[],
+  ) => {
     const text = (overrideText ?? input).trim();
-    if (!text || activeRunIdRef.current || disabled || compacting) return;
-    if (/^\/(?:compact|压缩|压缩上下文)$/i.test(text)) {
+    const imagesToSend = (overrideImages ?? attachedImages).slice(0, 3);
+    if ((!text && imagesToSend.length === 0) || activeRunIdRef.current || disabled || compacting) return;
+    if (!imagesToSend.length && /^\/(?:compact|压缩|压缩上下文)$/i.test(text)) {
       setInput('');
       if (!sessionIdRef.current) {
         setCompactNotice('当前为全新对话，无需压缩上下文');
@@ -489,6 +535,7 @@ export function AgentChatView({
     setCompactNotice('');
     setInput('');
     setMentions([]);
+    setAttachedImages([]);
     setScopePickerOpen(false);
     setModelPickerOpen(false);
     setReasoningPickerOpen(false);
@@ -501,9 +548,10 @@ export function AgentChatView({
       const started = await api.agentSendMessage({
         sessionId: sessionIdRef.current ?? undefined,
         scope,
-        message: text,
+        message: text || '请结合附带的图片进行专业科研解读并指出关键信息。',
         ...(skillToUse ? { skillId: skillToUse } : {}),
         ...(mentionsToSend.length > 0 ? { mentions: mentionsToSend } : {}),
+        ...(imagesToSend.length > 0 ? { images: imagesToSend } : {}),
       });
       setActiveRunId(started.runId);
       if (started.sessionId !== sessionIdRef.current) onSessionResolved?.(started.sessionId);
@@ -511,9 +559,45 @@ export function AgentChatView({
       setActiveRunId(null);
       setInput(text);
       setMentions(mentionsToSend);
+      setAttachedImages(imagesToSend);
       setError(cleanError(cause, '启动科研智能体失败，请检查 Agent 模型配置'));
     }
-  }, [activeSkill, api, compacting, disabled, input, mentions, onSessionResolved, runCompactSession, scope]);
+  }, [activeSkill, api, attachedImages, compacting, disabled, input, mentions, onSessionResolved, runCompactSession, scope]);
+
+  useEffect(() => {
+    if (!pendingVisual || pendingVisual.nonce === handledVisualNonceRef.current) return;
+    if (activeRunIdRef.current || disabled || compacting) {
+      // Stage into composer if currently busy so nothing is lost
+      handledVisualNonceRef.current = pendingVisual.nonce;
+      setAttachedImages(prev => [...prev, pendingVisual.image].slice(-3));
+      setInput(pendingVisual.prompt);
+      return;
+    }
+    handledVisualNonceRef.current = pendingVisual.nonce;
+    void send(pendingVisual.prompt, undefined, [pendingVisual.image]);
+  }, [compacting, disabled, pendingVisual, send]);
+
+  const handleComposerPaste = useCallback((event: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length === 0) return;
+    event.preventDefault();
+    void Promise.all(imageFiles.slice(0, 3).map(f => fileToScaledImageAttachment(f).catch(() => null))).then(results => {
+      const valid = results.filter((r): r is AgentImageAttachment => r !== null);
+      if (valid.length > 0) {
+        setAttachedImages(prev => [...prev, ...valid].slice(-3));
+        pulseAndFocusComposer();
+      }
+    });
+  }, [pulseAndFocusComposer]);
 
   const resolveApproval = async (approved: boolean) => {
     if (!pendingApproval) return;
@@ -1028,6 +1112,26 @@ export function AgentChatView({
           </div>
         )}
 
+        {/* Attached Image Thumbnails (Area Crop / Clipboard Paste) */}
+        {attachedImages.length > 0 && (
+          <div className="agent-attached-images" aria-label="已附带的论文截图或图表">
+            {attachedImages.map(img => (
+              <div key={img.id} className="agent-attached-img-card">
+                <img src={img.dataUrl} alt={img.label || '附图'} />
+                <span className="agent-attached-img-label">{img.label || '截图'}</span>
+                <button
+                  type="button"
+                  className="agent-attached-img-remove"
+                  aria-label={'移除附图 ' + (img.label || '')}
+                  onClick={() => setAttachedImages(prev => prev.filter(item => item.id !== img.id))}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           rows={2}
@@ -1037,11 +1141,12 @@ export function AgentChatView({
           aria-label="向科研智能体提问或下达研究任务"
           placeholder={
             compact
-              ? '追问本篇方法、实验细节，或整理笔记（Enter 发送）'
-              : (placeholders[placeholderIndex % placeholders.length] ?? '问文献、@ 指定多篇论文对比，或键入 / 唤出技能…')
+              ? '追问本篇方法、粘贴图表/公式截图（Ctrl+V），或整理笔记（Enter 发送）'
+              : (placeholders[placeholderIndex % placeholders.length] ?? '键入 @ 指定多篇论文对比，粘贴截图（Ctrl+V）解读图表，或 / 唤出技能…')
           }
           onFocus={() => setInputFocused(true)}
           onBlur={() => setInputFocused(false)}
+          onPaste={handleComposerPaste}
           onChange={event => {
             setInput(event.target.value);
           }}
@@ -1099,7 +1204,7 @@ export function AgentChatView({
             }
             if (((event.ctrlKey || event.metaKey) && event.key === 'Enter')
               || (!event.shiftKey && !event.altKey && event.key === 'Enter')) {
-              if (input.trim() && !busy) {
+              if ((input.trim() || attachedImages.length > 0) && !busy) {
                 event.preventDefault();
                 void send();
               }
@@ -1223,7 +1328,7 @@ export function AgentChatView({
                 className="primary agent-send-circle"
                 aria-label="发送给科研智能体"
                 title="发送 (Enter)"
-                disabled={busy || !input.trim()}
+                disabled={busy || (!input.trim() && attachedImages.length === 0)}
               >
                 <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 19V5M6 11l6-6 6 6" />
@@ -1443,6 +1548,18 @@ export function AgentChatView({
                               @专题:{item.label}
                             </span>
                           )
+                        ))}
+                      </div>
+                    )}
+                    {msg.images && msg.images.length > 0 && (
+                      <div className="agent-user-images" aria-label="随提问发送的图表或公式截图">
+                        {msg.images.map(img => (
+                          <figure key={img.id} className="agent-user-img-thumb">
+                            <img src={img.dataUrl} alt={img.label || '论文截图'} />
+                            {(img.label || img.page) && (
+                              <figcaption>{img.label || `第 ${img.page} 页截图`}</figcaption>
+                            )}
+                          </figure>
                         ))}
                       </div>
                     )}

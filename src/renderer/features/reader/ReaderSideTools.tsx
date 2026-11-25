@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentCustomSkill, AgentSessionSummary, AgentSettings, AiAssistantKind, AiAssistantResult, Paper, QiduAPI, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
+import type { AgentCustomSkill, AgentImageAttachment, AgentSessionSummary, AgentSettings, AiAssistantKind, AiAssistantResult, Paper, QiduAPI, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
 import { TRANSLATION_PROVIDERS } from '../../../shared/translation';
 import { AgentChatView } from '../agent/AgentChatView';
 import { AgentSettingsDialog } from '../agent/AgentSettingsDialog';
@@ -184,6 +184,7 @@ interface ReaderAiPanelProps {
   paper: Paper;
   busy: boolean;
   handoffSession?: { sessionId: string; nonce: number };
+  pendingVisual?: { prompt: string; image: AgentImageAttachment; nonce: number };
   onRunAssistant(kind: AiAssistantKind, question?: string, forceRefresh?: boolean): Promise<AiAssistantResult>;
   onJumpToPage(page: number): void;
   onOpenOtherPaper?(paperId: string, page: number, sessionId: string | null): void;
@@ -199,7 +200,7 @@ const QUICK_QUESTIONS = [
   '论文提到了哪些局限性或未来研究方向？',
 ];
 
-export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant, onJumpToPage, onOpenOtherPaper, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
+export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual, onRunAssistant, onJumpToPage, onOpenOtherPaper, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
   const [mode, setMode] = useState<'agent' | 'quick'>('agent');
   const [agentSessionId, setAgentSessionId] = useState<string | null>(() => handoffSession?.sessionId ?? null);
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
@@ -222,6 +223,11 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant
       return [] as AgentSessionSummary[];
     }
   }, [api]);
+
+  // Switch to agent mode automatically when user triggers area-box Vision analysis
+  useEffect(() => {
+    if (pendingVisual) setMode('agent');
+  }, [pendingVisual]);
 
   // Apply explicit citation-jump handoff immediately (keeps exact ongoing Agent conversation!)
   useEffect(() => {
@@ -327,6 +333,7 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant
             api={api}
             scope={{ kind: 'paper', paperId: paper.id }}
             sessionId={agentSessionId}
+            pendingVisual={pendingVisual}
             compact
             disabled={busy}
             scopeLabel={(paper.bibliographicTitle || paper.title).slice(0, 22)}

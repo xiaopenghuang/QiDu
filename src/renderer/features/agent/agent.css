@@ -4072,3 +4072,151 @@
   background: rgba(110, 198, 174, 0.12);
   border-color: rgba(110, 198, 174, 0.32);
 }
+
+/* ================================================================
+   Phase 3A: Multimodal Vision Image Attachments & Area Bubble Actions
+   ================================================================ */
+
+.agent-attached-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px 2px;
+}
+
+.agent-attached-img-card {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 210px;
+  padding: 4px 24px 4px 4px;
+  border: 1px solid var(--line-strong, #d4d1c7);
+  border-radius: 8px;
+  background: var(--bg-canvas, #faf9f6);
+}
+
+.agent-attached-img-card img {
+  width: 38px;
+  height: 38px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--line, #e5e3dc);
+  background: #ffffff;
+  flex: none;
+}
+
+.agent-attached-img-label {
+  font-size: 11px;
+  color: var(--ink-secondary, #4a4842);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-attached-img-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted, #78756d);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.agent-attached-img-remove:hover {
+  background: rgba(220, 38, 38, 0.12);
+  color: #dc2626;
+}
+
+.agent-user-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.agent-user-img-thumb {
+  margin: 0;
+  padding: 4px;
+  border: 1px solid rgba(31, 78, 67, 0.22);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.85);
+  max-width: 220px;
+}
+
+.agent-user-img-thumb img {
+  display: block;
+  max-width: 100%;
+  max-height: 140px;
+  border-radius: 5px;
+  object-fit: contain;
+  background: #ffffff;
+}
+
+.agent-user-img-thumb figcaption {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--muted, #78756d);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-bubble-vision-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line-subtle, #efeee9);
+}
+
+.reader-bubble-vision-btn {
+  flex: 1;
+  height: 25px;
+  min-height: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(31, 78, 67, 0.26);
+  background: var(--green-soft, #ebf3f0);
+  color: var(--green, #1f4e43);
+  font-size: 11.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.reader-bubble-vision-btn:hover:not(:disabled) {
+  background: var(--green, #1f4e43);
+  border-color: var(--green, #1f4e43);
+  color: #ffffff;
+}
+
+:root[data-app-theme="dark"] .agent-attached-img-card,
+:root[data-app-theme="dark"] .agent-user-img-thumb {
+  background: #23221f;
+  border-color: var(--line-strong);
+}
+
+:root[data-app-theme="dark"] .reader-bubble-vision-row {
+  border-top-color: var(--line);
+}
+
+:root[data-app-theme="dark"] .reader-bubble-vision-btn {
+  background: rgba(110, 198, 174, 0.14);
+  border-color: rgba(110, 198, 174, 0.34);
+  color: var(--green);
+}
+
+:root[data-app-theme="dark"] .reader-bubble-vision-btn:hover:not(:disabled) {
+  background: var(--green);
+  color: #161614;
+}

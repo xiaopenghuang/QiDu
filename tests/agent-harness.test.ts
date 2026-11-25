@@ -813,3 +813,94 @@ test('ResearchAgentService supports configurable context window, manual & auto c
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ResearchAgentService Phase 3A: multimodal Vision images work across openai-chat, openai-responses, and anthropic-messages', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-vision-'));
+  const fake = makeFakeLibrary();
+  const capturedBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+  let onDone: ((event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void) | null = null;
+
+  const samplePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  const service = new ResearchAgentService(dir, {
+    library: fake.port,
+    getAiCredentials: async () => ({ baseUrl: 'https://relay.example.com/v1', model: 'gpt-4o', apiKey: 'sk-vision' }),
+    vault: {
+      available: async () => true,
+      encrypt: async value => Buffer.from('enc:' + value, 'utf8'),
+      decrypt: async bytes => Buffer.from(bytes).toString('utf8').replace(/^enc:/, ''),
+    },
+    emit: event => {
+      if (event.type === 'run_finished') onDone?.(event);
+    },
+    fetchImpl: async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      capturedBodies.push({ url, body });
+      if (url.endsWith('/responses')) {
+        return new Response(JSON.stringify({ output_text: 'Responses 已识别公式 [p.2]' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.endsWith('/messages')) {
+        return new Response(JSON.stringify({ content: [{ type: 'text', text: 'Anthropic 已识别表格 [p.2]' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'Chat 已识别图表 [p.2]' } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  try {
+    // 1. OpenAI Chat protocol + invalid SVG rejected
+    await service.updateSettings({ baseUrl: 'https://relay.example.com/v1', protocol: 'openai-chat', model: 'gpt-4o', apiKey: 'sk-vision' });
+    let doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    const s1 = await service.startRun({
+      scope: { kind: 'paper', paperId: 'paper-1' },
+      message: '解读这张曲线图',
+      images: [
+        { id: 'img-ok', dataUrl: samplePng, mimeType: 'image/png', label: '第 2 页图表', page: 2 },
+        { id: 'img-bad', dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', mimeType: 'image/png', label: 'unsafe' },
+      ],
+    });
+    await doneP;
+    const savedSession = service.getSession(s1.sessionId);
+    assert.equal(savedSession?.messages[0].images?.length, 1);
+    assert.equal(savedSession?.messages[0].images?.[0].id, 'img-ok');
+    const chatMsgs = capturedBodies[0].body.messages as Array<{ role: string; content: unknown }>;
+    const chatUserContent = chatMsgs.find(m => m.role === 'user')?.content as Array<Record<string, unknown>>;
+    assert.ok(Array.isArray(chatUserContent));
+    assert.equal(chatUserContent[1].type, 'image_url');
+
+    // 2. OpenAI Responses protocol
+    await service.updateSettings({ protocol: 'openai-responses', model: 'gpt-5' });
+    doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({
+      scope: { kind: 'paper', paperId: 'paper-1' },
+      message: '转写这个公式为 LaTeX',
+      images: [{ id: 'img-eq', dataUrl: samplePng, mimeType: 'image/png', label: '第 2 页公式', page: 2 }],
+    });
+    await doneP;
+    const respInput = capturedBodies[1].body.input as Array<{ role?: string; content?: unknown }>;
+    const respUserContent = respInput.find(m => m.role === 'user')?.content as Array<Record<string, unknown>>;
+    assert.ok(Array.isArray(respUserContent));
+    assert.equal(respUserContent[1].type, 'input_image');
+
+    // 3. Anthropic Messages protocol
+    await service.updateSettings({ protocol: 'anthropic-messages', model: 'claude-sonnet-4' });
+    doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({
+      scope: { kind: 'paper', paperId: 'paper-1' },
+      message: '把这张表转成 Markdown',
+      images: [{ id: 'img-tbl', dataUrl: samplePng, mimeType: 'image/png', label: '第 2 页表格', page: 2 }],
+    });
+    await doneP;
+    const claudeMsgs = capturedBodies[2].body.messages as Array<{ role: string; content: unknown }>;
+    const claudeUserContent = claudeMsgs.find(m => m.role === 'user')?.content as Array<Record<string, unknown>>;
+    assert.ok(Array.isArray(claudeUserContent));
+    assert.equal(claudeUserContent[0].type, 'image');
+    const src = claudeUserContent[0].source as { type: string; media_type: string; data: string };
+    assert.equal(src.type, 'base64');
+    assert.equal(src.media_type, 'image/png');
+    assert.ok(!src.data.startsWith('data:'));
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

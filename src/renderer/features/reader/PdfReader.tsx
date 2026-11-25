@@ -7,12 +7,12 @@ import { loadPdfDocument } from '../search/pdf-text';
 import { usePdfSearch } from '../search/use-pdf-search';
 import { MAX_SEARCH_MATCHES, type PdfSearchMatch } from '../search/matching';
 import viewerCss from 'pdfjs-dist/web/pdf_viewer.css?inline';
-import type { AiAssistantKind, AiAssistantResult, Annotation, AnnotationRect, AnnotationStyle, Note, PdfReaderProps } from '../../../shared/contracts';
+import type { AgentImageAttachment, AiAssistantKind, AiAssistantResult, Annotation, AnnotationRect, AnnotationStyle, Note, PdfReaderProps } from '../../../shared/contracts';
 import { annotationFragments, annotationPageLabel, annotationSelectionError, sameAnnotationSelection, saveAnnotationSelection } from './annotation-selection';
 import { annotationEditConflict, annotationEditConflictMessage, annotationStyle, applyAnnotationEditResult, createAnnotationEditDraft, filterAnnotations, hasAnnotationEditChanges, sameAnnotation, saveAnnotationEdit, type AnnotationEditDraft, type AnnotationFilters } from './annotation-edit';
 import ReaderNotes from './ReaderNotes';
 import { ReaderIcon } from './ReaderIcons';
-import { ReaderAnnotationBubble, ReaderSelectionPopover, type FloatingPoint } from './ReaderSelectionPopover';
+import { ReaderAnnotationBubble, ReaderSelectionPopover, type AreaVisionAction, type FloatingPoint } from './ReaderSelectionPopover';
 import { ReaderContextMenu, type ReaderContextTarget } from './ReaderContextMenu';
 import { ReaderThumbnails } from './ReaderThumbnails';
 import { ReaderLinkPreview } from './ReaderLinkPreview';
@@ -639,41 +639,50 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     }, 340);
   }, [clearLinkHoverTimers]);
 
-  async function copyAreaAnnotationScreenshot(annotation: Annotation) {
+  const [pendingAgentVisual, setPendingAgentVisual] = useState<{ prompt: string; image: AgentImageAttachment; nonce: number } | undefined>(undefined);
+
+  async function renderAreaAnnotationCrop(annotation: Annotation, maxDim = 1600): Promise<{ blob: Blob; dataUrl: string }> {
     const rect = annotation.rects[0];
-    if (!rect || !pdf) return;
+    if (!rect || !pdf) throw new Error('无法定位框选区域');
+    let sourceCanvas: HTMLCanvasElement | null = null;
+    let disposeOffscreen = false;
+    const liveCanvas = viewportRef.current?.querySelector<HTMLCanvasElement>('[data-annotation-page="' + annotation.page + '"] canvas');
+    if (liveCanvas && liveCanvas.width > 0 && liveCanvas.height > 0) {
+      sourceCanvas = liveCanvas;
+    } else {
+      const pdfPage = await pdf.getPage(annotation.page);
+      const vp = pdfPage.getViewport({ scale: 2, rotation });
+      const off = document.createElement('canvas');
+      off.width = Math.max(1, Math.round(vp.width));
+      off.height = Math.max(1, Math.round(vp.height));
+      await pdfPage.render({ canvas: off, viewport: vp }).promise;
+      sourceCanvas = off;
+      disposeOffscreen = true;
+    }
+    const sx = Math.max(0, Math.round(rect.x * sourceCanvas.width));
+    const sy = Math.max(0, Math.round(rect.y * sourceCanvas.height));
+    const sw = Math.max(4, Math.min(sourceCanvas.width - sx, Math.round(rect.width * sourceCanvas.width)));
+    const sh = Math.max(4, Math.min(sourceCanvas.height - sy, Math.round(rect.height * sourceCanvas.height)));
+    const ratio = Math.min(1, maxDim / Math.max(sw, sh));
+    const out = document.createElement('canvas');
+    out.width = Math.max(4, Math.round(sw * ratio));
+    out.height = Math.max(4, Math.round(sh * ratio));
+    const ctx = out.getContext('2d');
+    if (!ctx) throw new Error('无法创建截图画布');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    if (disposeOffscreen) { sourceCanvas.width = 0; sourceCanvas.height = 0; }
+    const dataUrl = out.toDataURL('image/png');
+    const blob = await new Promise<Blob | null>(resolve => out.toBlob(resolve, 'image/png'));
+    out.width = 0; out.height = 0;
+    if (!blob) throw new Error('无法导出 PNG 截图');
+    return { blob, dataUrl };
+  }
+
+  async function copyAreaAnnotationScreenshot(annotation: Annotation) {
     try {
-      let sourceCanvas: HTMLCanvasElement | null = null;
-      let disposeOffscreen = false;
-      const liveCanvas = viewportRef.current?.querySelector<HTMLCanvasElement>('[data-annotation-page="' + annotation.page + '"] canvas');
-      if (liveCanvas && liveCanvas.width > 0 && liveCanvas.height > 0) {
-        sourceCanvas = liveCanvas;
-      } else {
-        const pdfPage = await pdf.getPage(annotation.page);
-        const vp = pdfPage.getViewport({ scale: 2, rotation });
-        const off = document.createElement('canvas');
-        off.width = Math.max(1, Math.round(vp.width));
-        off.height = Math.max(1, Math.round(vp.height));
-        await pdfPage.render({ canvas: off, viewport: vp }).promise;
-        sourceCanvas = off;
-        disposeOffscreen = true;
-      }
-      const sx = Math.max(0, Math.round(rect.x * sourceCanvas.width));
-      const sy = Math.max(0, Math.round(rect.y * sourceCanvas.height));
-      const sw = Math.max(4, Math.min(sourceCanvas.width - sx, Math.round(rect.width * sourceCanvas.width)));
-      const sh = Math.max(4, Math.min(sourceCanvas.height - sy, Math.round(rect.height * sourceCanvas.height)));
-      const out = document.createElement('canvas');
-      out.width = sw;
-      out.height = sh;
-      const ctx = out.getContext('2d');
-      if (!ctx) throw new Error('无法创建截图画布');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, sw, sh);
-      ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-      if (disposeOffscreen) { sourceCanvas.width = 0; sourceCanvas.height = 0; }
-      const blob = await new Promise<Blob | null>(resolve => out.toBlob(resolve, 'image/png'));
-      out.width = 0; out.height = 0;
-      if (!blob) throw new Error('无法导出 PNG 截图');
+      const { blob } = await renderAreaAnnotationCrop(annotation, 2400);
       if (navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         showToast('已复制框选区域高清截图到剪贴板');
@@ -682,6 +691,44 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
       }
     } catch (error) {
       setActionError('复制截图失败：' + errorText(error));
+    }
+  }
+
+  async function askAgentAboutAreaAnnotation(annotation: Annotation, mode: AreaVisionAction) {
+    try {
+      const { dataUrl } = await renderAreaAnnotationCrop(annotation, 1500);
+      const pageTag = `[p.${annotation.page}]`;
+      const modeSpec: Record<AreaVisionAction, { label: string; prompt: string }> = {
+        explain: {
+          label: `第 ${annotation.page} 页图表`,
+          prompt: `请仔细解读这张来自本篇论文第 ${annotation.page} 页 ${pageTag} 的框选图表/示意图：说明坐标轴或模块含义、关键定量趋势、核心实验结论以及潜在局限。`,
+        },
+        formula: {
+          label: `第 ${annotation.page} 页公式`,
+          prompt: `请将这张来自本篇论文第 ${annotation.page} 页 ${pageTag} 的公式截图准确转写为标准 LaTeX 源码（放在 \`\`\`latex 代码块中），并逐项解释核心符号定义、物理/数学假设与推导要点。`,
+        },
+        table: {
+          label: `第 ${annotation.page} 页表格`,
+          prompt: `请将这张来自本篇论文第 ${annotation.page} 页 ${pageTag} 的表格截图精确还原为规范的 Markdown 表格，严禁篡改数值，并在表后用 2–3 条要点提炼最优指标与关键对比结论。`,
+        },
+      };
+      const spec = modeSpec[mode];
+      setActiveBubble(null);
+      setRightPanel('ai');
+      setPendingAgentVisual({
+        prompt: spec.prompt,
+        image: {
+          id: `area-${annotation.id}-${Date.now()}`,
+          dataUrl,
+          mimeType: 'image/png',
+          label: spec.label,
+          paperId: paper.id,
+          page: annotation.page,
+        },
+        nonce: Date.now(),
+      });
+    } catch (error) {
+      setActionError('发送框选区域给 AI 失败：' + errorText(error));
     }
   }
 
@@ -1436,6 +1483,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
               paper={paper}
               busy={mutationBusy}
               handoffSession={handoffAgentSession}
+              pendingVisual={pendingAgentVisual}
               onRunAssistant={runPaperAiAssistant}
               onJumpToPage={targetPage => void goToPage(targetPage)}
               onOpenOtherPaper={onOpenOtherPaper}
@@ -1496,6 +1544,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         onEdit={() => void editAnnotation(bubbleAnnotation)}
         onCopyQuote={() => { copyTextToClipboard(bubbleAnnotation.quote); showToast('已复制引文'); }}
         onCopyAreaImage={annotationStyle(bubbleAnnotation) === 'area' ? () => void copyAreaAnnotationScreenshot(bubbleAnnotation) : undefined}
+        onAskAreaVision={annotationStyle(bubbleAnnotation) === 'area' ? mode => void askAgentAboutAreaAnnotation(bubbleAnnotation, mode) : undefined}
         onExcerptToNote={() => { appendExcerptToNote(bubbleAnnotation.page, bubbleAnnotation.quote); setActiveBubble(null); }}
         onDelete={() => void deleteAnnotation(bubbleAnnotation)}
         onClose={() => { setActiveBubble(null); if (!annotationDraftRef.current) setSelectedId(null); }}

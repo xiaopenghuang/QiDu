@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentApiProtocol, AgentReasoningEffort } from '../../shared/agent';
+import type { AgentApiProtocol, AgentImageAttachment, AgentReasoningEffort } from '../../shared/agent';
 
 export function normalizeReasoningEffort(raw: unknown): AgentReasoningEffort {
   if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'auto') {
@@ -25,13 +25,18 @@ export interface LlmToolDefinition {
 
 export type LlmMessage =
   | { role: 'system'; content: string }
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: string; images?: readonly AgentImageAttachment[] }
   | {
     role: 'assistant';
     content: string | null;
     tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
   }
   | { role: 'tool'; tool_call_id: string; content: string };
+
+function stripDataUrlPrefix(dataUrl: string): string {
+  const idx = dataUrl.indexOf(',');
+  return idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl;
+}
 
 const ENDPOINT_SUFFIX_RE = /\/(?:chat\/completions|responses|messages|models)$/i;
 
@@ -140,7 +145,17 @@ export function buildStreamingRequest(
       if (msg.role === 'system') {
         systemParts.push(msg.content);
       } else if (msg.role === 'user') {
-        input.push({ role: 'user', content: msg.content });
+        if (msg.images && msg.images.length > 0) {
+          input.push({
+            role: 'user',
+            content: [
+              { type: 'input_text', text: msg.content },
+              ...msg.images.map(img => ({ type: 'input_image', image_url: img.dataUrl })),
+            ],
+          });
+        } else {
+          input.push({ role: 'user', content: msg.content });
+        }
       } else if (msg.role === 'assistant') {
         if (msg.content) input.push({ role: 'assistant', content: msg.content });
         for (const tc of msg.tool_calls ?? []) {
@@ -195,7 +210,24 @@ export function buildStreamingRequest(
       if (msg.role === 'system') {
         systemParts.push(msg.content);
       } else if (msg.role === 'user') {
-        outMessages.push({ role: 'user', content: msg.content });
+        if (msg.images && msg.images.length > 0) {
+          outMessages.push({
+            role: 'user',
+            content: [
+              ...msg.images.map(img => ({
+                type: 'image',
+                source: {
+                  type: 'base64',
+                  media_type: img.mimeType,
+                  data: stripDataUrlPrefix(img.dataUrl),
+                },
+              })),
+              { type: 'text', text: msg.content },
+            ],
+          });
+        } else {
+          outMessages.push({ role: 'user', content: msg.content });
+        }
       } else if (msg.role === 'assistant') {
         const blocks: Array<Record<string, unknown>> = [];
         if (msg.content) blocks.push({ type: 'text', text: msg.content });
@@ -250,6 +282,21 @@ export function buildStreamingRequest(
   // Default: OpenAI Chat Completions
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (apiKey) headers['Authorization'] = 'Bearer ' + apiKey;
+  const openAiMessages = messages.map(msg => {
+    if (msg.role === 'user' && msg.images && msg.images.length > 0) {
+      return {
+        role: 'user',
+        content: [
+          { type: 'text', text: msg.content },
+          ...msg.images.map(img => ({
+            type: 'image_url',
+            image_url: { url: img.dataUrl, detail: 'high' },
+          })),
+        ],
+      };
+    }
+    return msg;
+  });
   return {
     endpoint,
     headers,
@@ -258,7 +305,7 @@ export function buildStreamingRequest(
       temperature,
       stream: true,
       ...(reasoningEffort !== 'auto' ? { reasoning_effort: reasoningEffort } : {}),
-      messages,
+      messages: openAiMessages,
       ...(tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
     }),
   };

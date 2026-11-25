@@ -158,6 +158,15 @@ export interface AgentMentionRef {
   label: string;
 }
 
+export interface AgentImageAttachment {
+  id: string;
+  dataUrl: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  label?: string;
+  paperId?: string;
+  page?: number;
+}
+
 export interface AgentChatMessage {
   id: string;
   seq?: number;
@@ -167,6 +176,7 @@ export interface AgentChatMessage {
   createdAt: string;
   skillId?: string;
   mentions?: AgentMentionRef[];
+  images?: AgentImageAttachment[];
   toolCalls?: AgentToolStep[];
   citations?: AgentCitation[];
   model?: string;
@@ -223,6 +233,7 @@ export interface AgentSendRequest {
   message: string;
   skillId?: string;
   mentions?: AgentMentionRef[];
+  images?: AgentImageAttachment[];
 }
 
 export interface AgentPendingApproval {

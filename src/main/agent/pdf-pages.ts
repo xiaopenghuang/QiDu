@@ -5,7 +5,9 @@ import type { TextPage } from '../../shared/contracts';
 
 const MAX_PDF_BYTES = 200 * 1024 * 1024;
 const EXTRACT_TIMEOUT_MS = 15000;
+const EXTRACT_ALL_TIMEOUT_MS = 45000;
 const MAX_PAGE_CHARS = 12000;
+const MAX_INDEX_PAGES = 200;
 
 /**
  * Extract plain text for a bounded 1-based page range directly in the main process
@@ -15,6 +17,7 @@ export async function extractPdfPagesRange(
   bytes: Uint8Array,
   startPage: number,
   endPage: number,
+  timeoutMs = EXTRACT_TIMEOUT_MS,
 ): Promise<{ totalPages: number; pages: TextPage[] }> {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 8 || bytes.byteLength > MAX_PDF_BYTES) {
     throw new Error('PDF 数据无效或超过 200MB');
@@ -69,11 +72,17 @@ export async function extractPdfPagesRange(
     return await Promise.race([
       work(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('PDF 正文提取超时')), EXTRACT_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error('PDF 正文提取超时')), timeoutMs);
       }),
     ]);
   } finally {
     if (timer) clearTimeout(timer);
     await loading.destroy().catch(() => undefined);
   }
+}
+
+/** Extract all pages (bounded to MAX_INDEX_PAGES) for background full-text indexing. */
+export async function extractAllPdfTextPages(bytes: Uint8Array): Promise<TextPage[]> {
+  const res = await extractPdfPagesRange(bytes, 1, MAX_INDEX_PAGES, EXTRACT_ALL_TIMEOUT_MS);
+  return res.pages.filter(p => p.text.length > 0);
 }

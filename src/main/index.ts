@@ -11,6 +11,8 @@ import { TranslationService } from './translation';
 import { runGroundedAiAssistant } from './ai-assistant';
 import { ResearchAgentService } from './agent/harness';
 import { adaptLibraryForAgent } from './agent/tools';
+import { extractAllPdfTextPages } from './agent/pdf-pages';
+import { AutomaticTextIndexQueue } from './automatic-text-index';
 import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch } from '../shared/contracts';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
@@ -29,6 +31,7 @@ import { resolveMetadataQuery, resolveMetadataProviderQuery } from './metadata-q
 if (process.env.QIDU_DATA_DIR) app.setPath('userData', process.env.QIDU_DATA_DIR);
 let library: LibraryService;
 let metadataQueue: AutomaticMetadataQueue;
+let textIndexQueue: AutomaticTextIndexQueue;
 let metadataProviders: MetadataProviderService;
 let window: BrowserWindow | null = null;
 let embeddedBrowser: EmbeddedAcademicBrowser | null = null;
@@ -333,7 +336,7 @@ function registerIPC() {
     if (result.canceled) return false;
     const confirm = await dialog.showMessageBox(window!, { type: 'warning', title: '恢复文献库', message: '恢复将替换当前文献库，不会合并。', detail: '先校验备份与 PDF；当前库会自动保留一份恢复前备份。', buttons: ['取消', '恢复'], defaultId: 0, cancelId: 0 });
     if (confirm.response !== 1) return false;
-    metadataQueue.reset(); metadataProviders.reset(); research.resetAutomatic();
+    metadataQueue.reset(); textIndexQueue.reset(); metadataProviders.reset(); research.resetAutomatic();
     try { library.restore(result.filePaths[0]); } finally { resumeMetadata(); }
     return true;
   }));
@@ -341,6 +344,7 @@ function registerIPC() {
 function resumeMetadata() {
   for (const paper of library.snapshot().papers) if (paper.metadataStatus?.state === 'queued' || paper.metadataStatus?.state === 'processing') metadataQueue.enqueue(paper.id, paper.metadataStatus.online !== false);
   resumeRankings();
+  textIndexQueue.enqueueMissing(1800);
 }
 function resumeRankings() {
   for (const paper of library.snapshot().papers) {
@@ -461,10 +465,19 @@ if (!app.requestSingleInstanceLock()) {
           if (online !== false && status.state !== 'queued' && status.state !== 'processing') research.enqueueRanking(paperId);
         },
       });
+      textIndexQueue = new AutomaticTextIndexQueue({
+        snapshot: () => library.snapshot(),
+        readPdf: paperId => new Uint8Array(library.readPdf(paperId)),
+        extractPages: bytes => extractAllPdfTextPages(bytes),
+        replaceTextIndex: (paperId, sha256, pages) => library.replaceTextIndex(paperId, sha256, pages),
+      });
       importBatch = new ImportBatchRunner({
         validateOptions: options => { library.importFiles([], options); },
         importOne: (path, options) => library.importFiles([path], options),
-        enqueue: (paperId, online) => metadataQueue.enqueue(paperId, online),
+        enqueue: (paperId, online) => {
+          metadataQueue.enqueue(paperId, online);
+          textIndexQueue.enqueue(paperId, 200);
+        },
       });
       registerIPC(); Menu.setApplicationMenu(null); createWindow(); resumeMetadata();
     }
@@ -478,5 +491,5 @@ if (!app.requestSingleInstanceLock()) {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0 && library) createWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   // before-quit can still be cancelled by a dirty renderer's beforeunload handler.
-  app.on('will-quit', () => { metadataQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); researchAgent?.close(); translation?.close(); library?.close(); });
+  app.on('will-quit', () => { metadataQueue?.stop(); textIndexQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); researchAgent?.close(); translation?.close(); library?.close(); });
 }

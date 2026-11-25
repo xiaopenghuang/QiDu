@@ -360,6 +360,8 @@ export function ReaderSelectionPopover({
   );
 }
 
+export type AreaVisionAction = 'explain' | 'formula' | 'table';
+
 interface AnnotationBubbleProps {
   annotation: Annotation;
   anchor: FloatingPoint;
@@ -369,13 +371,14 @@ interface AnnotationBubbleProps {
   onEdit(): void;
   onCopyQuote(): void;
   onCopyAreaImage?(): void;
+  onAskAreaVision?(mode: AreaVisionAction): void;
   onExcerptToNote(): void;
   onDelete(): void;
   onClose(): void;
 }
 
 export function ReaderAnnotationBubble({
-  annotation, anchor, busy, onChangeColor, onChangeStyle, onEdit, onCopyQuote, onCopyAreaImage, onExcerptToNote, onDelete, onClose,
+  annotation, anchor, busy, onChangeColor, onChangeStyle, onEdit, onCopyQuote, onCopyAreaImage, onAskAreaVision, onExcerptToNote, onDelete, onClose,
 }: AnnotationBubbleProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: anchor.x, top: anchor.y });
@@ -461,6 +464,19 @@ export function ReaderAnnotationBubble({
           <ReaderIcon name="trash" size={14} />
         </button>
       </div>
+      {currentStyle === 'area' && onAskAreaVision && (
+        <div className="reader-bubble-vision-row" role="group" aria-label="多模态 AI 解读框选区域">
+          <button type="button" className="reader-bubble-vision-btn" disabled={busy} title="发送给多模态科研 Agent 解读该图表或示意图" onClick={() => onAskAreaVision('explain')}>
+            <span>✦ AI 解读图表</span>
+          </button>
+          <button type="button" className="reader-bubble-vision-btn" disabled={busy} title="识别框选公式为 LaTeX 并拆解符号含义" onClick={() => onAskAreaVision('formula')}>
+            <span>∑ 转 LaTeX</span>
+          </button>
+          <button type="button" className="reader-bubble-vision-btn" disabled={busy} title="识别框选表格为结构化 Markdown 表格" onClick={() => onAskAreaVision('table')}>
+            <span>▦ 转表格</span>
+          </button>
+        </div>
+      )}
       {annotation.comment && <p className="reader-bubble-comment">{annotation.comment}</p>}
     </div>
   );

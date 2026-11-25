@@ -16,6 +16,7 @@ import {
   type AgentCustomSkill,
   type AgentCustomSkillInput,
   type AgentFetchModelsInput,
+  type AgentImageAttachment,
   type AgentMemoryCategory,
   type AgentMemoryEntry,
   type AgentMemoryInput,
@@ -70,6 +71,40 @@ const MAX_REJECTIONS_PER_RUN = 2;
 const REQUEST_TIMEOUT_MS = 60000;
 const MODELS_TIMEOUT_MS = 15000;
 const MAX_HISTORY_MESSAGES_HARD_CAP = 60;
+
+const MAX_IMAGE_DATA_URL_CHARS = 2_800_000;
+const MAX_IMAGES_PER_MESSAGE = 3;
+const IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const TOKENS_PER_IMAGE_ESTIMATE = 765;
+
+function validateAgentImages(raw: unknown): AgentImageAttachment[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const out: AgentImageAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as { id?: unknown; dataUrl?: unknown; label?: unknown; paperId?: unknown; page?: unknown };
+    if (typeof obj.dataUrl !== 'string') continue;
+    const dataUrl = obj.dataUrl.trim();
+    if (dataUrl.length < 32 || dataUrl.length > MAX_IMAGE_DATA_URL_CHARS) continue;
+    const match = IMAGE_DATA_URL_RE.exec(dataUrl);
+    if (!match) continue;
+    const mimeType = `image/${match[1]}` as 'image/png' | 'image/jpeg' | 'image/webp';
+    const id = typeof obj.id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(obj.id) ? obj.id : randomUUID();
+    const label = typeof obj.label === 'string' ? obj.label.trim().slice(0, 120) : undefined;
+    const paperId = typeof obj.paperId === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(obj.paperId) ? obj.paperId : undefined;
+    const page = typeof obj.page === 'number' && Number.isInteger(obj.page) && obj.page >= 1 && obj.page <= 9999 ? obj.page : undefined;
+    out.push({
+      id,
+      dataUrl,
+      mimeType,
+      ...(label ? { label } : {}),
+      ...(paperId ? { paperId } : {}),
+      ...(page !== undefined ? { page } : {}),
+    });
+    if (out.length >= MAX_IMAGES_PER_MESSAGE) break;
+  }
+  return out;
+}
 
 function normalizeContextWindowTokens(raw: unknown): number {
   const n = Number(raw);
@@ -774,7 +809,8 @@ export class ResearchAgentService {
         compactedMessagesCount++;
       } else {
         activeMessagesCount++;
-        historyTokens += estimateAgentTokens(msg.content.slice(0, 12000)) + 16;
+        const imgTokens = (msg.images?.length ?? 0) * TOKENS_PER_IMAGE_ESTIMATE;
+        historyTokens += estimateAgentTokens(msg.content.slice(0, 12000)) + imgTokens + 16;
       }
     }
     const estimatedTokens = systemTokens + summaryTokens + historyTokens;
@@ -966,7 +1002,9 @@ export class ResearchAgentService {
   async startRun(rawRequest: AgentSendRequest): Promise<{ runId: string; sessionId: string }> {
     if (!rawRequest || typeof rawRequest !== 'object') throw new Error('智能体请求参数无效');
     const messageText = typeof rawRequest.message === 'string' ? rawRequest.message.trim().slice(0, 6000) : '';
-    if (!messageText) throw new Error('请输入你想让科研助手执行的任务或问题');
+    const msgImages = validateAgentImages(rawRequest.images);
+    if (!messageText && msgImages.length === 0) throw new Error('请输入你想让科研助手执行的任务或问题');
+    const effectiveMessage = messageText || '请结合附带的图片进行专业科研解读并指出关键信息。';
     const scope = validateScope(rawRequest.scope);
     const skillId = validateSkillId(rawRequest.skillId);
     const mentions = this.validateMentions(rawRequest.mentions);
@@ -988,7 +1026,7 @@ export class ResearchAgentService {
     let session = sessionId ? this.getSession(sessionId) : null;
     if (!session) {
       sessionId = randomUUID();
-      const title = messageText.replace(/\s+/g, ' ').slice(0, 38) || '科研对话';
+      const title = effectiveMessage.replace(/\s+/g, ' ').slice(0, 38) || '科研对话';
       this.db.prepare('INSERT INTO agent_sessions (id, title, scope_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
         .run(sessionId, title, JSON.stringify(scope), now, now);
       session = this.getSession(sessionId)!;
@@ -1000,10 +1038,11 @@ export class ResearchAgentService {
     const userMessage: AgentChatMessage = {
       id: randomUUID(),
       role: 'user',
-      content: messageText,
+      content: effectiveMessage,
       createdAt: now,
       ...(skillId ? { skillId } : {}),
       ...(mentions.length > 0 ? { mentions } : {}),
+      ...(msgImages.length > 0 ? { images: msgImages } : {}),
     };
     this.appendMessage(sessionId, userMessage);
 
@@ -1257,7 +1296,8 @@ export class ResearchAgentService {
       let usedHistoryTokens = 0;
       for (let idx = candidateMessages.length - 1; idx >= 0; idx--) {
         const msg = candidateMessages[idx];
-        const msgTokens = estimateAgentTokens(msg.content.slice(0, 12000)) + 20;
+        const imgTokens = (msg.images?.length ?? 0) * TOKENS_PER_IMAGE_ESTIMATE;
+        const msgTokens = estimateAgentTokens(msg.content.slice(0, 12000)) + imgTokens + 20;
         if (selectedHistory.length > 0 && usedHistoryTokens + msgTokens > historyTokenBudget) {
           break;
         }
@@ -1265,13 +1305,25 @@ export class ResearchAgentService {
         usedHistoryTokens += msgTokens;
       }
 
+      // Send actual base64 images only for the 2 most recent user messages with images to save bandwidth/tokens.
+      const userImageMsgIds = new Set(
+        selectedHistory.filter(m => m.role === 'user' && (m.images?.length ?? 0) > 0).slice(-2).map(m => m.id),
+      );
       const llmMessages: LlmMessage[] = [
         { role: 'system', content: summaryBlock ? `${systemPrompt}\n\n${summaryBlock}` : systemPrompt },
-        ...selectedHistory.map<LlmMessage>(m => (
-          m.role === 'user'
-            ? { role: 'user', content: m.content.slice(0, 12000) }
-            : { role: 'assistant', content: m.content.slice(0, 12000) }
-        )),
+        ...selectedHistory.map<LlmMessage>(m => {
+          if (m.role === 'user') {
+            if (m.images && m.images.length > 0 && userImageMsgIds.has(m.id)) {
+              return { role: 'user', content: m.content.slice(0, 12000), images: m.images };
+            }
+            if (m.images && m.images.length > 0) {
+              const tags = m.images.map(img => `[历史附图: ${img.label || '论文截图'}${img.page ? ` p.${img.page}` : ''}]`).join(' ');
+              return { role: 'user', content: `${tags}\n${m.content.slice(0, 12000)}` };
+            }
+            return { role: 'user', content: m.content.slice(0, 12000) };
+          }
+          return { role: 'assistant', content: m.content.slice(0, 12000) };
+        }),
       ];
 
       const activeTools = AGENT_TOOL_DEFINITIONS.filter(t => {
