@@ -1,5 +1,13 @@
 # 开发记录
 
+## 2026-11-25 · Phase 3 切片 3D：整页双语对照阅读、监听文件夹自动入库与 Agent 写入一键撤销
+
+- 补齐日常高强度英文精读、批量下载零摩擦入库以及 Agent 写入可逆审计三大科研效率拼图（[src/shared/watch-folder.ts](<../src/shared/watch-folder.ts>)、[src/main/watch-folder.ts](<../src/main/watch-folder.ts>)、[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/main/agent/tools.ts](<../src/main/agent/tools.ts>)、[src/main/agent/harness.ts](<../src/main/agent/harness.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[WatchFolderSettings.tsx](<../src/renderer/features/library/WatchFolderSettings.tsx>)、[LibrarySettings.tsx](<../src/renderer/features/library/LibrarySettings.tsx>)、[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)、[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)）：
+  - **阅读器「整页双语对照」模式**：右侧翻译栏升级为「划词翻译 / 整页双语对照」双模式；自动按行距将当前 PDF 页面拆分为自然段并逐段对照翻译（支持勾选「随翻页同步」、随时停止、强制重译、每段一键复制与双语摘录笔记），复现页面直接命中内存与 SQLite 翻译缓存。
+  - **监听文件夹自动入库**：新增主进程 [WatchFolderService](<../src/main/watch-folder.ts>)（支持在「设置 → 自动监听文件夹导入」选择本地收件目录与默认归入专题）；自动等待 PDF 写入尺寸稳定后再去重入库并触发后台元数据补全与全文索引，不删除原始文件，实时通知界面刷新。
+  - **Agent 写入可审计一键撤销**：在 `agent.sqlite` 新增 `agent_write_undos` 日志表，对 `save_paper_note`、`save_topic_note`、`update_paper_organization`、`save_research_memory` 四项写入工具自动记录回滚前快照与 `undoId`；对话内已完成的写入步骤卡片提供行内「撤销写入」按钮，一键还原并持久化「已撤销」状态。
+- **验证**：`npm run check`、`npm run build`、`npm test` 全绿通过（新增 [watch-folder.test.ts](<../tests/watch-folder.test.ts>)、[agent-harness.test.ts](<../tests/agent-harness.test.ts>) Phase 3D 写入撤销全链路单测及 [frontend-api.test.ts](<../tests/frontend-api.test.ts>) 4 项新 IPC 转发用例），并完成原生 Electron 隔离库浅/深双主题实机截图复核。
+
 ## 2026-11-25 · Phase 3 切片 3C：论文写作级 `\cite{}` / GB/T 7714 导出闭环与 OpenAlex 双向引文脉络
 
 - 打通「读完文献 → 综述对比 → 直接进稿件」与「一篇经典文献 → 溯源上游基础 + 追踪下游进展」两大高频科研工作流（[src/shared/manuscript-export.ts](<../src/shared/manuscript-export.ts>)、[src/shared/citation-graph.ts](<../src/shared/citation-graph.ts>)、[src/main/citation-graph.ts](<../src/main/citation-graph.ts>)、[src/shared/contracts.ts](<../src/shared/contracts.ts>)、[src/preload/index.ts](<../src/preload/index.ts>)、[src/renderer/services/desktop-api.ts](<../src/renderer/services/desktop-api.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[CitationGraphPanel.tsx](<../src/renderer/features/research/CitationGraphPanel.tsx>)、[citation-graph.css](<../src/renderer/features/research/citation-graph.css>)、[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[AgentMatrixView.tsx](<../src/renderer/features/agent/AgentMatrixView.tsx>)）：

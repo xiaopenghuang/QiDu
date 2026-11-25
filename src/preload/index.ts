@@ -80,10 +80,19 @@ const api: QiduAPI = {
   agentSaveMatrixColumns: (scopeKey, columns) => ipcRenderer.invoke('qidu:agentSaveMatrixColumns', scopeKey, columns),
   agentSaveMatrixCell: input => ipcRenderer.invoke('qidu:agentSaveMatrixCell', input),
   agentExtractMatrixRow: (scopeKey, paperId) => ipcRenderer.invoke('qidu:agentExtractMatrixRow', scopeKey, paperId),
+  agentUndoWrite: undoId => ipcRenderer.invoke('qidu:agentUndoWrite', undoId),
   onAgentEvent: listener => {
     const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/contracts').AgentStreamEvent) => listener(event);
     ipcRenderer.on('qidu:agentEvent', receive);
     return () => { ipcRenderer.removeListener('qidu:agentEvent', receive); };
+  },
+  watchFolderSettings: () => ipcRenderer.invoke('qidu:watchFolderSettings'),
+  selectWatchFolder: () => ipcRenderer.invoke('qidu:selectWatchFolder'),
+  updateWatchFolderSettings: patch => ipcRenderer.invoke('qidu:updateWatchFolderSettings', patch),
+  onWatchFolderEvent: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/contracts').WatchFolderEvent) => listener(event);
+    ipcRenderer.on('qidu:watchFolderEvent', receive);
+    return () => { ipcRenderer.removeListener('qidu:watchFolderEvent', receive); };
   },
   lookupMetadata: (id, query) => ipcRenderer.invoke('qidu:lookupMetadata', id, query),
   lookupMetadataWithProvider: (id, query, options) => ipcRenderer.invoke('qidu:lookupMetadataWithProvider', id, query, options),

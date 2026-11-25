@@ -73,6 +73,9 @@ const agentMatrixCellInput: import('../src/shared/contracts').AgentMatrixCellInp
 const agentMatrixCell: import('../src/shared/contracts').AgentMatrixCell = { paperId: 'paper-1', columnId: 'method', value: 'PINN 约束求解 [p.3]', pages: [3], source: 'agent', updatedAt: '2026-11-25T00:00:00.000Z' };
 const agentMatrixCells = [agentMatrixCell];
 const agentMatrixData: import('../src/shared/contracts').AgentMatrixData = { scopeKey: 'library', columns: agentMatrixColumns, cells: agentMatrixCells };
+const agentUndoRes: import('../src/shared/contracts').AgentUndoResult = { undoId: 'undo-1234', undone: true, summary: '已撤销', mutatedLibrary: true };
+const watchFolderSettingsObj: import('../src/shared/contracts').WatchFolderSettings = { enabled: false, folderPath: '', collectionId: null, autoImportedCount: 0, lastImportedAt: null, lastError: null };
+const watchFolderPatch: import('../src/shared/contracts').WatchFolderPatch = { enabled: true, folderPath: 'D:/Papers', collectionId: 'collection-1' };
 const ranking: JournalRankingResult = { state: 'not-queried', ranking: null, message: '未查询' };
 const citationGraphRes: import('../src/shared/contracts').CitationGraphResult = {
   paperId: 'paper-1', seedOpenAlexId: 'W123', seedTitle: 'Test Paper', seedDoi: '10.1000/test',
@@ -135,6 +138,12 @@ class FakeBridge implements QiduAPI {
   onAgentEvent(listener: (event: import('../src/shared/contracts').AgentStreamEvent) => void): () => void {
     this.calls.push({ method: 'onAgentEvent', args: [listener] });
     this.agentListener = listener; return this.unsubscribeAgent;
+  }
+  watchFolderListener: ((event: import('../src/shared/contracts').WatchFolderEvent) => void) | null = null;
+  unsubscribeWatchFolder = () => { this.watchFolderListener = null; };
+  onWatchFolderEvent(listener: (event: import('../src/shared/contracts').WatchFolderEvent) => void): () => void {
+    this.calls.push({ method: 'onWatchFolderEvent', args: [listener] });
+    this.watchFolderListener = listener; return this.unsubscribeWatchFolder;
   }
   readonly calls: BridgeCall[] = [];
   failure: Error | null = null;
@@ -215,6 +224,10 @@ class FakeBridge implements QiduAPI {
   agentSaveMatrixColumns(scopeKey: string, columns: import('../src/shared/contracts').AgentMatrixColumn[]): Promise<import('../src/shared/contracts').AgentMatrixData> { return this.result('agentSaveMatrixColumns', [scopeKey, columns], agentMatrixData); }
   agentSaveMatrixCell(input: import('../src/shared/contracts').AgentMatrixCellInput): Promise<import('../src/shared/contracts').AgentMatrixCell> { return this.result('agentSaveMatrixCell', [input], agentMatrixCell); }
   agentExtractMatrixRow(scopeKey: string, paperId: string): Promise<import('../src/shared/contracts').AgentMatrixCell[]> { return this.result('agentExtractMatrixRow', [scopeKey, paperId], agentMatrixCells); }
+  agentUndoWrite(undoId: string): Promise<import('../src/shared/contracts').AgentUndoResult> { return this.result('agentUndoWrite', [undoId], agentUndoRes); }
+  watchFolderSettings(): Promise<import('../src/shared/contracts').WatchFolderSettings> { return this.result('watchFolderSettings', [], watchFolderSettingsObj); }
+  selectWatchFolder(): Promise<string | null> { return this.result('selectWatchFolder', [], 'D:/Papers'); }
+  updateWatchFolderSettings(patch: import('../src/shared/contracts').WatchFolderPatch): Promise<import('../src/shared/contracts').WatchFolderSettings> { return this.result('updateWatchFolderSettings', [patch], watchFolderSettingsObj); }
   lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
   lookupMetadataWithProvider(id: string, query?: import('../src/shared/contracts').MetadataQuery, options?: import('../src/shared/metadata-provider').MetadataProviderOptions): Promise<import('../src/shared/metadata-provider').MetadataProviderResult> { return this.result('lookupMetadataWithProvider', [id, query, options], providerLookup); }
   reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
@@ -323,6 +336,10 @@ const cases = {
   agentSaveMatrixColumns: { args: ['library', agentMatrixColumns], value: agentMatrixData, invoke: api => api.agentSaveMatrixColumns('library', agentMatrixColumns) },
   agentSaveMatrixCell: { args: [agentMatrixCellInput], value: agentMatrixCell, invoke: api => api.agentSaveMatrixCell(agentMatrixCellInput) },
   agentExtractMatrixRow: { args: ['library', 'paper-1'], value: agentMatrixCells, invoke: api => api.agentExtractMatrixRow('library', 'paper-1') },
+  agentUndoWrite: { args: ['undo-1234'], value: agentUndoRes, invoke: api => api.agentUndoWrite('undo-1234') },
+  watchFolderSettings: { args: [], value: watchFolderSettingsObj, invoke: api => api.watchFolderSettings() },
+  selectWatchFolder: { args: [], value: 'D:/Papers', invoke: api => api.selectWatchFolder() },
+  updateWatchFolderSettings: { args: [watchFolderPatch], value: watchFolderSettingsObj, invoke: api => api.updateWatchFolderSettings(watchFolderPatch) },
   lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
   lookupMetadataWithProvider: { args: ['paper-1', lookupQuery, providerOptions], value: providerLookup, invoke: api => api.lookupMetadataWithProvider('paper-1', lookupQuery, providerOptions) },
   reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },
@@ -360,7 +377,7 @@ const cases = {
   },
   searchFullText: { args: ['中文 Evidence'], value: hits, invoke: api => api.searchFullText('中文 Evidence') },
   importLegacy: { args: [], value: legacyReport, invoke: api => api.importLegacy() },
-} satisfies Record<Exclude<keyof QiduAPI, 'onEmbeddedBrowserState' | 'onJournalRankingUpdated' | 'onAgentEvent'>, ForwardingCase>;
+} satisfies Record<Exclude<keyof QiduAPI, 'onEmbeddedBrowserState' | 'onJournalRankingUpdated' | 'onAgentEvent' | 'onWatchFolderEvent'>, ForwardingCase>;
 
 function assertSingleCall(bridge: FakeBridge, method: string, expectedArgs: unknown[]): void {
   assert.equal(bridge.calls.length, 1);
@@ -407,7 +424,7 @@ test('desktop adapter exposes only the contract methods, not bridge instance det
   const bridge = new FakeBridge();
   const api = createDesktopAPI(bridge);
   assert.notStrictEqual(api, bridge);
-  assert.deepEqual(Object.keys(api).sort(), [...Object.keys(cases), 'onEmbeddedBrowserState', 'onJournalRankingUpdated', 'onAgentEvent'].sort());
+  assert.deepEqual(Object.keys(api).sort(), [...Object.keys(cases), 'onEmbeddedBrowserState', 'onJournalRankingUpdated', 'onAgentEvent', 'onWatchFolderEvent'].sort());
 });
 
 test('desktop adapter forwards background journal updates and removes the listener', () => {

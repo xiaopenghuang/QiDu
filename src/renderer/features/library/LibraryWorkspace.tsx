@@ -94,6 +94,15 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     leave: () => { setExternalDropHint(''); setDropCollection(null); },
   }), []);
   useEffect(() => () => { activeImport.current?.stopPolling(); activeImport.current = null; stopImportFeedbackTimer.current(); }, []);
+  useEffect(() => {
+    if (typeof api.onWatchFolderEvent !== 'function') return;
+    return api.onWatchFolderEvent(event => {
+      if (event.imported > 0) {
+        setNotice(`已从监听文件夹自动导入 ${event.imported} 篇 PDF 文献`);
+        void refresh().catch(() => undefined);
+      }
+    });
+  }, [api]);
   const detailPanel = useRef<HTMLDivElement>(null);
   const detailsTrigger = useRef<HTMLElement | null>(null);
   const readingRef = useRef(reading); readingRef.current = reading;
@@ -792,7 +801,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       } finally { busyRef.current = false; setBusy(false); }
     }} />}
     {citationExport && <CitationExportDialog api={api} papers={citationExport.papers} returnFocus={citationExport.returnFocus} onBusyChange={value => { citationBusy.current = value; }} onClose={() => { if (!citationBusy.current) setCitationExport(null); }} />}
-    <LibrarySettings api={api} open={showSettings} busy={locked} appTheme={appTheme} onChangeAppTheme={changeAppTheme} message={error || notice || (busy ? '正在处理…' : '')} isError={!!error} onClose={() => setShowSettings(false)} onBackup={backup} onRestore={restore} onImportLegacy={importLegacy} />
+    <LibrarySettings api={api} collections={snapshot.collections} open={showSettings} busy={locked} appTheme={appTheme} onChangeAppTheme={changeAppTheme} message={error || notice || (busy ? '正在处理…' : '')} isError={!!error} onClose={() => setShowSettings(false)} onBackup={backup} onRestore={restore} onImportLegacy={importLegacy} />
     <ReaderWorkspace ref={readerWorkspace} papers={snapshot.papers} collections={snapshot.collections} annotations={snapshot.annotations} notes={snapshot.notes} api={api} onChanged={refresh} visible={reading} request={readerRequest} epoch={readerEpoch} onBusyChange={onReaderBusyChange} onTabsChange={setReaderCount} onOpenSettings={() => { setError(''); setNotice(''); setShowSettings(true); }} onSearchAcademic={term => { setAcademicQuery({ text: term, nonce: ++academicQueryNonce.current }); sceneRef.current = 'academic'; setScene('academic'); setReading(false); void refresh().catch(e => setError(e instanceof Error ? e.message : String(e))); }} onReturn={focus => { readerReturnFocus.current?.cancel(); readerReturnFocus.current = focus ?? null; setReading(false); void refresh().catch(e => setError(e instanceof Error ? e.message : String(e))); }} />
   </>;
 }

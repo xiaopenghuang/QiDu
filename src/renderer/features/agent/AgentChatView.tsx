@@ -220,6 +220,35 @@ export function AgentChatView({
   const [error, setError] = useState('');
   const [copiedActionKey, setCopiedActionKey] = useState<string | null>(null);
   const copyFeedbackTimerRef = useRef<number | null>(null);
+  const [undoingIds, setUndoingIds] = useState<Set<string>>(() => new Set());
+  const [undoneIds, setUndoneIds] = useState<Set<string>>(() => new Set());
+
+  const handleUndoWrite = async (undoId: string) => {
+    if (undoingIds.has(undoId) || undoneIds.has(undoId)) return;
+    setUndoingIds(prev => new Set(prev).add(undoId));
+    setError('');
+    try {
+      const res = await api.agentUndoWrite(undoId);
+      setUndoneIds(prev => new Set(prev).add(undoId));
+      setMessages(current => current.map(m => (
+        m.toolCalls
+          ? {
+              ...m,
+              toolCalls: m.toolCalls.map(s => (s.undoId === undoId ? { ...s, undone: true, resultSummary: res.summary } : s)),
+            }
+          : m
+      )));
+      if (res.mutatedLibrary) onLibraryMutated?.();
+    } catch (cause) {
+      setError(cleanError(cause, '撤销写入失败'));
+    } finally {
+      setUndoingIds(prev => {
+        const next = new Set(prev);
+        next.delete(undoId);
+        return next;
+      });
+    }
+  };
 
   const copyManuscriptFormat = (msgId: string, format: 'latex' | 'gbt', content: string) => {
     const defaultPaperId = scope.kind === 'paper' ? scope.paperId : undefined;
@@ -1531,7 +1560,24 @@ export function AgentChatView({
                       <div key={step.id} className="agent-tool-pill">
                         <div className="agent-tool-pill-head">
                           <span className="agent-tool-name">{step.label}</span>
-                          <span className={'agent-tool-status is-' + step.status}>{TOOL_STATUS_LABELS[step.status]}</span>
+                          <div className="agent-tool-head-right">
+                            {step.status === 'done' && step.undoId && (
+                              step.undone || undoneIds.has(step.undoId) ? (
+                                <span className="agent-tool-undone-badge">已撤销</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="agent-tool-undo-btn"
+                                  disabled={busy || undoingIds.has(step.undoId)}
+                                  title="回滚本次 Agent 写入操作"
+                                  onClick={() => void handleUndoWrite(step.undoId!)}
+                                >
+                                  {undoingIds.has(step.undoId) ? '撤销中…' : '撤销写入'}
+                                </button>
+                              )
+                            )}
+                            <span className={'agent-tool-status is-' + step.status}>{TOOL_STATUS_LABELS[step.status]}</span>
+                          </div>
                         </div>
                         {step.argsSummary && <span className="agent-tool-args">{step.argsSummary}</span>}
                         {step.resultSummary && <span className="agent-tool-result">{step.resultSummary}</span>}

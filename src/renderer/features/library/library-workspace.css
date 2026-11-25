@@ -1620,3 +1620,95 @@
   border-color: var(--line);
 }
 
+
+
+/* Phase 3D: Watch Folder Auto-Import Settings */
+.watch-folder-settings {
+  margin-top: 10px;
+  border: 1px solid var(--line, #e5e3dc);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--bg-canvas, #faf9f6);
+}
+
+.watch-folder-settings > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink, #1c1b18);
+}
+
+.watch-folder-settings > summary small {
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--green, #1f4e43);
+}
+
+.watch-folder-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.watch-folder-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted, #78756d);
+}
+
+.watch-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.watch-folder-row input {
+  flex: 1;
+  min-width: 0;
+  height: 29px;
+  font-size: 12px;
+}
+
+.watch-folder-row button {
+  height: 29px;
+  min-height: 29px;
+  padding: 0 10px;
+  font-size: 12px;
+  flex: none;
+}
+
+.watch-folder-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.watch-folder-toggle,
+.watch-folder-col-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary, #4a4842);
+}
+
+.watch-folder-col-picker select {
+  height: 27px;
+  font-size: 12px;
+}
+
+.watch-folder-status {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--green, #1f4e43);
+}
+
+.watch-folder-err {
+  color: #b91c1c;
+}

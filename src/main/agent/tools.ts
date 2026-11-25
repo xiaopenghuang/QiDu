@@ -18,9 +18,17 @@ export interface AgentLibraryPort {
   getIndexedPages(paperId: string, startPage: number, endPage: number): TextPage[];
   readPdf(paperId: string): Uint8Array;
   saveNote(paperId: string, text: string, noteId?: string): { id: string; paperId: string };
+  deleteNote?(noteId: string): void;
   saveTopicNote(collectionId: string, title: string, text: string, noteId?: string): { id: string; collectionId: string };
+  deleteTopicNote?(noteId: string): void;
   updatePaper(paperId: string, patch: { tags?: string[]; collectionId?: string | null; status?: Paper['status'] }): void;
 }
+
+export type AgentUndoPayload =
+  | { kind: 'delete_paper_note'; noteId: string; summary: string }
+  | { kind: 'delete_topic_note'; topicNoteId: string; summary: string }
+  | { kind: 'restore_paper_org'; paperId: string; prev: { tags: string[]; collectionId: string | null; status: Paper['status'] }; summary: string }
+  | { kind: 'delete_memory'; memoryId: string; summary: string };
 
 export interface AgentMemoryPort {
   list(): AgentMemoryEntry[];
@@ -55,7 +63,7 @@ export interface PreparedToolCall {
   permission: AgentToolPermission;
   argsSummary: string;
   preview?: string;
-  execute(): Promise<{ output: string; summary: string; mutatedLibrary?: boolean }>;
+  execute(): Promise<{ output: string; summary: string; mutatedLibrary?: boolean; undoAction?: AgentUndoPayload }>;
 }
 
 const MAX_TOOL_OUTPUT_CHARS = 14000;
@@ -488,6 +496,7 @@ export function prepareAgentToolCall(
             output: JSON.stringify({ saved: true, noteId: saved.id, paperId: saved.paperId }),
             summary: `已写入《${targetTitle.slice(0, 26)}》论文笔记`,
             mutatedLibrary: true,
+            undoAction: { kind: 'delete_paper_note', noteId: saved.id, summary: `已撤销写入《${targetTitle.slice(0, 24)}》论文笔记` },
           };
         },
       };
@@ -513,6 +522,7 @@ export function prepareAgentToolCall(
             output: JSON.stringify({ saved: true, topicNoteId: saved.id, collectionId: saved.collectionId }),
             summary: `已保存专题笔记「${title.slice(0, 26)}」`,
             mutatedLibrary: true,
+            undoAction: { kind: 'delete_topic_note', topicNoteId: saved.id, summary: `已撤销保存专题笔记「${title.slice(0, 24)}」` },
           };
         },
       };
@@ -551,11 +561,13 @@ export function prepareAgentToolCall(
           if (collectionId !== undefined) patch.collectionId = collectionId;
           if (status) patch.status = status;
           if (!Object.keys(patch).length) return { output: '未指定任何变更字段。', summary: '无变更' };
+          const prev = { tags: [...latest.tags], collectionId: latest.collectionId, status: latest.status };
           ctx.library.updatePaper(paperId, patch);
           return {
             output: JSON.stringify({ updated: true, paperId, patch }),
             summary: `已更新《${targetTitle.slice(0, 24)}》归类信息`,
             mutatedLibrary: true,
+            undoAction: { kind: 'restore_paper_org', paperId, prev, summary: `已恢复《${targetTitle.slice(0, 22)}》原有标签与专题归类` },
           };
         },
       };
@@ -625,6 +637,7 @@ export function prepareAgentToolCall(
           return {
             output: JSON.stringify({ saved: true, memoryId: saved.id, title: saved.title, pinned: saved.pinned }),
             summary: `已记入长期记忆「${saved.title.slice(0, 22)}」`,
+            undoAction: { kind: 'delete_memory', memoryId: saved.id, summary: `已撤销写入长期记忆「${saved.title.slice(0, 20)}」` },
           };
         },
       };
@@ -721,7 +734,9 @@ export function adaptLibraryForAgent(library: LibraryService): AgentLibraryPort 
     getIndexedPages: (paperId, startPage, endPage) => library.getIndexedPages(paperId, startPage, endPage),
     readPdf: paperId => library.readPdf(paperId),
     saveNote: (paperId, text, noteId) => library.saveNote(paperId, text, noteId),
+    deleteNote: noteId => library.deleteNote(noteId),
     saveTopicNote: (collectionId, title, text, noteId) => library.saveTopicNote(collectionId, title, text, noteId),
+    deleteTopicNote: noteId => library.deleteTopicNote(noteId),
     updatePaper: (paperId, patch) => library.updatePaper(paperId, patch),
   };
 }

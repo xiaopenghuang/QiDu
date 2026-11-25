@@ -993,3 +993,107 @@ test('ResearchAgentService Phase 3B: persistent literature comparison matrix sch
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ResearchAgentService Phase 3D: approved write tools record undo tokens and undoWrite restores exact prior state', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-undo-'));
+  const fake = makeFakeLibrary();
+  const deletedNoteIds: string[] = [];
+  const updatedOrgHistory: Array<{ paperId: string; patch: Record<string, unknown> }> = [];
+  const origUpdatePaper = fake.port.updatePaper;
+  fake.port.deleteNote = noteId => { deletedNoteIds.push(noteId); };
+  fake.port.updatePaper = (paperId, patch) => {
+    updatedOrgHistory.push({ paperId, patch: { ...patch } });
+    origUpdatePaper(paperId, patch);
+  };
+
+  let callCount = 0;
+  let onDone: ((event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void) | null = null;
+  let service!: ResearchAgentService;
+  service = new ResearchAgentService(dir, {
+    library: fake.port,
+    getAiCredentials: async () => ({ baseUrl: 'https://relay.example.com/v1', model: 'deepseek-chat', apiKey: 'sk-undo' }),
+    vault: {
+      available: async () => true,
+      encrypt: async value => Buffer.from('enc:' + value, 'utf8'),
+      decrypt: async bytes => Buffer.from(bytes).toString('utf8').replace(/^enc:/, ''),
+    },
+    emit: event => {
+      if (event.type === 'tool_approval_required') {
+        service.resolveApproval({ runId: event.runId, approvalId: event.approval.approvalId, approved: true });
+      }
+      if (event.type === 'run_finished') onDone?.(event);
+    },
+    fetchImpl: async () => {
+      callCount++;
+      if (callCount === 1) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [
+                {
+                  id: 'tc-note',
+                  type: 'function',
+                  function: { name: 'save_paper_note', arguments: JSON.stringify({ paperId: 'paper-1', text: 'AI 写入的测试笔记' }) },
+                },
+                {
+                  id: 'tc-org',
+                  type: 'function',
+                  function: { name: 'update_paper_organization', arguments: JSON.stringify({ paperId: 'paper-1', addTags: ['新标签'], status: 'read' }) },
+                },
+                {
+                  id: 'tc-mem',
+                  type: 'function',
+                  function: { name: 'save_research_memory', arguments: JSON.stringify({ category: 'finding', title: '实验基线', content: '统一 5 折交叉验证', pinned: true }) },
+                },
+              ],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '已完成全部三项写入 [p.1]。' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  try {
+    const doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    const started = await service.startRun({ scope: { kind: 'paper', paperId: 'paper-1' }, message: '保存笔记、打标签并记住结论' });
+    const finished = await doneP;
+
+    const steps = finished.message.toolCalls ?? [];
+    assert.equal(steps.length, 3);
+    assert.ok(steps.every(s => s.status === 'done' && typeof s.undoId === 'string' && s.undoId.startsWith('undo-')));
+
+    // 1. Undo paper note
+    const u1 = service.undoWrite(steps[0].undoId!);
+    assert.equal(u1.undone, true);
+    assert.equal(u1.mutatedLibrary, true);
+    assert.equal(deletedNoteIds.length, 1);
+
+    // 2. Undo paper organization -> restores original tags & status
+    const u2 = service.undoWrite(steps[1].undoId!);
+    assert.equal(u2.undone, true);
+    assert.equal(u2.mutatedLibrary, true);
+    assert.equal(updatedOrgHistory.length, 2);
+    assert.deepEqual(updatedOrgHistory[1].patch.tags, ['fracturing']);
+
+    // 3. Undo research memory -> deletes created memory
+    assert.equal(service.listMemories().length, 1);
+    const u3 = service.undoWrite(steps[2].undoId!);
+    assert.equal(u3.undone, true);
+    assert.equal(service.listMemories().length, 0);
+
+    // 4. Persisted session marks steps as undone, and second undo is idempotent
+    const reloaded = service.getSession(started.sessionId);
+    const reloadedSteps = reloaded?.messages[1]?.toolCalls ?? [];
+    assert.ok(reloadedSteps.every(s => s.undone === true));
+    const u1Again = service.undoWrite(steps[0].undoId!);
+    assert.equal(u1Again.undone, true);
+    assert.equal(u1Again.mutatedLibrary, false);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

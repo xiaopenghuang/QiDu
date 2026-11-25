@@ -732,6 +732,46 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     }
   }
 
+  async function extractPageParagraphs(targetPage: number): Promise<string[]> {
+    if (!pdf || targetPage < 1 || targetPage > pdf.numPages) return [];
+    const p = await pdf.getPage(targetPage);
+    const content = await p.getTextContent();
+    const lines: Array<{ y: number; text: string }> = [];
+    for (const raw of content.items) {
+      if (!('str' in raw) || typeof raw.str !== 'string') continue;
+      const str = raw.str;
+      if (!str.trim()) continue;
+      const transform = 'transform' in raw && Array.isArray(raw.transform) ? raw.transform : null;
+      const y = transform && typeof transform[5] === 'number' ? Math.round(transform[5]) : (lines[lines.length - 1]?.y ?? 0);
+      const prev = lines[lines.length - 1];
+      if (prev && Math.abs(prev.y - y) <= 3) {
+        prev.text += (prev.text.endsWith('-') || str.startsWith(' ') ? '' : ' ') + str;
+      } else {
+        lines.push({ y, text: str.trim() });
+      }
+    }
+    const paragraphs: string[] = [];
+    let buf = '';
+    let prevY: number | null = null;
+    for (const line of lines) {
+      const cleaned = line.text.replace(/\s+/g, ' ').trim();
+      if (!cleaned) continue;
+      const gap = prevY === null ? 0 : Math.abs(prevY - line.y);
+      const isParagraphBreak = prevY !== null && (gap > 17 || buf.length > 680);
+      if (isParagraphBreak && buf.trim()) {
+        paragraphs.push(buf.trim());
+        buf = cleaned;
+      } else if (buf.endsWith('-') && /^[a-z]/.test(cleaned)) {
+        buf = buf.slice(0, -1) + cleaned;
+      } else {
+        buf = buf ? `${buf} ${cleaned}` : cleaned;
+      }
+      prevY = line.y;
+    }
+    if (buf.trim()) paragraphs.push(buf.trim());
+    return paragraphs.filter(item => item.length >= 12).slice(0, 16);
+  }
+
   async function extractPdfPagesForAi(): Promise<Array<{ page: number; text: string }>> {
     if (!pdf) return [];
     if (pdfTextPagesRef.current?.pdf === pdf) return pdfTextPagesRef.current.pages;
@@ -1465,8 +1505,11 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
             <ReaderTranslationPanel
               selectedQuote={selectionCombinedQuote}
               paperTitle={paper.bibliographicTitle || paper.title}
+              currentPage={page}
+              pageCount={pdf?.numPages || paper.pageCount || 1}
               hasSelection={Boolean(selection)}
               busy={mutationBusy}
+              onExtractPageParagraphs={extractPageParagraphs}
               onTranslate={req => apiRef.current.translateText(req)}
               onGetSettings={() => apiRef.current.translationSettings()}
               onCopyText={value => { copyTextToClipboard(value); showToast('已复制译文'); }}

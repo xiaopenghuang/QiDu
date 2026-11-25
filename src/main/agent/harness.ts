@@ -37,6 +37,7 @@ import {
   type AgentSettingsPatch,
   type AgentStreamEvent,
   type AgentToolStep,
+  type AgentUndoResult,
   type AgentWritePolicy,
 } from '../../shared/agent';
 import type { TranslationVault } from '../translation';
@@ -46,6 +47,7 @@ import {
   prepareAgentToolCall,
   type AgentLibraryPort,
   type AgentOnlineSearchPort,
+  type AgentUndoPayload,
 } from './tools';
 import { extractPdfPagesRange } from './pdf-pages';
 import {
@@ -337,6 +339,13 @@ export class ResearchAgentService {
         PRIMARY KEY (scope_key, paper_id, column_id)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS idx_agent_matrix_cells_scope ON agent_matrix_cells(scope_key, paper_id);
+      CREATE TABLE IF NOT EXISTS agent_write_undos (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      ) STRICT;
     `);
   }
 
@@ -734,6 +743,74 @@ export class ResearchAgentService {
     }
 
     return savedCells;
+  }
+
+  private recordWriteUndo(sessionId: string, payload: AgentUndoPayload): string {
+    const id = 'undo-' + randomUUID().slice(0, 12);
+    this.db.prepare(`
+      INSERT INTO agent_write_undos (id, session_id, payload_json, undone, created_at)
+      VALUES (?, ?, ?, 0, ?)
+    `).run(id, sessionId, JSON.stringify(payload), new Date().toISOString());
+    return id;
+  }
+
+  undoWrite(undoId: string): AgentUndoResult {
+    if (typeof undoId !== 'string' || !/^undo-[a-zA-Z0-9-]{4,40}$/.test(undoId)) {
+      throw new Error('撤销标识无效');
+    }
+    const row = this.db.prepare('SELECT id, session_id, payload_json, undone FROM agent_write_undos WHERE id = ?').get(undoId);
+    if (!row) throw new Error('找不到对应的写入记录，无法撤销');
+    if (Number(row.undone) === 1) {
+      return { undoId, undone: true, summary: '该写入此前已撤销', mutatedLibrary: false };
+    }
+    const parsed = safeJsonParse(String(row.payload_json)) as Partial<AgentUndoPayload>;
+    let mutatedLibrary = false;
+    let summary = typeof parsed.summary === 'string' && parsed.summary ? parsed.summary : '已撤销写入操作';
+
+    if (parsed.kind === 'delete_paper_note' && typeof parsed.noteId === 'string') {
+      if (!this.deps.library.deleteNote) throw new Error('当前环境不支持撤销删除论文笔记');
+      this.deps.library.deleteNote(parsed.noteId);
+      mutatedLibrary = true;
+    } else if (parsed.kind === 'delete_topic_note' && typeof parsed.topicNoteId === 'string') {
+      if (!this.deps.library.deleteTopicNote) throw new Error('当前环境不支持撤销删除专题笔记');
+      this.deps.library.deleteTopicNote(parsed.topicNoteId);
+      mutatedLibrary = true;
+    } else if (parsed.kind === 'restore_paper_org' && typeof parsed.paperId === 'string' && parsed.prev) {
+      this.deps.library.updatePaper(parsed.paperId, {
+        tags: Array.isArray(parsed.prev.tags) ? parsed.prev.tags : [],
+        collectionId: parsed.prev.collectionId ?? null,
+        status: parsed.prev.status,
+      });
+      mutatedLibrary = true;
+    } else if (parsed.kind === 'delete_memory' && typeof parsed.memoryId === 'string') {
+      this.deleteMemory(parsed.memoryId);
+      mutatedLibrary = false;
+    } else {
+      throw new Error('不支持撤销该类型的写入记录');
+    }
+
+    this.db.prepare('UPDATE agent_write_undos SET undone = 1 WHERE id = ?').run(undoId);
+
+    // Mark step.undone = true in persisted agent_messages payload for this session
+    const sessionId = String(row.session_id);
+    const msgRows = this.db.prepare('SELECT id, payload FROM agent_messages WHERE session_id = ?').all(sessionId);
+    for (const mRow of msgRows) {
+      const msg = safeJsonParse(String(mRow.payload)) as Partial<AgentChatMessage>;
+      if (!Array.isArray(msg.toolCalls)) continue;
+      let changed = false;
+      for (const s of msg.toolCalls) {
+        if (s && typeof s === 'object' && s.undoId === undoId) {
+          s.undone = true;
+          s.resultSummary = summary;
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.db.prepare('UPDATE agent_messages SET payload = ? WHERE id = ?').run(JSON.stringify(msg), String(mRow.id));
+      }
+    }
+
+    return { undoId, undone: true, summary, mutatedLibrary };
   }
 
   private readSetting(key: string): string | null {
@@ -1766,6 +1843,9 @@ export class ResearchAgentService {
           try {
             const res = await prepared.execute();
             if (res.mutatedLibrary) mutatedLibrary = true;
+            if (res.undoAction) {
+              step.undoId = this.recordWriteUndo(sessionId, res.undoAction);
+            }
             step.status = 'done';
             step.resultSummary = res.summary;
             toolOutput = res.output;

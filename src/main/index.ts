@@ -14,7 +14,8 @@ import { ResearchAgentService } from './agent/harness';
 import { adaptLibraryForAgent } from './agent/tools';
 import { extractAllPdfTextPages } from './agent/pdf-pages';
 import { AutomaticTextIndexQueue } from './automatic-text-index';
-import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCellInput, AgentMatrixColumn, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch } from '../shared/contracts';
+import { WatchFolderService } from './watch-folder';
+import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCellInput, AgentMatrixColumn, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch, WatchFolderPatch } from '../shared/contracts';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
@@ -33,6 +34,7 @@ if (process.env.QIDU_DATA_DIR) app.setPath('userData', process.env.QIDU_DATA_DIR
 let library: LibraryService;
 let metadataQueue: AutomaticMetadataQueue;
 let textIndexQueue: AutomaticTextIndexQueue;
+let watchFolder: WatchFolderService;
 let metadataProviders: MetadataProviderService;
 let window: BrowserWindow | null = null;
 let embeddedBrowser: EmbeddedAcademicBrowser | null = null;
@@ -238,6 +240,17 @@ function registerIPC() {
   });
   handle('agentSaveMatrixCell', input => researchAgent.saveMatrixCell(object(input) as unknown as AgentMatrixCellInput, 'user'));
   handle('agentExtractMatrixRow', (scopeKey, paperId) => researchAgent.extractMatrixRow(text(scopeKey, 120), id(paperId)));
+  handle('agentUndoWrite', undoId => researchAgent.undoWrite(text(undoId, 80)));
+  handle('watchFolderSettings', () => watchFolder.settings());
+  handle('selectWatchFolder', async () => {
+    const result = await dialog.showOpenDialog(window!, {
+      title: '选择自动监听导入的本地 PDF 文件夹',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return result.filePaths[0];
+  });
+  handle('updateWatchFolderSettings', patch => watchFolder.updateSettings(object(patch) as unknown as WatchFolderPatch));
   handle('importPdfs', value => fileOperation(async () => {
     const options = importOptions(value);
     const result = await dialog.showOpenDialog(window!, { title: '导入 PDF 文献', filters: [{ name: 'PDF 文献', extensions: ['pdf'] }], properties: ['openFile', 'multiSelections'] });
@@ -497,7 +510,13 @@ if (!app.requestSingleInstanceLock()) {
           textIndexQueue.enqueue(paperId, 200);
         },
       });
-      registerIPC(); Menu.setApplicationMenu(null); createWindow(); resumeMetadata();
+      watchFolder = new WatchFolderService(app.getPath('userData'), {
+        importFiles: (paths, collectionId) => fileOperation(() => importBatch.run(paths, { collectionId, online: true })),
+        onImported: event => {
+          if (window && !window.isDestroyed()) window.webContents.send('qidu:watchFolderEvent', event);
+        },
+      });
+      registerIPC(); Menu.setApplicationMenu(null); createWindow(); resumeMetadata(); watchFolder.start();
     }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -509,5 +528,5 @@ if (!app.requestSingleInstanceLock()) {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0 && library) createWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   // before-quit can still be cancelled by a dirty renderer's beforeunload handler.
-  app.on('will-quit', () => { metadataQueue?.stop(); textIndexQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); researchAgent?.close(); translation?.close(); library?.close(); });
+  app.on('will-quit', () => { watchFolder?.stop(); metadataQueue?.stop(); textIndexQueue?.stop(); metadataProviders?.close(); academicSearch?.close(); research?.close(); researchAgent?.close(); translation?.close(); library?.close(); });
 }

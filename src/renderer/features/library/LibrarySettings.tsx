@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { QiduAPI } from '../../../shared/contracts';
+import type { Collection, QiduAPI } from '../../../shared/contracts';
 import type { AppThemeMode } from '../reader/reader-preferences';
 import { ResearchSettings } from '../research/ResearchSettings';
 import { TranslationSettings } from './TranslationSettings';
+import { WatchFolderSettings } from './WatchFolderSettings';
 
 interface LibrarySettingsProps {
   api: QiduAPI;
+  collections?: readonly Collection[];
   open: boolean;
   busy: boolean;
   appTheme?: AppThemeMode;
@@ -22,10 +24,11 @@ function restoreFocus(target: HTMLElement | null) {
   if (target?.isConnected) target.focus({ preventScroll: true });
 }
 
-export function LibrarySettings({ api, open, busy: externalBusy, appTheme = 'light', onChangeAppTheme, message = '', isError = false, onClose, onBackup, onRestore, onImportLegacy }: LibrarySettingsProps) {
+export function LibrarySettings({ api, collections = [], open, busy: externalBusy, appTheme = 'light', onChangeAppTheme, message = '', isError = false, onClose, onBackup, onRestore, onImportLegacy }: LibrarySettingsProps) {
   const [researchBusy, setResearchBusy] = useState(false);
   const [translationBusy, setTranslationBusy] = useState(false);
-  const busy = externalBusy || researchBusy || translationBusy;
+  const [watchBusy, setWatchBusy] = useState(false);
+  const busy = externalBusy || researchBusy || translationBusy || watchBusy;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const controlledCloseEvents = useRef(0);
@@ -106,6 +109,7 @@ export function LibrarySettings({ api, open, busy: externalBusy, appTheme = 'lig
       <button type="button" disabled={busy} onClick={() => { if (!busy) onImportLegacy(); }}>导入旧版 JSON</button>
     </div>
     {message && <p className={isError ? 'settings-feedback error' : 'settings-feedback'} role={isError ? 'alert' : 'status'}>{message}</p>}
+    {open && <WatchFolderSettings api={api} collections={collections} disabled={busy} onBusyChange={setWatchBusy} />}
     {open && <TranslationSettings api={api} disabled={busy} onBusyChange={setTranslationBusy} />}
     {open && <ResearchSettings api={api} disabled={busy} onBusyChange={setResearchBusy} />}
   </dialog>;

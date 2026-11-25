@@ -13,8 +13,11 @@ function cleanError(cause: unknown, fallback: string): string {
 interface ReaderTranslationPanelProps {
   selectedQuote: string;
   paperTitle: string;
+  currentPage?: number;
+  pageCount?: number;
   hasSelection: boolean;
   busy: boolean;
+  onExtractPageParagraphs?(page: number): Promise<string[]>;
   onTranslate(request: TranslationRequest): Promise<TranslationResult>;
   onGetSettings(): Promise<TranslationSettings>;
   onCopyText(text: string): void;
@@ -23,10 +26,18 @@ interface ReaderTranslationPanelProps {
   onOpenSettings?(): void;
 }
 
+interface BilingualPair {
+  source: string;
+  translated: string;
+  providerLabel: string;
+  cached: boolean;
+}
+
 export function ReaderTranslationPanel({
-  selectedQuote, paperTitle, hasSelection, busy,
-  onTranslate, onGetSettings, onCopyText, onSaveAsComment, onExcerptBilingual, onOpenSettings,
+  selectedQuote, paperTitle, currentPage = 1, pageCount = 1, hasSelection, busy,
+  onExtractPageParagraphs, onTranslate, onGetSettings, onCopyText, onSaveAsComment, onExcerptBilingual, onOpenSettings,
 }: ReaderTranslationPanelProps) {
+  const [translateMode, setTranslateMode] = useState<'selection' | 'bilingual'>('selection');
   const [settings, setSettings] = useState<TranslationSettings | null>(null);
   const [provider, setProvider] = useState<TranslationProviderId>('microsoft');
   const [targetLang, setTargetLang] = useState<TranslationTargetLang>('auto');
@@ -37,6 +48,15 @@ export function ReaderTranslationPanel({
   const [error, setError] = useState('');
   const seqRef = useRef(0);
   const lastAutoQuote = useRef('');
+
+  // Page-synced bilingual reading state
+  const [autoSyncPage, setAutoSyncPage] = useState(false);
+  const [pagePairs, setPagePairs] = useState<BilingualPair[]>([]);
+  const [pageLoading, setPageLoading] = useState(false);
+  const [pageProgress, setPageProgress] = useState<{ done: number; total: number } | null>(null);
+  const [pageError, setPageError] = useState('');
+  const pageRunRef = useRef(0);
+  const pageCacheRef = useRef<Map<string, BilingualPair[]>>(new Map());
 
   useEffect(() => {
     let ignore = false;
@@ -83,25 +103,131 @@ export function ReaderTranslationPanel({
     if (!trimmed || trimmed === lastAutoQuote.current) return;
     lastAutoQuote.current = trimmed;
     setManualText(trimmed);
-    void execute(trimmed);
-  }, [selectedQuote, execute]);
+    if (translateMode === 'selection') void execute(trimmed);
+  }, [selectedQuote, execute, translateMode]);
+
+  const translateCurrentPage = useCallback(async (forceRefresh = false) => {
+    if (!onExtractPageParagraphs) return;
+    const cacheKey = `${currentPage}:${provider}:${targetLang}:${aiMode}`;
+    if (!forceRefresh) {
+      const cached = pageCacheRef.current.get(cacheKey);
+      if (cached && cached.length > 0) {
+        setPagePairs(cached);
+        setPageError('');
+        setPageProgress(null);
+        return;
+      }
+    }
+    const runId = ++pageRunRef.current;
+    setPageLoading(true);
+    setPageError('');
+    setPagePairs([]);
+    setPageProgress(null);
+    try {
+      const paragraphs = await onExtractPageParagraphs(currentPage);
+      if (runId !== pageRunRef.current) return;
+      if (paragraphs.length === 0) {
+        setPageError(`第 ${currentPage} 页未提取到可翻译文字层（可能是扫描图片页，可框选后用右侧 AI 多模态解读）。`);
+        return;
+      }
+      setPageProgress({ done: 0, total: paragraphs.length });
+      const pairs: BilingualPair[] = [];
+      for (let i = 0; i < paragraphs.length; i++) {
+        if (runId !== pageRunRef.current) return;
+        const para = paragraphs[i];
+        const res = await onTranslate({
+          text: para,
+          provider,
+          targetLang: targetLang === 'auto' ? 'zh' : targetLang,
+          aiMode,
+          paperTitle,
+          forceRefresh,
+        });
+        if (runId !== pageRunRef.current) return;
+        pairs.push({
+          source: para,
+          translated: res.translatedText,
+          providerLabel: res.providerLabel,
+          cached: res.cached,
+        });
+        setPagePairs([...pairs]);
+        setPageProgress({ done: i + 1, total: paragraphs.length });
+      }
+      pageCacheRef.current.set(cacheKey, pairs);
+    } catch (cause) {
+      if (runId !== pageRunRef.current) return;
+      setPageError(cleanError(cause, '整页对照翻译失败，请检查引擎配置'));
+    } finally {
+      if (runId === pageRunRef.current) {
+        setPageLoading(false);
+        setPageProgress(null);
+      }
+    }
+  }, [aiMode, currentPage, onExtractPageParagraphs, onTranslate, paperTitle, provider, targetLang]);
+
+  useEffect(() => {
+    if (translateMode !== 'bilingual') return;
+    const cacheKey = `${currentPage}:${provider}:${targetLang}:${aiMode}`;
+    const cached = pageCacheRef.current.get(cacheKey);
+    if (cached && cached.length > 0) {
+      setPagePairs(cached);
+      setPageError('');
+      return;
+    }
+    setPagePairs([]);
+    setPageError('');
+    if (!autoSyncPage) return;
+    const timer = window.setTimeout(() => {
+      void translateCurrentPage(false);
+    }, 420);
+    return () => window.clearTimeout(timer);
+  }, [aiMode, autoSyncPage, currentPage, provider, targetLang, translateCurrentPage, translateMode]);
+
+  const stopPageTranslation = () => {
+    pageRunRef.current += 1;
+    setPageLoading(false);
+    setPageProgress(null);
+  };
 
   const traditional = TRANSLATION_PROVIDERS.filter(item => item.category === 'traditional');
   const ai = TRANSLATION_PROVIDERS.filter(item => item.category === 'ai');
 
   return (
     <div className="reader-side-translate" aria-label="侧栏对照翻译">
-      <h3>划词对照翻译</h3>
-      <p className="reader-muted">保持此面板展开时，在左侧正文划选任意段落都会自动在此处对照翻译，不遮挡 PDF 正文。</p>
+      <div className="reader-ai-top-row">
+        <div className="reader-ai-mode-switch" role="tablist" aria-label="翻译阅读模式">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={translateMode === 'selection'}
+            className={translateMode === 'selection' ? 'is-active' : ''}
+            onClick={() => setTranslateMode('selection')}
+          >
+            划词翻译
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={translateMode === 'bilingual'}
+            className={translateMode === 'bilingual' ? 'is-active' : ''}
+            onClick={() => setTranslateMode('bilingual')}
+          >
+            整页双语对照
+          </button>
+        </div>
+        {onOpenSettings && (
+          <button type="button" className="reader-ai-settings-btn" onClick={onOpenSettings}>引擎设置</button>
+        )}
+      </div>
       <div className="reader-side-translate-controls">
         <select
           aria-label="侧栏翻译引擎"
           value={provider}
-          disabled={loading}
+          disabled={loading || pageLoading}
           onChange={event => {
             const next = event.target.value as TranslationProviderId;
             setProvider(next);
-            if (manualText.trim()) void execute(manualText, { provider: next });
+            if (translateMode === 'selection' && manualText.trim()) void execute(manualText, { provider: next });
           }}
         >
           <optgroup label="传统翻译">
@@ -114,11 +240,11 @@ export function ReaderTranslationPanel({
         <select
           aria-label="侧栏翻译方向"
           value={targetLang}
-          disabled={loading}
+          disabled={loading || pageLoading}
           onChange={event => {
             const next = event.target.value as TranslationTargetLang;
             setTargetLang(next);
-            if (manualText.trim()) void execute(manualText, { targetLang: next });
+            if (translateMode === 'selection' && manualText.trim()) void execute(manualText, { targetLang: next });
           }}
         >
           <option value="auto">智能互译</option>
@@ -127,12 +253,86 @@ export function ReaderTranslationPanel({
         </select>
         {provider === 'openai-compatible' && (
           <div className="reader-pop-ai-mode" role="group" aria-label="侧栏 AI 翻译风格">
-            <button type="button" className={aiMode === 'translate' ? 'is-active' : ''} disabled={loading} onClick={() => { setAiMode('translate'); if (manualText.trim()) void execute(manualText, { aiMode: 'translate' }); }}>直译</button>
-            <button type="button" className={aiMode === 'explain' ? 'is-active' : ''} disabled={loading} onClick={() => { setAiMode('explain'); if (manualText.trim()) void execute(manualText, { aiMode: 'explain' }); }}>解释</button>
+            <button type="button" className={aiMode === 'translate' ? 'is-active' : ''} disabled={loading || pageLoading} onClick={() => { setAiMode('translate'); if (translateMode === 'selection' && manualText.trim()) void execute(manualText, { aiMode: 'translate' }); }}>直译</button>
+            <button type="button" className={aiMode === 'explain' ? 'is-active' : ''} disabled={loading || pageLoading} onClick={() => { setAiMode('explain'); if (translateMode === 'selection' && manualText.trim()) void execute(manualText, { aiMode: 'explain' }); }}>解释</button>
           </div>
         )}
       </div>
 
+      {translateMode === 'bilingual' ? (
+        <div className="reader-bilingual-pane" aria-label="整页双语对照">
+          <div className="reader-bilingual-bar">
+            <span className="reader-bilingual-page">第 {currentPage} / {Math.max(1, pageCount)} 页</span>
+            <label className="reader-bilingual-sync">
+              <input
+                type="checkbox"
+                checked={autoSyncPage}
+                onChange={event => setAutoSyncPage(event.target.checked)}
+              />
+              <span>随翻页同步</span>
+            </label>
+          </div>
+          <div className="reader-side-translate-btns">
+            {pageLoading ? (
+              <button type="button" className="danger" onClick={stopPageTranslation}>
+                停止{pageProgress ? ` (${pageProgress.done}/${pageProgress.total})` : '…'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="reader-pop-primary"
+                disabled={!onExtractPageParagraphs}
+                onClick={() => void translateCurrentPage(false)}
+              >
+                ✦ 翻译第 {currentPage} 页
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={pageLoading || !onExtractPageParagraphs}
+              onClick={() => void translateCurrentPage(true)}
+            >
+              强制重译
+            </button>
+          </div>
+          {pageError && (
+            <div className="reader-side-error" role="alert">
+              <p>{pageError}</p>
+              {onOpenSettings && <button type="button" onClick={onOpenSettings}>打开翻译设置</button>}
+            </div>
+          )}
+          {pagePairs.length === 0 && !pageLoading && !pageError && (
+            <p className="reader-muted">
+              点击上方「翻译第 {currentPage} 页」逐段生成双语对照卡片；勾选「随翻页同步」后翻页自动切换对应页译文（已译段落自动命中本地 SQLite 缓存）。
+            </p>
+          )}
+          {pagePairs.length > 0 && (
+            <div className="reader-bilingual-list">
+              {pagePairs.map((pair, idx) => (
+                <article key={`${currentPage}-${idx}`} className="reader-bilingual-card">
+                  <div className="reader-bilingual-src">{pair.source}</div>
+                  <div className="reader-bilingual-tgt">{pair.translated}</div>
+                  <div className="reader-bilingual-card-foot">
+                    <span>第 {idx + 1} 段{pair.cached ? ' · 缓存' : ''}</span>
+                    <div className="reader-bilingual-card-btns">
+                      <button type="button" onClick={() => onCopyText(pair.translated)}>复制</button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onExcerptBilingual(pair.source, pair.translated, pair.providerLabel)}
+                      >
+                        双语摘录
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+      <p className="reader-muted">保持此面板展开时，在左侧正文划选任意段落都会自动在此处对照翻译，不遮挡 PDF 正文。</p>
       <form className="reader-side-translate-form" onSubmit={event => { event.preventDefault(); void execute(manualText); }}>
         <textarea
           rows={4}
@@ -174,6 +374,8 @@ export function ReaderTranslationPanel({
             <button type="button" disabled={busy} onClick={() => onExcerptBilingual(result.sourceText, result.translatedText, result.providerLabel)}>双语摘录笔记</button>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

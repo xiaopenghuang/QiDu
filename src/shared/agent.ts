@@ -144,6 +144,15 @@ export interface AgentToolStep {
   status: AgentToolStatus;
   resultSummary?: string;
   preview?: string;
+  undoId?: string;
+  undone?: boolean;
+}
+
+export interface AgentUndoResult {
+  undoId: string;
+  undone: boolean;
+  summary: string;
+  mutatedLibrary: boolean;
 }
 
 export interface AgentCitation {
