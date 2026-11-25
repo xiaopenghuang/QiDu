@@ -7,7 +7,9 @@ import { loadPdfDocument } from '../search/pdf-text';
 import { usePdfSearch } from '../search/use-pdf-search';
 import { MAX_SEARCH_MATCHES, type PdfSearchMatch } from '../search/matching';
 import viewerCss from 'pdfjs-dist/web/pdf_viewer.css?inline';
-import type { AgentImageAttachment, AiAssistantKind, AiAssistantResult, Annotation, AnnotationRect, AnnotationStyle, Note, PdfReaderProps } from '../../../shared/contracts';
+import type { AgentImageAttachment, AiAssistantKind, AiAssistantResult, Annotation, AnnotationRect, AnnotationStyle, DocTranslatedBlock, ExportTranslatedPdfPage, Note, PdfReaderProps, TranslatedPdfExportMode, TranslationProviderId, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
+import { TRANSLATION_PROVIDERS } from '../../../shared/translation';
+import { analyzePdfPageProxy, renderPdfPageForExport } from './pdf-page-extract';
 import { annotationFragments, annotationPageLabel, annotationSelectionError, sameAnnotationSelection, saveAnnotationSelection } from './annotation-selection';
 import { annotationEditConflict, annotationEditConflictMessage, annotationStyle, applyAnnotationEditResult, createAnnotationEditDraft, filterAnnotations, hasAnnotationEditChanges, sameAnnotation, saveAnnotationEdit, type AnnotationEditDraft, type AnnotationFilters } from './annotation-edit';
 import ReaderNotes from './ReaderNotes';
@@ -127,6 +129,17 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   const effectiveTool: ReaderTool = spacePanning ? 'hand' : tool;
   const [theme, setTheme] = useState<ReaderTheme>(() => loadReaderTheme());
   const [showAnnotationRibbon, setShowAnnotationRibbon] = useState<boolean>(() => loadAnnotationRibbonOpen());
+  const [showDocTranslateRibbon, setShowDocTranslateRibbon] = useState(false);
+  const [docTranslateView, setDocTranslateView] = useState<'off' | 'bilingual' | 'translated'>('off');
+  const [docTranslateProvider, setDocTranslateProvider] = useState<TranslationProviderId>('microsoft');
+  const [docTranslateTarget, setDocTranslateTarget] = useState<TranslationTargetLang>('zh');
+  const [docTranslateSettings, setDocTranslateSettings] = useState<TranslationSettings | null>(null);
+  const [docSkipReferences, setDocSkipReferences] = useState(true);
+  const [docTranslatedPages, setDocTranslatedPages] = useState<Record<number, DocTranslatedBlock[]>>({});
+  const [docTranslateProgress, setDocTranslateProgress] = useState<{ currentPage: number; totalPages: number; doneBlocks: number; totalBlocks: number; skippedFormulas: number } | null>(null);
+  const [docTranslateExporting, setDocTranslateExporting] = useState(false);
+  const [hoveredTrBlockId, setHoveredTrBlockId] = useState<string | null>(null);
+  const docTranslateAbortRef = useRef(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [pageHistory, setPageHistory] = useState<PageHistoryState>(() => createPageHistory(Math.max(1, paper.lastPage || 1)));
   const pageHistoryRef = useRef(pageHistory); pageHistoryRef.current = pageHistory;
@@ -772,6 +785,202 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     return paragraphs.filter(item => item.length >= 12).slice(0, 16);
   }
 
+  // Load cached full-document layout translation and default provider when opening a paper
+  useEffect(() => {
+    let cancelled = false;
+    docTranslateAbortRef.current = true;
+    setDocTranslateProgress(null);
+    setDocTranslatedPages({});
+    setDocTranslateView('off');
+    void apiRef.current.translationSettings().then(settings => {
+      if (cancelled) return;
+      setDocTranslateSettings(settings);
+      setDocTranslateProvider(settings.defaultProvider);
+      setDocTranslateTarget(settings.targetLang === 'en' ? 'en' : 'zh');
+    }).catch(() => undefined);
+    void apiRef.current.getDocTranslation(paper.sha256).then(record => {
+      if (cancelled || !record) return;
+      setDocTranslatedPages(record.pages);
+      setDocTranslateProvider(record.provider);
+      setDocTranslateTarget(record.targetLang === 'en' ? 'en' : 'zh');
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+      docTranslateAbortRef.current = true;
+    };
+  }, [paper.sha256]);
+
+  async function translateDocumentPages(targetPages: number[], forceRefresh = false) {
+    if (!pdf || docTranslateProgress) return;
+    docTranslateAbortRef.current = false;
+    setActionError('');
+    if (docTranslateView === 'off') setDocTranslateView('bilingual');
+    setShowDocTranslateRibbon(true);
+
+    let inReferences = false;
+    let skippedFormulas = 0;
+    let failedCount = 0;
+    let translatedCount = 0;
+    const targetLang: TranslationTargetLang = docTranslateTarget === 'en' ? 'en' : 'zh';
+    const existingPages = { ...docTranslatedPages };
+
+    for (let idx = 0; idx < targetPages.length; idx++) {
+      if (docTranslateAbortRef.current) break;
+      const pNum = targetPages[idx];
+      if (!forceRefresh && existingPages[pNum] && existingPages[pNum].length > 0) {
+        continue;
+      }
+
+      setDocTranslateProgress({
+        currentPage: pNum,
+        totalPages: targetPages.length,
+        doneBlocks: 0,
+        totalBlocks: 1,
+        skippedFormulas,
+      });
+
+      const analysis = await analyzePdfPageProxy(pdf, pNum, inReferences);
+      if (analysis.startsReferences) inReferences = true;
+      skippedFormulas += analysis.skippedFormulaLines;
+
+      const candidateBlocks = docSkipReferences
+        ? analysis.blocks.filter(b => !b.isReference)
+        : analysis.blocks;
+
+      if (candidateBlocks.length === 0) {
+        continue;
+      }
+
+      const translatedBlocks: DocTranslatedBlock[] = [];
+      setDocTranslateProgress({
+        currentPage: pNum,
+        totalPages: targetPages.length,
+        doneBlocks: 0,
+        totalBlocks: candidateBlocks.length,
+        skippedFormulas,
+      });
+
+      for (let bIdx = 0; bIdx < candidateBlocks.length; bIdx++) {
+        if (docTranslateAbortRef.current) break;
+        const blk = candidateBlocks[bIdx];
+        try {
+          const res = await apiRef.current.translateText({
+            text: blk.text,
+            provider: docTranslateProvider,
+            targetLang,
+            aiMode: 'translate',
+            paperTitle: paper.bibliographicTitle || paper.title,
+            forceRefresh,
+          });
+          translatedBlocks.push({
+            blockId: blk.blockId,
+            page: pNum,
+            kind: blk.kind,
+            column: blk.column,
+            rect: blk.rect,
+            fontSizeRatio: blk.fontSizeRatio,
+            lineCount: blk.lineCount,
+            sourceText: blk.text,
+            translatedText: res.translatedText,
+            ...(blk.isReference ? { isReference: true } : {}),
+          });
+        } catch (cause) {
+          failedCount++;
+          if (failedCount >= 3 && translatedBlocks.length === 0) {
+            setActionError('全文翻译中断：' + errorText(cause));
+            docTranslateAbortRef.current = true;
+            break;
+          }
+        }
+        setDocTranslateProgress({
+          currentPage: pNum,
+          totalPages: targetPages.length,
+          doneBlocks: bIdx + 1,
+          totalBlocks: candidateBlocks.length,
+          skippedFormulas,
+        });
+        if (translatedBlocks.length > 0) {
+          const snapshotBlocks = [...translatedBlocks];
+          setDocTranslatedPages(prev => ({ ...prev, [pNum]: snapshotBlocks }));
+        }
+      }
+
+      if (translatedBlocks.length > 0) {
+        translatedCount++;
+        existingPages[pNum] = translatedBlocks;
+        void apiRef.current.saveDocTranslationPage({
+          sha256: paper.sha256,
+          provider: docTranslateProvider,
+          targetLang,
+          page: pNum,
+          blocks: translatedBlocks,
+        }).catch(() => undefined);
+      }
+    }
+
+    setDocTranslateProgress(null);
+    if (docTranslateAbortRef.current) {
+      showToast(`已暂停全文翻译（已保存 ${Object.keys(existingPages).length} 页）`);
+    } else if (translatedCount > 0) {
+      showToast(`翻译完成：新增 ${translatedCount} 页（自动保护 ${skippedFormulas} 处公式/图元）`);
+    } else if (!failedCount) {
+      showToast('所选页面均已翻译完成（可点「清除重译」重新翻译）');
+    }
+  }
+
+  async function handleExportTranslatedPdf(mode: TranslatedPdfExportMode) {
+    if (!pdf || docTranslateExporting) return;
+    const translatedPageNums = Object.keys(docTranslatedPages)
+      .map(Number)
+      .filter(n => Number.isInteger(n) && n >= 1 && n <= pdf.numPages && (docTranslatedPages[n]?.length ?? 0) > 0)
+      .sort((a, b) => a - b);
+    if (translatedPageNums.length === 0) {
+      setActionError('请先翻译至少 1 页，再导出排版译文 PDF');
+      return;
+    }
+    setDocTranslateExporting(true);
+    setActionError('');
+    try {
+      // Export all pages from 1 to highest translated page (untranslated pages keep clean original layout)
+      const exportPageNums = Array.from({ length: pdf.numPages }, (_, i) => i + 1)
+        .filter(n => translatedPageNums.includes(n));
+      const exportPages: ExportTranslatedPdfPage[] = [];
+      for (const pNum of exportPageNums) {
+        const rendered = await renderPdfPageForExport(pdf, pNum, mode === 'bilingual-side-by-side' ? 1.55 : 1.75);
+        exportPages.push({
+          page: pNum,
+          widthPt: rendered.widthPt,
+          heightPt: rendered.heightPt,
+          imageDataUrl: rendered.imageDataUrl,
+          blocks: docTranslatedPages[pNum] ?? [],
+        });
+      }
+      const res = await apiRef.current.exportTranslatedPdf({
+        paperTitle: paper.bibliographicTitle || paper.title,
+        mode,
+        pages: exportPages,
+      });
+      if (res.exported) {
+        showToast(`已成功导出 ${res.pageCount} 页排版译文 PDF`);
+      }
+    } catch (cause) {
+      setActionError('导出译文 PDF 失败：' + errorText(cause));
+    } finally {
+      setDocTranslateExporting(false);
+    }
+  }
+
+  async function clearDocumentTranslation() {
+    if (docTranslateProgress) return;
+    try {
+      await apiRef.current.clearDocTranslation(paper.sha256);
+      setDocTranslatedPages({});
+      showToast('已清除本篇排版译文缓存');
+    } catch (cause) {
+      setActionError('清除译文缓存失败：' + errorText(cause));
+    }
+  }
+
   async function extractPdfPagesForAi(): Promise<Array<{ page: number; text: string }>> {
     if (!pdf) return [];
     if (pdfTextPagesRef.current?.pdf === pdf) return pdfTextPagesRef.current.pages;
@@ -1273,6 +1482,21 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         <button type="button" className={'reader-ribbon-toggle' + (showAnnotationRibbon ? ' is-active' : '')} aria-label="注释工具栏" aria-expanded={showAnnotationRibbon} title="展开/收起注释样式栏" onClick={toggleAnnotationRibbon}>
           <ReaderIcon name="highlight" size={14} /><span>注释</span>
         </button>
+        <button
+          type="button"
+          className={'reader-ribbon-toggle' + (showDocTranslateRibbon || docTranslateView !== 'off' ? ' is-active' : '')}
+          aria-label="全文版面译文对照"
+          aria-expanded={showDocTranslateRibbon}
+          title="保留图表与公式的全篇双语对照 / 译文 PDF 导出"
+          disabled={mutationBusy || !pdf}
+          onClick={() => setShowDocTranslateRibbon(v => !v)}
+        >
+          <ReaderIcon name="translate" size={14} />
+          <span>全文译文</span>
+          {Object.keys(docTranslatedPages).length > 0 && (
+            <span className="reader-count">{Object.keys(docTranslatedPages).length}</span>
+          )}
+        </button>
       </div>
 
       <div className="reader-view-toggles">
@@ -1321,6 +1545,124 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
           ))}
         </div>
         <span className="reader-ribbon-tip">选中文字即弹浮窗快捷标注 · 点击或右键正文标注可直接改色/换样式</span>
+      </div>
+    )}
+
+    {showDocTranslateRibbon && (
+      <div className="reader-doc-translate-ribbon" role="toolbar" aria-label="全文版面翻译与双语对照工具栏">
+        <div className="reader-ribbon-group" role="group" aria-label="译文视图模式">
+          {([['off', '原文'], ['bilingual', '双语对照'], ['translated', '原版面译文']] as const).map(([modeId, label]) => (
+            <button
+              key={modeId}
+              type="button"
+              className={'reader-ribbon-btn' + (docTranslateView === modeId ? ' is-active' : '')}
+              aria-pressed={docTranslateView === modeId}
+              onClick={() => setDocTranslateView(modeId)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="reader-tb-sep" aria-hidden="true" />
+        <select
+          className="reader-doc-tr-select"
+          aria-label="全文翻译引擎"
+          value={docTranslateProvider}
+          disabled={Boolean(docTranslateProgress)}
+          onChange={event => {
+            const next = event.target.value as TranslationProviderId;
+            setDocTranslateProvider(next);
+            void apiRef.current.getDocTranslation(paper.sha256, next, docTranslateTarget)
+              .then(rec => setDocTranslatedPages(rec?.pages ?? {}))
+              .catch(() => undefined);
+          }}
+        >
+          {TRANSLATION_PROVIDERS.map(item => (
+            <option key={item.id} value={item.id}>
+              {item.shortLabel}{docTranslateSettings?.providers[item.id].configured ? '' : '（需配置）'}
+            </option>
+          ))}
+        </select>
+        <label className="reader-doc-tr-check" title="进入 References / 参考文献 章节后自动跳过，节省翻译额度">
+          <input
+            type="checkbox"
+            checked={docSkipReferences}
+            disabled={Boolean(docTranslateProgress)}
+            onChange={event => setDocSkipReferences(event.target.checked)}
+          />
+          <span>跳过参考文献</span>
+        </label>
+        <div className="reader-doc-tr-actions">
+          {docTranslateProgress ? (
+            <button
+              type="button"
+              className="danger"
+              onClick={() => { docTranslateAbortRef.current = true; }}
+            >
+              停止 · 第 {docTranslateProgress.currentPage} 页 ({docTranslateProgress.doneBlocks}/{docTranslateProgress.totalBlocks})
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="primary"
+                disabled={!pdf}
+                title="按双栏与公式保护引擎逐页翻译整篇论文（支持断点续译）"
+                onClick={() => pdf && void translateDocumentPages(Array.from({ length: pdf.numPages }, (_, i) => i + 1), false)}
+              >
+                ✦ 翻译全文 ({count} 页)
+              </button>
+              <button
+                type="button"
+                disabled={!pdf}
+                title="仅翻译当前所在页并立即呈现原版面译文"
+                onClick={() => void translateDocumentPages([page], false)}
+              >
+                译当前页
+              </button>
+            </>
+          )}
+        </div>
+        <span className="reader-tb-sep" aria-hidden="true" />
+        <div className="reader-doc-tr-export">
+          <span className="reader-doc-tr-stat">
+            已译 {Object.keys(docTranslatedPages).length}/{count} 页
+          </span>
+          <button
+            type="button"
+            disabled={docTranslateExporting || Boolean(docTranslateProgress) || Object.keys(docTranslatedPages).length === 0}
+            title="导出左原文、右译文水平齐平的双语对照 PDF 副本（原 PDF 不修改）"
+            onClick={() => void handleExportTranslatedPdf('bilingual-side-by-side')}
+          >
+            {docTranslateExporting ? '生成 PDF…' : '导出双语 PDF'}
+          </button>
+          <button
+            type="button"
+            disabled={docTranslateExporting || Boolean(docTranslateProgress) || Object.keys(docTranslatedPages).length === 0}
+            title="导出保留图表与公式的纯中文原版面 PDF 副本"
+            onClick={() => void handleExportTranslatedPdf('translated-only')}
+          >
+            导出中文 PDF
+          </button>
+          <button
+            type="button"
+            disabled={docTranslateExporting || Boolean(docTranslateProgress) || Object.keys(docTranslatedPages).length === 0}
+            title="导出奇数页英文、偶数页中文的 A4 交替打印双语 PDF"
+            onClick={() => void handleExportTranslatedPdf('bilingual-interleaved')}
+          >
+            交替打印 PDF
+          </button>
+          {Object.keys(docTranslatedPages).length > 0 && !docTranslateProgress && (
+            <button
+              type="button"
+              className="reader-doc-tr-clear"
+              title="清除本篇已缓存的排版译文"
+              onClick={() => void clearDocumentTranslation()}
+            >
+              重译
+            </button>
+          )}
+        </div>
       </div>
     )}
 
@@ -1380,6 +1722,10 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         {active && sessionAvailable && pdf && (readingMode === 'continuous'
           ? <ContinuousPdfPages document={pdf} viewportRef={viewportRef} readingAnchor={readingAnchor} scrollBlocked={scrollBlocked} page={page} navigation={pageNavigation} zoom={zoom} rotation={rotation} tool={tool} available={available}
             annotations={paperAnnotations} selectedId={selectedId} searchMatches={search.matches} searchTerm={search.term} searchTarget={searchTarget}
+            translationViewMode={docTranslateView}
+            translationPages={docTranslatedPages}
+            hoveredTranslationBlockId={hoveredTrBlockId}
+            onHoverTranslationBlock={setHoveredTrBlockId}
             onPageChange={onScrolledPage} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
             onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
             onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
@@ -1388,9 +1734,33 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
             onPdfLinkClick={link => void handlePdfLinkClick(link)}
             onPdfLinkHover={handlePdfLinkHover}
             linkTargetFlash={linkTargetFlash} />
+          : docTranslateView === 'bilingual'
+            ? <div className="reader-spread reader-bilingual-spread-row">
+                <PdfPage document={pdf} page={page} zoom={zoom} rotation={rotation} tool={tool} available={twoPageAvailable} annotations={pageAnnotations} selectedId={selectedId} searchMatches={currentSearchMatches} activeSearchIndex={activePageSearchIndex} searchNavigationNonce={searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.nonce : 0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
+                  translationOverlayMode="source-sync"
+                  translationBlocks={docTranslatedPages[page] ?? []}
+                  hoveredTranslationBlockId={hoveredTrBlockId}
+                  onHoverTranslationBlock={setHoveredTrBlockId}
+                  onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
+                  onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
+                  onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
+                  onAreaSelection={(targetPage, rect, pt) => void saveAreaAnnotation(targetPage, rect, pt)}
+                  onPdfLinkClick={link => void handlePdfLinkClick(link)}
+                  onPdfLinkHover={handlePdfLinkHover}
+                  linkTargetFlash={linkTargetFlash?.page === page ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} />
+                <PdfPage document={pdf} page={page} zoom={zoom} rotation={rotation} tool={tool} available={twoPageAvailable} annotations={[]} selectedId={null} searchMatches={[]} activeSearchIndex={-1} searchNavigationNonce={0} retainText={false} onSelection={() => {}} onRendered={() => {}}
+                  translationOverlayMode="translated"
+                  translationBlocks={docTranslatedPages[page] ?? []}
+                  hoveredTranslationBlockId={hoveredTrBlockId}
+                  onHoverTranslationBlock={setHoveredTrBlockId} />
+              </div>
           : readingMode === 'two-page'
             ? <div className="reader-spread">
                 <PdfPage document={pdf} page={page} zoom={zoom} rotation={rotation} tool={tool} available={twoPageAvailable} annotations={pageAnnotations} selectedId={selectedId} searchMatches={currentSearchMatches} activeSearchIndex={activePageSearchIndex} searchNavigationNonce={searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.nonce : 0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
+                  translationOverlayMode={docTranslateView === 'translated' ? 'translated' : 'off'}
+                  translationBlocks={docTranslatedPages[page] ?? []}
+                  hoveredTranslationBlockId={hoveredTrBlockId}
+                  onHoverTranslationBlock={setHoveredTrBlockId}
                   onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
                   onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
                   onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
@@ -1399,6 +1769,10 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
                   onPdfLinkHover={handlePdfLinkHover}
                   linkTargetFlash={linkTargetFlash?.page === page ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} />
                 {spreadSecondPage && <PdfPage document={pdf} page={spreadSecondPage} zoom={zoom} rotation={rotation} tool={tool} available={twoPageAvailable} annotations={secondPageAnnotations} selectedId={selectedId} searchMatches={secondSearchMatches} activeSearchIndex={-1} searchNavigationNonce={0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={() => {}}
+                  translationOverlayMode={docTranslateView === 'translated' ? 'translated' : 'off'}
+                  translationBlocks={docTranslatedPages[spreadSecondPage] ?? []}
+                  hoveredTranslationBlockId={hoveredTrBlockId}
+                  onHoverTranslationBlock={setHoveredTrBlockId}
                   onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
                   onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
                   onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}
@@ -1408,6 +1782,10 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
                   linkTargetFlash={linkTargetFlash?.page === spreadSecondPage ? { y: linkTargetFlash.y, nonce: linkTargetFlash.nonce } : null} />}
               </div>
             : <PdfPage document={pdf} page={page} zoom={zoom} rotation={rotation} tool={tool} available={available} annotations={pageAnnotations} selectedId={selectedId} searchMatches={currentSearchMatches} activeSearchIndex={activePageSearchIndex} searchNavigationNonce={searchTarget?.term === search.term && searchTarget.match.page === page ? searchTarget.nonce : 0} onSelection={captureSelection} onSelectionError={selectionError} onRendered={onRendered}
+                translationOverlayMode={docTranslateView === 'translated' ? 'translated' : 'off'}
+                translationBlocks={docTranslatedPages[page] ?? []}
+                hoveredTranslationBlockId={hoveredTrBlockId}
+                onHoverTranslationBlock={setHoveredTrBlockId}
                 onAnnotationClick={(item, pt) => { setSelectedId(item.id); setContextMenu(null); setActiveBubble({ annotationId: item.id, anchor: pt }); }}
                 onAnnotationContextMenu={(item, pt) => { setSelectedId(item.id); setActiveBubble(null); setContextMenu({ kind: 'annotation', annotation: item, x: pt.x, y: pt.y }); }}
                 onPageContextMenu={(targetPage, pt) => { setActiveBubble(null); setContextMenu({ kind: 'page', page: targetPage, x: pt.x, y: pt.y }); }}

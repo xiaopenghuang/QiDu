@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { annotationSelectionPage, captureAnnotationSelection, extendRetainedAnnotationRange } from './annotation-selection';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { Annotation, AnnotationRect } from '../../../shared/contracts';
+import type { Annotation, AnnotationRect, DocTranslatedBlock } from '../../../shared/contracts';
 import type { PdfSearchMatch } from '../search/matching';
 import PdfPage, { type TextSelection, type ZoomMode } from './PdfPage';
 import type { PdfPageLink } from './pdf-links';
@@ -42,6 +42,10 @@ export interface ContinuousPdfPagesProps {
   onPdfLinkClick?(link: PdfPageLink): void;
   onPdfLinkHover?(info: { link: PdfPageLink; point: { x: number; y: number } } | null): void;
   linkTargetFlash?: { page: number; y: number; nonce: number } | null;
+  translationViewMode?: 'off' | 'bilingual' | 'translated';
+  translationPages?: Record<number, DocTranslatedBlock[]>;
+  hoveredTranslationBlockId?: string | null;
+  onHoverTranslationBlock?(blockId: string | null): void;
 }
 
 type MarkerKind = 'annotation' | 'search';
@@ -49,6 +53,7 @@ interface PageSizeCache { sizes: Map<number, PdfPageSize>; estimate: PdfPageSize
 const pageSizeCaches = new WeakMap<PDFDocumentProxy, Map<ReaderRotation, PageSizeCache>>();
 const noAnnotations: readonly Annotation[] = [];
 const noMatches: readonly PdfSearchMatch[] = [];
+const noTranslatedBlocks: readonly DocTranslatedBlock[] = [];
 
 interface ScrollState {
   document: PDFDocumentProxy;
@@ -80,23 +85,52 @@ interface ContinuousPageProps extends Omit<Parameters<typeof PdfPage>[0], 'onPag
   top: number;
   height: number;
   width: number;
+  bilingualSpread?: boolean;
   onPageSize(page: number, size: PdfPageSize): void;
   onRendered(page: number, scale: number): void;
   onNavigateToMarker(page: number, marker: HTMLElement, kind: MarkerKind): void;
 }
 
-function ContinuousPage({ top, height, width, onPageSize, onRendered, onNavigateToMarker, ...props }: ContinuousPageProps) {
+const noopSelection = () => {};
+const noopRendered = () => {};
+
+function ContinuousPage({ top, height, width, bilingualSpread = false, onPageSize, onRendered, onNavigateToMarker, ...props }: ContinuousPageProps) {
   const { page } = props;
   // PdfPage's drawing effect depends on these callbacks. Keep them stable while scrolling.
   const measure = useCallback((size: PdfPageSize) => onPageSize(page, size), [onPageSize, page]);
   const rendered = useCallback((scale: number) => onRendered(page, scale), [onRendered, page]);
   const navigate = useCallback((marker: HTMLElement, kind: MarkerKind) => onNavigateToMarker(page, marker, kind), [onNavigateToMarker, page]);
-  return <div className="reader-continuous-page" data-pdf-page="" data-page-number={page} style={{ top, height }}>
+  return <div className={'reader-continuous-page' + (bilingualSpread ? ' is-bilingual-row' : '')} data-pdf-page="" data-page-number={page} style={{ top, height }}>
     <div className="reader-continuous-placeholder" aria-hidden="true" data-pdf-page-placeholder="">
-      <div style={{ width }} />
+      <div style={{ width: bilingualSpread ? width * 2 + 16 : width }} />
     </div>
-    <span className="reader-continuous-page-label">第 {page} 页</span>
-    <PdfPage {...props} onPageSize={measure} onRendered={rendered} onNavigateToMarker={navigate} />
+    <span className="reader-continuous-page-label">第 {page} 页{bilingualSpread ? ' · 原文 / 译文对照' : ''}</span>
+    {bilingualSpread ? (
+      <div className="reader-bilingual-spread-row">
+        <PdfPage
+          {...props}
+          translationOverlayMode="source-sync"
+          onPageSize={measure}
+          onRendered={rendered}
+          onNavigateToMarker={navigate}
+        />
+        <PdfPage
+          {...props}
+          annotations={noAnnotations}
+          selectedId={null}
+          searchMatches={noMatches}
+          activeSearchIndex={-1}
+          searchNavigationNonce={0}
+          retainText={false}
+          linkTargetFlash={null}
+          translationOverlayMode="translated"
+          onSelection={noopSelection}
+          onRendered={noopRendered}
+        />
+      </div>
+    ) : (
+      <PdfPage {...props} onPageSize={measure} onRendered={rendered} onNavigateToMarker={navigate} />
+    )}
   </div>;
 }
 
@@ -104,6 +138,7 @@ export default function ContinuousPdfPages({
   document: pdf, viewportRef, readingAnchor, scrollBlocked, page, navigation, zoom, rotation = 0, tool = 'select', available, annotations, selectedId,
   searchMatches, searchTerm, searchTarget, onPageChange, onSelection, onSelectionError, onRendered,
   onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, onPdfLinkHover, linkTargetFlash = null,
+  translationViewMode = 'off', translationPages, hoveredTranslationBlockId = null, onHoverTranslationBlock,
 }: ContinuousPdfPagesProps) {
   const cache = useMemo(() => {
     let byRotation = pageSizeCaches.get(pdf);
@@ -113,7 +148,12 @@ export default function ContinuousPdfPages({
     return previous;
   }, [pdf, rotation]);
   const [sizeVersion, setSizeVersion] = useState(0);
-  const { width, height } = available;
+  const bilingualSpread = translationViewMode === 'bilingual';
+  const effectiveAvailable = useMemo(
+    () => (bilingualSpread ? { width: Math.max(260, Math.floor((available.width - 28) / 2)), height: available.height } : available),
+    [available, bilingualSpread],
+  );
+  const { width, height } = effectiveAvailable;
   const fallbackSize = rotation === 90 || rotation === 270 ? { width: DEFAULT_PAGE_SIZE.height, height: DEFAULT_PAGE_SIZE.width } : DEFAULT_PAGE_SIZE;
   const layout = useMemo(() => createContinuousLayout(pdf.numPages, cache.sizes, cache.estimate ?? fallbackSize, { width, height }, zoom),
     [pdf, cache, sizeVersion, width, height, zoom, fallbackSize]);
@@ -294,7 +334,7 @@ export default function ContinuousPdfPages({
     syncViewport(element);
     // A page already drawn in overscan does not call PdfPage.onRendered again when it becomes current.
     const size = cache.sizes.get(current.currentPage);
-    if (size) publishScale(pageScale(size, available, zoom));
+    if (size) publishScale(pageScale(size, effectiveAvailable, zoom));
   });
 
   useLayoutEffect(() => {
@@ -364,15 +404,21 @@ export default function ContinuousPdfPages({
     const renderCanvas = pageNumber >= visible.renderRange.first && pageNumber <= visible.renderRange.last;
     const retainText = textPages.has(pageNumber);
     if (!renderCanvas && !retainText) {
-      const scaledWidth = size.width * pageScale(size, available, zoom);
+      const scaledWidth = size.width * pageScale(size, effectiveAvailable, zoom);
       pages.push(<div key={pageNumber} className="reader-continuous-page reader-continuous-page-deferred" data-pdf-page="" data-page-number={pageNumber} data-pdf-page-deferred="" style={{ top: getPageOffset(layout, pageNumber), height: layout.heights[pageNumber - 1] }} role="region" aria-label={'PDF 第 ' + pageNumber + ' 页（暂未绘制）'}>
-        <div className="reader-continuous-placeholder" aria-hidden="true" data-pdf-page-placeholder=""><div style={{ width: scaledWidth }} /></div>
+        <div className="reader-continuous-placeholder" aria-hidden="true" data-pdf-page-placeholder=""><div style={{ width: bilingualSpread ? scaledWidth * 2 + 16 : scaledWidth }} /></div>
         <span className="reader-continuous-page-label">第 {pageNumber} 页 · 暂未绘制，滚动到此页后绘制</span>
       </div>);
       continue;
     }
-    pages.push(<ContinuousPage key={pageNumber} document={pdf} page={pageNumber} zoom={zoom} rotation={rotation} tool={tool} available={available} renderCanvas={renderCanvas} retainText={retainText}
-      top={getPageOffset(layout, pageNumber)} height={layout.heights[pageNumber - 1]} width={size.width * pageScale(size, available, zoom)}
+    const pageBlocks = translationPages?.[pageNumber] ?? noTranslatedBlocks;
+    pages.push(<ContinuousPage key={pageNumber} document={pdf} page={pageNumber} zoom={zoom} rotation={rotation} tool={tool} available={effectiveAvailable} renderCanvas={renderCanvas} retainText={retainText}
+      bilingualSpread={bilingualSpread}
+      translationOverlayMode={translationViewMode === 'translated' ? 'translated' : 'off'}
+      translationBlocks={pageBlocks}
+      hoveredTranslationBlockId={hoveredTranslationBlockId}
+      onHoverTranslationBlock={onHoverTranslationBlock}
+      top={getPageOffset(layout, pageNumber)} height={layout.heights[pageNumber - 1]} width={size.width * pageScale(size, effectiveAvailable, zoom)}
       annotations={annotationsByPage.get(pageNumber) ?? noAnnotations} selectedId={selectedPage === pageNumber ? selectedId : null}
       annotationNavigationNonce={navigation?.nonce} searchMatches={matches} activeSearchIndex={activeSearchIndex}
       searchNavigationNonce={targetIndex >= 0 ? search?.nonce ?? 0 : 0}

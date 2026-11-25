@@ -1,5 +1,13 @@
 # 开发记录
 
+## 2026-11-25 · 方案 B：版面还原·公式图表无损的全文译文对照与双语 PDF 导出引擎
+
+- 针对科研英语精读中「侧栏对照割裂、数学公式和图表丢失、缺少正式排版双语对比稿」的痛点，在零 Python/Docker 与零新增 npm 依赖前提下，原生搭建学术 PDF 版面级全文翻译与矢量 PDF 导出系统（[src/shared/pdf-layout.ts](<../src/shared/pdf-layout.ts>)、[src/shared/doc-translation.ts](<../src/shared/doc-translation.ts>)、[src/main/translation.ts](<../src/main/translation.ts>)、[src/main/doc-pdf-export.ts](<../src/main/doc-pdf-export.ts>)、[pdf-page-extract.ts](<../src/renderer/features/reader/pdf-page-extract.ts>)、[PdfTranslationOverlay.tsx](<../src/renderer/features/reader/PdfTranslationOverlay.tsx>)、[PdfPage.tsx](<../src/renderer/features/reader/PdfPage.tsx>)、[ContinuousPdfPages.tsx](<../src/renderer/features/reader/ContinuousPdfPages.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)、[reader.css](<../src/renderer/features/reader/reader.css>)）：
+  - **学术版面解析与公式/图表精准保护引擎**（[pdf-layout.ts](<../src/shared/pdf-layout.ts>)）：通过 X 坐标水平投影直方图自动识别双栏论文（跨栏标题/摘要 → 左栏 → 右栏有序阅读，绝不串栏）；结合数学字体族（`CMMI/CMSY/CMEX/Symbol/STIX` 等）、数学符号密度、右侧方程编号与表格数值行特征，自动保护行间公式、图表坐标轴与数据表格原样不动，仅提取纯正文/章节标题/图表题注矩形坐标，并支持自动识别 `References / 参考文献` 起始位以便按需跳过。
+  - **阅读器原版面译文层 + 连续滚动左右双语对照**：阅读器工具栏新增「全文译文」快捷栏，支持在 **`原文` / `双语对照（左原文 | 右译文水平 1:1 同步滚动）` / `原版面译文`** 三态间瞬切；鼠标悬停任意段落两侧同步联动高亮；按 `sha256` 持久化至 `translation.sqlite`（`doc_translation_pages` 表），支持一键翻译全文、仅译当前页、随时暂停与断点续译。
+  - **正式排版译文 / 双语对照 PDF 导出（不修改原始 PDF）**：主进程利用 Electron 内置离屏 Chromium `printToPDF` 矢量排版引擎（[doc-pdf-export.ts](<../src/main/doc-pdf-export.ts>)），支持一键导出 **`双语对照 PDF`（左原页 | 右译文页水平齐平）**、**`中文译文 PDF`（保留高清图表公式 + 矢量可选中中文）** 与 **`交替打印 PDF`（奇页原文 / 偶页译文）**。
+- **验证**：`npm run check`、`npm run build`、`npm test` 全绿通过（新增 [pdf-layout.test.ts](<../tests/pdf-layout.test.ts>) 与 [frontend-api.test.ts](<../tests/frontend-api.test.ts>) 4 项新 IPC 转发用例），并在隔离克隆库上对真实英文学术 PDF 完成「双语对照 / 原版面译文」原生 Electron 实机截图及 PDF 导出生成实测。
+
 ## 2026-11-25 · Phase 3 切片 3D：整页双语对照阅读、监听文件夹自动入库与 Agent 写入一键撤销
 
 - 补齐日常高强度英文精读、批量下载零摩擦入库以及 Agent 写入可逆审计三大科研效率拼图（[src/shared/watch-folder.ts](<../src/shared/watch-folder.ts>)、[src/main/watch-folder.ts](<../src/main/watch-folder.ts>)、[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/main/agent/tools.ts](<../src/main/agent/tools.ts>)、[src/main/agent/harness.ts](<../src/main/agent/harness.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[WatchFolderSettings.tsx](<../src/renderer/features/library/WatchFolderSettings.tsx>)、[LibrarySettings.tsx](<../src/renderer/features/library/LibrarySettings.tsx>)、[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)、[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)）：

@@ -2482,3 +2482,162 @@
   padding: 0 7px;
   font-size: 10.5px;
 }
+
+
+/* ================================================================
+   Full-Document Layout-Preserving Translation & Bilingual Spread
+   ================================================================ */
+
+.reader-doc-translate-ribbon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line, #e5e3dc);
+  background: var(--bg-canvas, #faf9f6);
+  font-size: 12px;
+}
+
+.reader-doc-tr-select {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  border-radius: 5px;
+}
+
+.reader-doc-tr-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ink-secondary, #4a4842);
+  cursor: pointer;
+  user-select: none;
+}
+
+.reader-doc-tr-actions,
+.reader-doc-tr-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.reader-doc-tr-actions button,
+.reader-doc-tr-export button {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.reader-doc-tr-stat {
+  font-size: 11.5px;
+  color: var(--muted, #78756d);
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-doc-tr-clear {
+  color: var(--muted, #78756d);
+}
+
+.qidu-reader .reader-bilingual-spread-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: safe center;
+  gap: 16px;
+  width: 100%;
+}
+
+.qidu-reader .reader-bilingual-spread-row > .reader-page-wrap {
+  flex: none;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.reader-tr-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.reader-tr-overlay.is-translated {
+  pointer-events: auto;
+}
+
+.reader-tr-block {
+  position: absolute;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: #161614;
+  padding: 1px 2px;
+  line-height: 1.32;
+  text-align: justify;
+  font-family: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", "SimSun", sans-serif;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  user-select: text;
+  border-radius: 2px;
+  transition: box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.reader-tr-block.is-heading {
+  font-weight: 700;
+  text-align: left;
+  line-height: 1.24;
+  color: #111110;
+}
+
+.reader-tr-block.is-caption {
+  color: #2c2b28;
+  line-height: 1.28;
+}
+
+.reader-tr-block.is-hovered {
+  box-shadow: 0 0 0 1.5px rgba(31, 78, 67, 0.55);
+  background: #f5fbf8;
+  z-index: 2;
+}
+
+.reader-tr-sync-box {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 2px;
+  transition: background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.reader-tr-sync-box.is-hovered {
+  background: rgba(31, 78, 67, 0.11);
+  box-shadow: 0 0 0 1.5px rgba(31, 78, 67, 0.45);
+}
+
+/* Match paper tint inside Sepia / Green / Dark reader themes */
+.qidu-reader[data-reader-theme="sepia"] .reader-tr-block {
+  background: #f6f0e4;
+  color: #2c2419;
+}
+
+.qidu-reader[data-reader-theme="green"] .reader-tr-block {
+  background: #e9f2ea;
+  color: #1b2a1e;
+}
+
+.qidu-reader[data-reader-theme="dark"] .reader-tr-block {
+  background: #1f1f1d;
+  color: #e6e3da;
+}
+
+.qidu-reader[data-reader-theme="dark"] .reader-tr-block.is-hovered {
+  background: #23312c;
+  box-shadow: 0 0 0 1.5px rgba(110, 198, 174, 0.55);
+}
+
+:root[data-app-theme="dark"] .reader-doc-translate-ribbon {
+  background: #1d1c1a;
+  border-bottom-color: var(--line);
+}

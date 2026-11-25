@@ -32,6 +32,20 @@ const translationRequest: import('../src/shared/contracts').TranslationRequest =
 const translationResult: import('../src/shared/contracts').TranslationResult = {
   provider: 'deepl', providerLabel: 'DeepL', sourceText: 'hydraulic fracturing', translatedText: '水力压裂', targetLang: 'zh', cached: false, durationMs: 120,
 };
+const docTranslatedBlock: import('../src/shared/contracts').DocTranslatedBlock = {
+  blockId: 'p1-b1', page: 1, kind: 'paragraph', column: 'left', rect: { x: 0.08, y: 0.2, width: 0.38, height: 0.06 },
+  fontSizeRatio: 0.013, lineCount: 2, sourceText: 'Abstract text', translatedText: '摘要译文',
+};
+const docTranslationRecord: import('../src/shared/contracts').DocTranslationRecord = {
+  sha256: 'a'.repeat(64), provider: 'microsoft', targetLang: 'zh', pages: { 1: [docTranslatedBlock] }, updatedAt: '2026-11-25T00:00:00.000Z',
+};
+const saveDocPageInput: import('../src/shared/contracts').SaveDocTranslationPageInput = {
+  sha256: 'a'.repeat(64), provider: 'microsoft', targetLang: 'zh', page: 1, blocks: [docTranslatedBlock],
+};
+const exportTranslatedPdfReq: import('../src/shared/contracts').ExportTranslatedPdfRequest = {
+  paperTitle: 'Test Paper', mode: 'bilingual-side-by-side', pages: [{ page: 1, widthPt: 600, heightPt: 800, imageDataUrl: 'data:image/png;base64,AA==', blocks: [docTranslatedBlock] }],
+};
+const exportTranslatedPdfRes: import('../src/shared/contracts').ExportTranslatedPdfResult = { exported: true, pageCount: 1 };
 const aiRequest: import('../src/shared/contracts').AiAssistantRequest = {
   paperId: 'paper-1', sha256: 'a'.repeat(64), paperTitle: 'Test Paper', kind: 'overview', pages: [{ page: 1, text: 'Abstract text' }],
 };
@@ -200,6 +214,10 @@ class FakeBridge implements QiduAPI {
   updateTranslationSettings(patch: import('../src/shared/contracts').TranslationSettingsPatch): Promise<import('../src/shared/contracts').TranslationSettings> { return this.result('updateTranslationSettings', [patch], translationSettings); }
   clearTranslationCache(): Promise<number> { return this.result('clearTranslationCache', [], 2); }
   translateText(request: import('../src/shared/contracts').TranslationRequest): Promise<import('../src/shared/contracts').TranslationResult> { return this.result('translateText', [request], translationResult); }
+  getDocTranslation(sha256: string, provider?: import('../src/shared/contracts').TranslationProviderId, targetLang?: import('../src/shared/contracts').TranslationTargetLang): Promise<import('../src/shared/contracts').DocTranslationRecord | null> { return this.result('getDocTranslation', provider === undefined && targetLang === undefined ? [sha256] : targetLang === undefined ? [sha256, provider] : [sha256, provider, targetLang], docTranslationRecord); }
+  saveDocTranslationPage(input: import('../src/shared/contracts').SaveDocTranslationPageInput): Promise<void> { return this.result('saveDocTranslationPage', [input], undefined); }
+  clearDocTranslation(sha256: string): Promise<number> { return this.result('clearDocTranslation', [sha256], 1); }
+  exportTranslatedPdf(request: import('../src/shared/contracts').ExportTranslatedPdfRequest): Promise<import('../src/shared/contracts').ExportTranslatedPdfResult> { return this.result('exportTranslatedPdf', [request], exportTranslatedPdfRes); }
   revealPaperPdf(paperId: string): Promise<void> { return this.result('revealPaperPdf', [paperId], undefined); }
   setWindowTheme(theme: 'light' | 'dark'): Promise<void> { return this.result('setWindowTheme', [theme], undefined); }
   aiAssistantQuery(request: import('../src/shared/contracts').AiAssistantRequest): Promise<import('../src/shared/contracts').AiAssistantResult> { return this.result('aiAssistantQuery', [request], aiResult); }
@@ -312,6 +330,10 @@ const cases = {
   updateTranslationSettings: { args: [translationPatch], value: translationSettings, invoke: api => api.updateTranslationSettings(translationPatch) },
   clearTranslationCache: { args: [], value: 2, invoke: api => api.clearTranslationCache() },
   translateText: { args: [translationRequest], value: translationResult, invoke: api => api.translateText(translationRequest) },
+  getDocTranslation: { args: ['a'.repeat(64), 'microsoft', 'zh'], value: docTranslationRecord, invoke: api => api.getDocTranslation('a'.repeat(64), 'microsoft', 'zh') },
+  saveDocTranslationPage: { args: [saveDocPageInput], value: undefined, invoke: api => api.saveDocTranslationPage(saveDocPageInput) },
+  clearDocTranslation: { args: ['a'.repeat(64)], value: 1, invoke: api => api.clearDocTranslation('a'.repeat(64)) },
+  exportTranslatedPdf: { args: [exportTranslatedPdfReq], value: exportTranslatedPdfRes, invoke: api => api.exportTranslatedPdf(exportTranslatedPdfReq) },
   revealPaperPdf: { args: ['paper-1'], value: undefined, invoke: api => api.revealPaperPdf('paper-1') },
   setWindowTheme: { args: ['dark'], value: undefined, invoke: api => api.setWindowTheme('dark') },
   aiAssistantQuery: { args: [aiRequest], value: aiResult, invoke: api => api.aiAssistantQuery(aiRequest) },

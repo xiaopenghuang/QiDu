@@ -18,6 +18,7 @@ import {
   type TranslationSettingsPatch,
   type TranslationTargetLang,
 } from '../shared/translation';
+import type { DocTranslatedBlock, DocTranslationRecord, SaveDocTranslationPageInput } from '../shared/doc-translation';
 import { dispatchProviderTranslation, validateAiBaseUrl, type ProviderCredentials } from './translation-providers';
 
 export interface TranslationVault {
@@ -119,6 +120,16 @@ export class TranslationService {
         translated_text TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS doc_translation_pages (
+        sha256 TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        target_lang TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        blocks_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (sha256, provider, target_lang, page)
+      );
+      CREATE INDEX IF NOT EXISTS idx_doc_translation_sha ON doc_translation_pages(sha256, updated_at DESC);
     `);
   }
 
@@ -437,6 +448,98 @@ export class TranslationService {
       const excess = countRow.count - MAX_CACHE_ENTRIES;
       this.db.prepare('DELETE FROM translation_cache WHERE cache_key IN (SELECT cache_key FROM translation_cache ORDER BY created_at ASC LIMIT ?)').run(excess);
     }
+  }
+
+  getDocTranslation(sha256: string, provider?: TranslationProviderId, targetLang?: TranslationTargetLang): DocTranslationRecord | null {
+    this.ensureOpen();
+    if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error('文献校验哈希无效');
+    let activeProvider = provider;
+    let activeTarget = targetLang;
+    if (!activeProvider || !activeTarget) {
+      const latest = this.db.prepare(`
+        SELECT provider, target_lang
+        FROM doc_translation_pages
+        WHERE sha256 = ?
+        ORDER BY updated_at DESC
+        LIMIT 1
+      `).get(sha256);
+      if (!latest) return null;
+      if (!activeProvider && isTranslationProviderId(latest.provider)) activeProvider = latest.provider;
+      if (!activeTarget && (latest.target_lang === 'zh' || latest.target_lang === 'en' || latest.target_lang === 'auto')) {
+        activeTarget = latest.target_lang;
+      }
+    }
+    if (!activeProvider || !activeTarget) return null;
+    const rows = this.db.prepare(`
+      SELECT page, blocks_json, updated_at
+      FROM doc_translation_pages
+      WHERE sha256 = ? AND provider = ? AND target_lang = ?
+      ORDER BY page ASC
+    `).all(sha256, activeProvider, activeTarget);
+    if (!rows.length) return null;
+    const pages: Record<number, DocTranslatedBlock[]> = {};
+    let latestUpdated = '';
+    for (const row of rows) {
+      const pageNum = Number(row.page);
+      if (!Number.isInteger(pageNum) || pageNum < 1) continue;
+      const updated = String(row.updated_at ?? '');
+      if (updated > latestUpdated) latestUpdated = updated;
+      try {
+        const parsed = JSON.parse(String(row.blocks_json)) as unknown;
+        if (Array.isArray(parsed)) {
+          pages[pageNum] = parsed as DocTranslatedBlock[];
+        }
+      } catch { /* skip corrupt page entry */ }
+    }
+    return {
+      sha256,
+      provider: activeProvider,
+      targetLang: activeTarget,
+      pages,
+      updatedAt: latestUpdated,
+    };
+  }
+
+  saveDocTranslationPage(input: SaveDocTranslationPageInput): void {
+    this.ensureOpen();
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('全文译文保存参数无效');
+    if (!/^[a-f0-9]{64}$/.test(input.sha256)) throw new Error('文献校验哈希无效');
+    if (!isTranslationProviderId(input.provider)) throw new Error('翻译引擎无效');
+    const targetLang: TranslationTargetLang = input.targetLang === 'zh' || input.targetLang === 'en' ? input.targetLang : 'auto';
+    if (!Number.isInteger(input.page) || input.page < 1 || input.page > 10000) throw new Error('页码无效');
+    if (!Array.isArray(input.blocks) || input.blocks.length > 200) throw new Error('译文版面块数据无效');
+    const sanitized: DocTranslatedBlock[] = input.blocks.map((b, idx) => ({
+      blockId: typeof b.blockId === 'string' && b.blockId.trim() ? b.blockId.trim().slice(0, 60) : `p${input.page}-b${idx + 1}`,
+      page: input.page,
+      kind: b.kind === 'heading' || b.kind === 'caption' ? b.kind : 'paragraph',
+      column: b.column === 'left' || b.column === 'right' ? b.column : 'full',
+      rect: {
+        x: Math.max(0, Math.min(1, Number(b.rect?.x) || 0)),
+        y: Math.max(0, Math.min(1, Number(b.rect?.y) || 0)),
+        width: Math.max(0.01, Math.min(1, Number(b.rect?.width) || 0.1)),
+        height: Math.max(0.005, Math.min(1, Number(b.rect?.height) || 0.02)),
+      },
+      fontSizeRatio: Math.max(0.004, Math.min(0.12, Number(b.fontSizeRatio) || 0.012)),
+      lineCount: Math.max(1, Math.min(200, Math.floor(Number(b.lineCount) || 1))),
+      sourceText: typeof b.sourceText === 'string' ? b.sourceText.slice(0, 4000) : '',
+      translatedText: typeof b.translatedText === 'string' ? b.translatedText.slice(0, 4000) : '',
+      ...(b.isReference ? { isReference: true } : {}),
+    }));
+    const now = new Date().toISOString();
+    this.db.prepare(`
+      INSERT INTO doc_translation_pages(sha256, provider, target_lang, page, blocks_json, updated_at)
+      VALUES(?, ?, ?, ?, ?, ?)
+      ON CONFLICT(sha256, provider, target_lang, page) DO UPDATE SET
+        blocks_json = excluded.blocks_json,
+        updated_at = excluded.updated_at
+    `).run(input.sha256, input.provider, targetLang, input.page, JSON.stringify(sanitized), now);
+  }
+
+  clearDocTranslation(sha256: string): number {
+    this.ensureOpen();
+    if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error('文献校验哈希无效');
+    const res = this.db.prepare('DELETE FROM doc_translation_pages WHERE sha256 = ?').run(sha256);
+    return Number(res.changes ?? 0);
   }
 
   close(): void {

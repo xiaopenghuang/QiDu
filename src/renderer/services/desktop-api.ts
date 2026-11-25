@@ -39,6 +39,14 @@ export function createDesktopAPI(bridge: QiduAPI): QiduAPI {
     updateTranslationSettings: patch => bridge.updateTranslationSettings(patch),
     clearTranslationCache: () => bridge.clearTranslationCache(),
     translateText: request => bridge.translateText(request),
+    getDocTranslation: (sha256, provider, targetLang) => {
+      if (provider === undefined && targetLang === undefined) return bridge.getDocTranslation(sha256);
+      if (targetLang === undefined) return bridge.getDocTranslation(sha256, provider);
+      return bridge.getDocTranslation(sha256, provider, targetLang);
+    },
+    saveDocTranslationPage: input => bridge.saveDocTranslationPage(input),
+    clearDocTranslation: sha256 => bridge.clearDocTranslation(sha256),
+    exportTranslatedPdf: request => bridge.exportTranslatedPdf(request),
     revealPaperPdf: paperId => bridge.revealPaperPdf(paperId),
     setWindowTheme: theme => bridge.setWindowTheme(theme),
     aiAssistantQuery: request => bridge.aiAssistantQuery(request),

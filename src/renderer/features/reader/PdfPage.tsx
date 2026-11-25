@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { TextLayer, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from 'pdfjs-dist';
-import type { Annotation, AnnotationRect } from '../../../shared/contracts';
+import type { Annotation, AnnotationRect, DocTranslatedBlock } from '../../../shared/contracts';
 import { annotationStyle } from './annotation-edit';
+import { PdfTranslationOverlay } from './PdfTranslationOverlay';
 import { fitScale } from './geometry';
 import { getCanvasBackingSize } from './reader-performance';
 import { captureAnnotationSelection, type TextSelection } from './annotation-selection';
@@ -34,9 +35,13 @@ interface PageProps {
   onPdfLinkClick?(link: PdfPageLink): void;
   onPdfLinkHover?(info: { link: PdfPageLink; point: { x: number; y: number } } | null): void;
   linkTargetFlash?: { y: number; nonce: number } | null;
+  translationOverlayMode?: 'off' | 'translated' | 'source-sync';
+  translationBlocks?: readonly DocTranslatedBlock[];
+  hoveredTranslationBlockId?: string | null;
+  onHoverTranslationBlock?(blockId: string | null): void;
 }
 
-export default function PdfPage({ document: pdf, page: pageNumber, zoom, available, rotation = 0, tool = 'select', annotations, selectedId, annotationNavigationNonce, searchMatches, activeSearchIndex, searchNavigationNonce, onSelection, onRendered, onPageSize, onNavigateToMarker, onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, onPdfLinkHover, linkTargetFlash = null, aggregateSelection = false, onSelectionError, renderCanvas = true, retainText = true }: PageProps) {
+export default function PdfPage({ document: pdf, page: pageNumber, zoom, available, rotation = 0, tool = 'select', annotations, selectedId, annotationNavigationNonce, searchMatches, activeSearchIndex, searchNavigationNonce, onSelection, onRendered, onPageSize, onNavigateToMarker, onAnnotationClick, onAnnotationContextMenu, onPageContextMenu, onAreaSelection, onPdfLinkClick, onPdfLinkHover, linkTargetFlash = null, aggregateSelection = false, onSelectionError, renderCanvas = true, retainText = true, translationOverlayMode = 'off', translationBlocks = [], hoveredTranslationBlockId = null, onHoverTranslationBlock }: PageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const textHostRef = useRef<HTMLDivElement>(null);
@@ -281,6 +286,16 @@ export default function PdfPage({ document: pdf, page: pageNumber, zoom, availab
       onPointerDown={handlePagePointerDown} onPointerUp={captureSelection} onKeyUp={captureSelection} onMouseMove={handlePageMouseMove} onMouseLeave={() => { setHoveredLink(null); onPdfLinkHover?.(null); }} onClick={handlePageClick} onContextMenu={handleContextMenu}>
       <div className="reader-canvas-host" ref={canvasHostRef} />
       <div className="reader-text-host" ref={textHostRef} />
+      {translationOverlayMode !== 'off' && translationBlocks.length > 0 && source && (
+        <PdfTranslationOverlay
+          mode={translationOverlayMode}
+          blocks={translationBlocks}
+          stageWidthPx={source.viewport.width}
+          stageHeightPx={source.viewport.height}
+          hoveredBlockId={hoveredTranslationBlockId}
+          onHoverBlock={onHoverTranslationBlock}
+        />
+      )}
       {hoveredLink && <div className="reader-link-layer" aria-hidden="true">
         {hoveredLink.rects.map((rect, index) => (
           <span key={hoveredLink.id + ':' + index} className={'reader-link-hover-rect' + (hoveredLink.kind === 'external' ? ' is-external' : '')}

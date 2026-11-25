@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, net, safeStorage, shell } from 'electron';
 import { join, extname } from 'node:path';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { writeExportFile } from './export-file';
 import { EmbeddedAcademicBrowser } from './embedded-browser';
@@ -9,13 +9,14 @@ import { FileOperationGate, ImportBatchRunner } from './import-batch';
 import { ResearchService } from './research';
 import { CitationGraphService } from './citation-graph';
 import { TranslationService } from './translation';
+import { renderTranslatedPdfBuffer } from './doc-pdf-export';
 import { runGroundedAiAssistant } from './ai-assistant';
 import { ResearchAgentService } from './agent/harness';
 import { adaptLibraryForAgent } from './agent/tools';
 import { extractAllPdfTextPages } from './agent/pdf-pages';
 import { AutomaticTextIndexQueue } from './automatic-text-index';
 import { WatchFolderService } from './watch-folder';
-import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCellInput, AgentMatrixColumn, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch, WatchFolderPatch } from '../shared/contracts';
+import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCellInput, AgentMatrixColumn, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch, ExportTranslatedPdfRequest, SaveDocTranslationPageInput, TranslationProviderId, TranslationTargetLang, WatchFolderPatch } from '../shared/contracts';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
@@ -193,6 +194,43 @@ function registerIPC() {
   handle('updateTranslationSettings', patch => translation.updateSettings(patch));
   handle('clearTranslationCache', () => translation.clearCache());
   handle('translateText', request => translation.translate(request));
+  handle('getDocTranslation', (sha256, provider, targetLang) => translation.getDocTranslation(
+    text(sha256, 64),
+    provider === undefined ? undefined : text(provider, 40) as TranslationProviderId,
+    targetLang === undefined ? undefined : text(targetLang, 10) as TranslationTargetLang,
+  ));
+  handle('saveDocTranslationPage', input => translation.saveDocTranslationPage(object(input) as unknown as SaveDocTranslationPageInput));
+  handle('clearDocTranslation', sha256 => translation.clearDocTranslation(text(sha256, 64)));
+  handle('exportTranslatedPdf', rawReq => fileOperation(async () => {
+    const req = object(rawReq) as unknown as ExportTranslatedPdfRequest;
+    const mode = req.mode === 'translated-only' || req.mode === 'bilingual-side-by-side' || req.mode === 'bilingual-interleaved'
+      ? req.mode
+      : 'bilingual-side-by-side';
+    if (!Array.isArray(req.pages) || req.pages.length === 0 || req.pages.length > 200) {
+      throw new Error('可导出的译文页面数量无效（需 1–200 页）');
+    }
+    const cleanTitle = (typeof req.paperTitle === 'string' ? req.paperTitle : '论文译文')
+      .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80) || '论文译文';
+    const suffix = mode === 'bilingual-side-by-side'
+      ? '双语对照'
+      : mode === 'bilingual-interleaved'
+        ? '交替双语'
+        : '中文译文';
+    const chosen = await dialog.showSaveDialog(window!, {
+      title: `导出${suffix} PDF`,
+      defaultPath: `${cleanTitle}-${suffix}.pdf`,
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    });
+    if (chosen.canceled || !chosen.filePath) {
+      return { exported: false, pageCount: 0 };
+    }
+    const pdfBuffer = await renderTranslatedPdfBuffer({ paperTitle: cleanTitle, mode, pages: req.pages });
+    writeFileSync(chosen.filePath, pdfBuffer);
+    return { exported: true, pageCount: req.pages.length };
+  }));
   handle('revealPaperPdf', paperId => {
     const filePath = library.pdfFilePath(id(paperId));
     shell.showItemInFolder(filePath);
