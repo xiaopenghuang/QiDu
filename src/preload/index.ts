@@ -74,6 +74,10 @@ const api: QiduAPI = {
   agentListCustomSkills: () => ipcRenderer.invoke('qidu:agentListCustomSkills'),
   agentSaveCustomSkill: input => ipcRenderer.invoke('qidu:agentSaveCustomSkill', input),
   agentDeleteCustomSkill: skillId => ipcRenderer.invoke('qidu:agentDeleteCustomSkill', skillId),
+  agentGetMatrix: scopeKey => ipcRenderer.invoke('qidu:agentGetMatrix', scopeKey),
+  agentSaveMatrixColumns: (scopeKey, columns) => ipcRenderer.invoke('qidu:agentSaveMatrixColumns', scopeKey, columns),
+  agentSaveMatrixCell: input => ipcRenderer.invoke('qidu:agentSaveMatrixCell', input),
+  agentExtractMatrixRow: (scopeKey, paperId) => ipcRenderer.invoke('qidu:agentExtractMatrixRow', scopeKey, paperId),
   onAgentEvent: listener => {
     const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/contracts').AgentStreamEvent) => listener(event);
     ipcRenderer.on('qidu:agentEvent', receive);

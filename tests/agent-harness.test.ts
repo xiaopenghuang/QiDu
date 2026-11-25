@@ -904,3 +904,92 @@ test('ResearchAgentService Phase 3A: multimodal Vision images work across openai
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ResearchAgentService Phase 3B: persistent literature comparison matrix schema, manual edits, and AI row extraction', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-matrix-'));
+  const fake = makeFakeLibrary();
+
+  const service = new ResearchAgentService(dir, {
+    library: fake.port,
+    getAiCredentials: async () => ({ baseUrl: 'https://relay.example.com/v1', model: 'deepseek-chat', apiKey: 'sk-matrix' }),
+    vault: {
+      available: async () => true,
+      encrypt: async value => Buffer.from('enc:' + value, 'utf8'),
+      decrypt: async bytes => Buffer.from(bytes).toString('utf8').replace(/^enc:/, ''),
+    },
+    emit: () => {},
+    fetchImpl: async () => new Response(JSON.stringify({
+      choices: [{
+        message: {
+          content: '```json\n' + JSON.stringify({
+            problem: { value: '页岩气水力压裂井口压力预测漂移 [p.1]', pages: [1, 999] },
+            method: { value: 'PINN 物理约束神经网络耦合微震监测 [p.2]', pages: [2] },
+            metrics: { value: '压裂压力 RMSE 降至 1.2 MPa [p.2]', pages: [2] },
+          }) + '\n```',
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  });
+
+  try {
+    // 1. Default 5 columns on fresh scope
+    const initial = service.getMatrix('collection:col-1');
+    assert.equal(initial.scopeKey, 'collection:col-1');
+    assert.equal(initial.columns.length, 5);
+    assert.equal(initial.cells.length, 0);
+
+    // 2. Customize columns (and verify empty list rejected)
+    assert.throws(() => service.saveMatrixColumns('collection:col-1', []), /至少需要保留 1 列/);
+    const custom = service.saveMatrixColumns('collection:col-1', [
+      { id: 'problem', label: '研究问题', promptHint: '核心科学问题' },
+      { id: 'method', label: '核心方法', promptHint: '物理约束或模型架构' },
+      { id: 'metrics', label: '核心指标', promptHint: '量化指标与对比基线' },
+    ]);
+    assert.equal(custom.columns.length, 3);
+
+    // 3. Manual save & empty-value deletion
+    const manual = service.saveMatrixCell({
+      scopeKey: 'collection:col-1',
+      paperId: 'paper-1',
+      columnId: 'problem',
+      value: '人工补充：关注复杂裂缝网络压力耦合 [p.3]',
+      pages: [3],
+    });
+    assert.ok(manual);
+    assert.equal(manual?.source, 'user');
+    assert.deepEqual(manual?.pages, [3]);
+
+    const cleared = service.saveMatrixCell({
+      scopeKey: 'collection:col-1',
+      paperId: 'paper-1',
+      columnId: 'problem',
+      value: '   ',
+      pages: [],
+    });
+    assert.equal(cleared.value, '');
+    assert.deepEqual(cleared.pages, []);
+    assert.equal(service.getMatrix('collection:col-1').cells.length, 0);
+
+    // 4. AI row extraction with fenced JSON + page clamping (999 dropped against pageCount=12)
+    const extracted = await service.extractMatrixRow('collection:col-1', 'paper-1');
+    assert.equal(extracted.length, 3);
+    const problemCell = extracted.find(c => c.columnId === 'problem');
+    assert.ok(problemCell);
+    assert.equal(problemCell?.source, 'agent');
+    assert.deepEqual(problemCell?.pages, [1]);
+    assert.match(problemCell?.value ?? '', /压裂井口压力预测漂移/);
+
+    // 5. Persisted in agent.sqlite and orphaned column cells pruned when column removed
+    const reloaded = service.getMatrix('collection:col-1');
+    assert.equal(reloaded.cells.length, 3);
+    const pruned = service.saveMatrixColumns('collection:col-1', [
+      { id: 'problem', label: '研究问题', promptHint: '核心科学问题' },
+      { id: 'method', label: '核心方法', promptHint: '物理约束或模型架构' },
+    ]);
+    assert.equal(pruned.cells.length, 2);
+    assert.ok(!pruned.cells.some(c => c.columnId === 'metrics'));
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

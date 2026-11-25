@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AGENT_SKILLS,
+  DEFAULT_AGENT_MATRIX_COLUMNS,
   estimateAgentTokens,
   extractAgentCitations,
   formatTokenCount,
@@ -17,6 +18,10 @@ import {
   type AgentCustomSkillInput,
   type AgentFetchModelsInput,
   type AgentImageAttachment,
+  type AgentMatrixCell,
+  type AgentMatrixCellInput,
+  type AgentMatrixColumn,
+  type AgentMatrixData,
   type AgentMemoryCategory,
   type AgentMemoryEntry,
   type AgentMemoryInput,
@@ -42,7 +47,7 @@ import {
   type AgentLibraryPort,
   type AgentOnlineSearchPort,
 } from './tools';
-import type { extractPdfPagesRange } from './pdf-pages';
+import { extractPdfPagesRange } from './pdf-pages';
 import {
   buildConnectionTestRequest,
   buildStreamingRequest,
@@ -104,6 +109,39 @@ function validateAgentImages(raw: unknown): AgentImageAttachment[] {
     if (out.length >= MAX_IMAGES_PER_MESSAGE) break;
   }
   return out;
+}
+
+function normalizeMatrixScopeKey(raw: unknown): string {
+  if (typeof raw !== 'string') return 'library';
+  const trimmed = raw.trim();
+  if (trimmed === 'library') return 'library';
+  if (/^collection:[a-zA-Z0-9-]{1,100}$/.test(trimmed)) return trimmed;
+  throw new Error('对比矩阵范围标识无效');
+}
+
+function normalizeMatrixPages(raw: unknown, maxPage = 9999): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const item of raw) {
+    const n = Number(item);
+    if (!Number.isInteger(n) || n < 1 || n > maxPage || seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
+    if (out.length >= 12) break;
+  }
+  return out.sort((a, b) => a - b);
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
+  const candidate = (fenced ? fenced[1] : raw).trim();
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  const parsed = safeJsonParse(candidate.slice(start, end + 1));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return parsed as Record<string, unknown>;
 }
 
 function normalizeContextWindowTokens(raw: unknown): number {
@@ -283,6 +321,22 @@ export class ResearchAgentService {
         model TEXT NOT NULL DEFAULT '',
         updated_at TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS agent_matrix_schemas (
+        scope_key TEXT PRIMARY KEY,
+        columns_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS agent_matrix_cells (
+        scope_key TEXT NOT NULL,
+        paper_id TEXT NOT NULL,
+        column_id TEXT NOT NULL,
+        value TEXT NOT NULL,
+        pages_json TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'user',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (scope_key, paper_id, column_id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS idx_agent_matrix_cells_scope ON agent_matrix_cells(scope_key, paper_id);
     `);
   }
 
@@ -417,6 +471,269 @@ export class ResearchAgentService {
   deleteCustomSkill(skillId: string): void {
     if (typeof skillId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(skillId)) return;
     this.db.prepare('DELETE FROM agent_skills WHERE id = ?').run(skillId);
+  }
+
+  getMatrix(rawScopeKey: string): AgentMatrixData {
+    const scopeKey = normalizeMatrixScopeKey(rawScopeKey);
+    const schemaRow = this.db.prepare('SELECT columns_json FROM agent_matrix_schemas WHERE scope_key = ?').get(scopeKey);
+    let columns: AgentMatrixColumn[] = DEFAULT_AGENT_MATRIX_COLUMNS.map(c => ({ ...c }));
+    if (schemaRow && typeof schemaRow.columns_json === 'string') {
+      const parsed = safeJsonParse(schemaRow.columns_json);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const sanitized = parsed
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+          .map(item => ({
+            id: typeof item.id === 'string' && /^[a-zA-Z0-9_-]{1,60}$/.test(item.id) ? item.id : '',
+            label: typeof item.label === 'string' ? item.label.trim().slice(0, 40) : '',
+            promptHint: typeof item.promptHint === 'string' ? item.promptHint.trim().slice(0, 240) : '',
+          }))
+          .filter(c => c.id.length > 0 && c.label.length > 0)
+          .slice(0, 12);
+        if (sanitized.length > 0) columns = sanitized;
+      }
+    }
+
+    const cellRows = this.db.prepare(`
+      SELECT paper_id, column_id, value, pages_json, source, updated_at
+      FROM agent_matrix_cells
+      WHERE scope_key = ?
+      ORDER BY updated_at DESC
+    `).all(scopeKey);
+
+    const cells: AgentMatrixCell[] = cellRows.map(row => {
+      const parsedPages = typeof row.pages_json === 'string' ? safeJsonParse(row.pages_json) : [];
+      return {
+        paperId: String(row.paper_id),
+        columnId: String(row.column_id),
+        value: String(row.value),
+        pages: normalizeMatrixPages(parsedPages),
+        source: row.source === 'agent' ? 'agent' : 'user',
+        updatedAt: String(row.updated_at ?? ''),
+      };
+    });
+
+    return { scopeKey, columns, cells };
+  }
+
+  saveMatrixColumns(rawScopeKey: string, rawColumns: AgentMatrixColumn[]): AgentMatrixData {
+    const scopeKey = normalizeMatrixScopeKey(rawScopeKey);
+    if (!Array.isArray(rawColumns) || rawColumns.length === 0) {
+      throw new Error('对比矩阵至少需要保留 1 列');
+    }
+    const seen = new Set<string>();
+    const cleaned: AgentMatrixColumn[] = [];
+    for (const item of rawColumns) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const label = typeof item.label === 'string' ? item.label.trim().slice(0, 40) : '';
+      if (!label) continue;
+      const rawId = typeof item.id === 'string' && /^[a-zA-Z0-9_-]{1,60}$/.test(item.id)
+        ? item.id
+        : 'col_' + randomUUID().slice(0, 8);
+      if (seen.has(rawId)) continue;
+      seen.add(rawId);
+      const promptHint = typeof item.promptHint === 'string' && item.promptHint.trim()
+        ? item.promptHint.trim().slice(0, 240)
+        : `提炼该论文在「${label}」维度的关键信息与原文依据`;
+      cleaned.push({ id: rawId, label, promptHint });
+      if (cleaned.length >= 12) break;
+    }
+    if (cleaned.length === 0) {
+      throw new Error('请至少提供 1 个有效的列名');
+    }
+    const now = new Date().toISOString();
+    this.db.prepare(`
+      INSERT INTO agent_matrix_schemas (scope_key, columns_json, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(scope_key) DO UPDATE SET columns_json = excluded.columns_json, updated_at = excluded.updated_at
+    `).run(scopeKey, JSON.stringify(cleaned), now);
+
+    // Clean up orphaned cells whose column_id was removed
+    const placeholders = cleaned.map(() => '?').join(', ');
+    this.db.prepare(
+      `DELETE FROM agent_matrix_cells WHERE scope_key = ? AND column_id NOT IN (${placeholders})`,
+    ).run(scopeKey, ...cleaned.map(c => c.id));
+
+    return this.getMatrix(scopeKey);
+  }
+
+  saveMatrixCell(rawInput: AgentMatrixCellInput, source: 'user' | 'agent' = 'user'): AgentMatrixCell {
+    if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+      throw new Error('矩阵单元格参数无效');
+    }
+    const scopeKey = normalizeMatrixScopeKey(rawInput.scopeKey);
+    const paperId = typeof rawInput.paperId === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(rawInput.paperId) ? rawInput.paperId : '';
+    const columnId = typeof rawInput.columnId === 'string' && /^[a-zA-Z0-9_-]{1,60}$/.test(rawInput.columnId) ? rawInput.columnId : '';
+    if (!paperId || !columnId) throw new Error('矩阵单元格缺少文献或列标识');
+
+    const now = new Date().toISOString();
+    const value = typeof rawInput.value === 'string' ? rawInput.value.trim().slice(0, 2000) : '';
+    if (!value) {
+      this.db.prepare('DELETE FROM agent_matrix_cells WHERE scope_key = ? AND paper_id = ? AND column_id = ?').run(scopeKey, paperId, columnId);
+      return { paperId, columnId, value: '', pages: [], source, updatedAt: now };
+    }
+
+    const snap = this.deps.library.snapshot();
+    const paper = snap.papers.find(p => p.id === paperId);
+    const maxPage = paper && paper.pageCount > 0 ? paper.pageCount : 9999;
+    const inlinePages: number[] = [];
+    const pageRe = /\bp\.(\d{1,4})\b/gi;
+    let pm: RegExpExecArray | null;
+    while ((pm = pageRe.exec(value)) !== null) {
+      inlinePages.push(Number(pm[1]));
+    }
+    const pages = normalizeMatrixPages([...(Array.isArray(rawInput.pages) ? rawInput.pages : []), ...inlinePages], maxPage);
+    this.db.prepare(`
+      INSERT INTO agent_matrix_cells (scope_key, paper_id, column_id, value, pages_json, source, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(scope_key, paper_id, column_id) DO UPDATE SET
+        value = excluded.value,
+        pages_json = excluded.pages_json,
+        source = excluded.source,
+        updated_at = excluded.updated_at
+    `).run(scopeKey, paperId, columnId, value, JSON.stringify(pages), source, now);
+
+    return {
+      paperId,
+      columnId,
+      value,
+      pages,
+      source,
+      updatedAt: now,
+    };
+  }
+
+  async extractMatrixRow(rawScopeKey: string, paperId: string): Promise<AgentMatrixCell[]> {
+    const scopeKey = normalizeMatrixScopeKey(rawScopeKey);
+    if (typeof paperId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(paperId)) {
+      throw new Error('文献标识无效');
+    }
+    const snap = this.deps.library.snapshot();
+    const paper = snap.papers.find(p => p.id === paperId);
+    if (!paper) throw new Error('找不到指定的文献');
+
+    const matrix = this.getMatrix(scopeKey);
+    const columns = matrix.columns;
+    if (columns.length === 0) throw new Error('对比矩阵未配置任何列');
+
+    const resolved = await this.resolveRuntimeConfig();
+    const isLocal = LOCAL_HTTP_HOSTS.has(new URL(resolved.baseUrl).hostname.toLowerCase());
+    if (!resolved.apiKey && !isLocal) {
+      throw new Error('请先在「Agent 设置」中配置 API 密钥或本机 Ollama 接口');
+    }
+
+    const totalPages = paper.pageCount > 0 ? paper.pageCount : 16;
+    const maxIndexedPage = Math.min(totalPages, 16);
+    let pages = this.deps.library.getIndexedPages(paper.id, 1, maxIndexedPage);
+    if (pages.length === 0) {
+      try {
+        const bytes = this.deps.library.readPdf(paper.id);
+        const extracted = await extractPdfPagesRange(bytes, 1, Math.min(totalPages, 8));
+        pages = extracted.pages;
+      } catch {
+        pages = [];
+      }
+    }
+
+    // Build bounded evidence excerpt (front pages + tail conclusions if long)
+    let pageBudget = 16000;
+    const excerptParts: string[] = [];
+    for (const pg of pages) {
+      const cleaned = pg.text.replace(/\s+/g, ' ').trim();
+      if (!cleaned) continue;
+      const chunk = cleaned.slice(0, Math.min(2200, pageBudget));
+      excerptParts.push(`[第 ${pg.page} 页]\n${chunk}`);
+      pageBudget -= chunk.length;
+      if (pageBudget <= 0) break;
+    }
+
+    const paperNotes = snap.notes.filter(n => n.paperId === paper.id).slice(0, 6);
+    const paperAnnotations = snap.annotations.filter(a => a.paperId === paper.id).slice(0, 12);
+    const notesBlock = [
+      ...paperNotes.map(n => `- [笔记] ${n.text.trim().slice(0, 360)}`),
+      ...paperAnnotations.map(a => `- [批注 p.${a.page}] ${a.quote.trim().slice(0, 180)}${a.comment ? `（评注：${a.comment.trim().slice(0, 120)}）` : ''}`),
+    ].join('\n');
+
+    const title = paper.bibliographicTitle?.trim() || paper.title;
+    const colSpec = columns.map(c => `- "${c.id}"（${c.label}）：${c.promptHint}`).join('\n');
+
+    const llmMessages: LlmMessage[] = [
+      {
+        role: 'system',
+        content: [
+          '你是严谨的学术文献结构化提炼引擎。请严格依据提供的论文原文与笔记，按指定列提取对比矩阵信息。',
+          '要求：',
+          '1. 仅输出一个合法的 JSON 对象，不要输出任何额外解释、前缀或后缀。',
+          '2. JSON 的顶层键必须精确对应下方列 id，每个键的值为对象：{"value": "精炼中文学术要点（≤120字，保留关键英文术语与具体数值，可在句末附 [p.页码]）", "pages": [页码整数数组]}。',
+          '3. 严禁编造原文中不存在的数据或页码；若原文未提及某列内容，请填写 {"value": "原文未明确提及", "pages": []}。',
+        ].join('\n'),
+      },
+      {
+        role: 'user',
+        content: [
+          `【论文信息】`,
+          `题名：${title}`,
+          `作者：${paper.authors || '未知'}`,
+          `年份/期刊：${paper.year ?? '未知'} / ${paper.venue || '未知'}`,
+          `页数：${paper.pageCount || '未知'}`,
+          '',
+          `【需要提炼的列定义】`,
+          colSpec,
+          '',
+          excerptParts.length > 0 ? `【论文原文摘录】\n${excerptParts.join('\n\n')}` : '【论文原文摘录】暂无可读正文（仅可依据题录与用户笔记谨慎填写，未提及项写「原文未明确提及」）。',
+          notesBlock ? `\n【用户已有笔记与批注】\n${notesBlock}` : '',
+        ].join('\n'),
+      },
+    ];
+
+    const runState: ActiveRun = {
+      controller: new AbortController(),
+      aborted: false,
+      pendingApproval: null,
+    };
+
+    const res = await this.callModelStreaming(
+      resolved.baseUrl,
+      resolved.protocol,
+      resolved.model,
+      'low',
+      resolved.apiKey,
+      0.1,
+      llmMessages,
+      runState,
+      () => {},
+      () => {},
+      null,
+    );
+
+    const parsed = extractJsonObject(res.text);
+    if (!parsed) {
+      throw new Error('模型未能返回可解析的 JSON 矩阵结构，请重试或切换支持结构化输出的模型');
+    }
+
+    const savedCells: AgentMatrixCell[] = [];
+    for (const col of columns) {
+      const rawEntry = parsed[col.id];
+      let value = '';
+      let rawPages: unknown = [];
+      if (typeof rawEntry === 'string') {
+        value = rawEntry.trim();
+      } else if (rawEntry && typeof rawEntry === 'object' && !Array.isArray(rawEntry)) {
+        const rec = rawEntry as { value?: unknown; pages?: unknown };
+        value = typeof rec.value === 'string' ? rec.value.trim() : '';
+        rawPages = rec.pages;
+      }
+      if (!value) continue;
+      const saved = this.saveMatrixCell({
+        scopeKey,
+        paperId: paper.id,
+        columnId: col.id,
+        value,
+        pages: Array.isArray(rawPages) ? rawPages.map(Number) : [],
+      }, 'agent');
+      if (saved) savedCells.push(saved);
+    }
+
+    return savedCells;
   }
 
   private readSetting(key: string): string | null {

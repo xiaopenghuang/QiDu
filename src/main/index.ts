@@ -13,7 +13,7 @@ import { ResearchAgentService } from './agent/harness';
 import { adaptLibraryForAgent } from './agent/tools';
 import { extractAllPdfTextPages } from './agent/pdf-pages';
 import { AutomaticTextIndexQueue } from './automatic-text-index';
-import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch } from '../shared/contracts';
+import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCellInput, AgentMatrixColumn, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch } from '../shared/contracts';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
@@ -224,6 +224,13 @@ function registerIPC() {
   handle('agentListCustomSkills', () => researchAgent.listCustomSkills());
   handle('agentSaveCustomSkill', input => researchAgent.saveCustomSkill(object(input) as unknown as AgentCustomSkillInput));
   handle('agentDeleteCustomSkill', skillId => researchAgent.deleteCustomSkill(id(skillId)));
+  handle('agentGetMatrix', scopeKey => researchAgent.getMatrix(text(scopeKey, 120)));
+  handle('agentSaveMatrixColumns', (scopeKey, columns) => {
+    if (!Array.isArray(columns)) throw new Error('矩阵列配置格式无效');
+    return researchAgent.saveMatrixColumns(text(scopeKey, 120), columns as AgentMatrixColumn[]);
+  });
+  handle('agentSaveMatrixCell', input => researchAgent.saveMatrixCell(object(input) as unknown as AgentMatrixCellInput, 'user'));
+  handle('agentExtractMatrixRow', (scopeKey, paperId) => researchAgent.extractMatrixRow(text(scopeKey, 120), id(paperId)));
   handle('importPdfs', value => fileOperation(async () => {
     const options = importOptions(value);
     const result = await dialog.showOpenDialog(window!, { title: '导入 PDF 文献', filters: [{ name: 'PDF 文献', extensions: ['pdf'] }], properties: ['openFile', 'multiSelections'] });

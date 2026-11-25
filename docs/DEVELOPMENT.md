@@ -1,5 +1,13 @@
 # 开发记录
 
+## 2026-11-25 · Phase 3 切片 3B：专题持久化「文献对比矩阵」（AI 自动填表 + 页码溯源 + 人工修订 + Markdown/CSV 导出）
+
+- 解决跨论文调研中「每次聊天临时生成表格、换个会话就丢失且无法按自定义维度持续积累」的痛点，参考 Elicit / Notion Database 模式落地本地 SQLite 持久化的专题文献对比矩阵（[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/shared/contracts.ts](<../src/shared/contracts.ts>)、[src/preload/index.ts](<../src/preload/index.ts>)、[src/renderer/services/desktop-api.ts](<../src/renderer/services/desktop-api.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[src/main/agent/harness.ts](<../src/main/agent/harness.ts>)、[AgentMatrixView.tsx](<../src/renderer/features/agent/AgentMatrixView.tsx>)、[ResearchAgentScene.tsx](<../src/renderer/features/agent/ResearchAgentScene.tsx>)、[agent.css](<../src/renderer/features/agent/agent.css>)）：
+  - **独立表结构持久化（不触碰 `library.sqlite`）**：在 `agent.sqlite` 新增 `agent_matrix_schemas` 与 `agent_matrix_cells` 表，按 `library` 或 `collection:<id>` 专题独立持久化列模板（默认预置「研究问题 / 核心方法 / 数据集与工况 / 基线与核心指标 / 局限与启发」5 列，支持自由增删改列与提炼提示）与每个单元格的文本、页码数组及来源标记（`agent` / `user`）。
+  - **单篇与批量 AI 提炼 + 严格原文页码溯源**：支持单行一键「AI 提炼」及工具栏「AI 填充未填 (N)」逐篇批量提取（带实时进度与随时停止）；后端优先读取本地全文索引与用户笔记/批注（未索引时自动回退主进程 `pdfjs-dist` 提取），经当前配置协议返回结构化 JSON，自动校验并过滤越界页码，单元格内生成可点击的 `[p.X]` 出处芯片，点击直跳对应 PDF 页码。
+  - **行内双击/点击编辑与论文投稿导出**：任意单元格点击即可手动修订要点与页码（清空自动删除记录）；支持固定首列横向滚动、专题切换与关键词检索、一键复制 Markdown 对比表（可直接贴入综述草稿或飞书/Notion）以及带 UTF-8 BOM 的 Excel 兼容 CSV 文件下载。
+- **验证**：`npm run check`、`npm run build`、`npm test` 全绿通过（新增 [agent-harness.test.ts](<../tests/agent-harness.test.ts>) 3B 矩阵持久化/AI 提炼/删列清理单测与 [frontend-api.test.ts](<../tests/frontend-api.test.ts>) 4 项新 IPC 转发用例），并完成原生 Electron 隔离库浅/深双主题实机截图复核。
+
 ## 2026-11-25 · Phase 3 切片 3A：多模态图表/公式视觉解读与导入自动后台全文索引
 
 - 攻克科研 PDF 纯文本提取对「数学公式、实验图表、复杂跨栏表格」信息缺失以及新导入文献未建全文索引导致 Agent 漏召回的两大痛点（[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/main/agent/protocols.ts](<../src/main/agent/protocols.ts>)、[src/main/agent/harness.ts](<../src/main/agent/harness.ts>)、[src/main/agent/pdf-pages.ts](<../src/main/agent/pdf-pages.ts>)、[src/main/automatic-text-index.ts](<../src/main/automatic-text-index.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[ReaderSelectionPopover.tsx](<../src/renderer/features/reader/ReaderSelectionPopover.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)、[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[agent.css](<../src/renderer/features/agent/agent.css>)）：

@@ -67,6 +67,12 @@ const agentMemories = [agentMemoryEntry];
 const agentCustomSkillInput: import('../src/shared/contracts').AgentCustomSkillInput = { label: '公式核验', description: '核对公式符号', shortPrompt: '核查公式', instructions: '按符号表与假设核查', enabled: true };
 const agentCustomSkill: import('../src/shared/contracts').AgentCustomSkill = { id: 'skill-1', label: '公式核验', description: '核对公式符号', shortPrompt: '核查公式', instructions: '按符号表与假设核查', enabled: true, createdAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-25T00:00:00.000Z' };
 const agentCustomSkills = [agentCustomSkill];
+const agentMatrixColumn: import('../src/shared/contracts').AgentMatrixColumn = { id: 'method', label: '核心方法', promptHint: '提炼算法架构' };
+const agentMatrixColumns = [agentMatrixColumn];
+const agentMatrixCellInput: import('../src/shared/contracts').AgentMatrixCellInput = { scopeKey: 'library', paperId: 'paper-1', columnId: 'method', value: 'PINN 约束求解 [p.3]', pages: [3] };
+const agentMatrixCell: import('../src/shared/contracts').AgentMatrixCell = { paperId: 'paper-1', columnId: 'method', value: 'PINN 约束求解 [p.3]', pages: [3], source: 'agent', updatedAt: '2026-11-25T00:00:00.000Z' };
+const agentMatrixCells = [agentMatrixCell];
+const agentMatrixData: import('../src/shared/contracts').AgentMatrixData = { scopeKey: 'library', columns: agentMatrixColumns, cells: agentMatrixCells };
 const ranking: JournalRankingResult = { state: 'not-queried', ranking: null, message: '未查询' };
 const search: AcademicSearchRequest = { engine: 'arxiv', query: 'attention' };
 const browserState: EmbeddedBrowserState = { open: false, engine: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, downloads: [] };
@@ -199,6 +205,10 @@ class FakeBridge implements QiduAPI {
   agentListCustomSkills(): Promise<import('../src/shared/contracts').AgentCustomSkill[]> { return this.result('agentListCustomSkills', [], agentCustomSkills); }
   agentSaveCustomSkill(input: import('../src/shared/contracts').AgentCustomSkillInput): Promise<import('../src/shared/contracts').AgentCustomSkill> { return this.result('agentSaveCustomSkill', [input], agentCustomSkill); }
   agentDeleteCustomSkill(skillId: string): Promise<void> { return this.result('agentDeleteCustomSkill', [skillId], undefined); }
+  agentGetMatrix(scopeKey: string): Promise<import('../src/shared/contracts').AgentMatrixData> { return this.result('agentGetMatrix', [scopeKey], agentMatrixData); }
+  agentSaveMatrixColumns(scopeKey: string, columns: import('../src/shared/contracts').AgentMatrixColumn[]): Promise<import('../src/shared/contracts').AgentMatrixData> { return this.result('agentSaveMatrixColumns', [scopeKey, columns], agentMatrixData); }
+  agentSaveMatrixCell(input: import('../src/shared/contracts').AgentMatrixCellInput): Promise<import('../src/shared/contracts').AgentMatrixCell> { return this.result('agentSaveMatrixCell', [input], agentMatrixCell); }
+  agentExtractMatrixRow(scopeKey: string, paperId: string): Promise<import('../src/shared/contracts').AgentMatrixCell[]> { return this.result('agentExtractMatrixRow', [scopeKey, paperId], agentMatrixCells); }
   lookupMetadata(id: string, query?: { doi?: string; title?: string }): Promise<MetadataLookup> { return this.result('lookupMetadata', [id, query], lookup); }
   lookupMetadataWithProvider(id: string, query?: import('../src/shared/contracts').MetadataQuery, options?: import('../src/shared/metadata-provider').MetadataProviderOptions): Promise<import('../src/shared/metadata-provider').MetadataProviderResult> { return this.result('lookupMetadataWithProvider', [id, query, options], providerLookup); }
   reidentifyMetadata(id: string): Promise<MetadataLookup> { return this.result('reidentifyMetadata', [id], lookup); }
@@ -301,6 +311,10 @@ const cases = {
   agentListCustomSkills: { args: [], value: agentCustomSkills, invoke: api => api.agentListCustomSkills() },
   agentSaveCustomSkill: { args: [agentCustomSkillInput], value: agentCustomSkill, invoke: api => api.agentSaveCustomSkill(agentCustomSkillInput) },
   agentDeleteCustomSkill: { args: ['skill-1'], value: undefined, invoke: api => api.agentDeleteCustomSkill('skill-1') },
+  agentGetMatrix: { args: ['library'], value: agentMatrixData, invoke: api => api.agentGetMatrix('library') },
+  agentSaveMatrixColumns: { args: ['library', agentMatrixColumns], value: agentMatrixData, invoke: api => api.agentSaveMatrixColumns('library', agentMatrixColumns) },
+  agentSaveMatrixCell: { args: [agentMatrixCellInput], value: agentMatrixCell, invoke: api => api.agentSaveMatrixCell(agentMatrixCellInput) },
+  agentExtractMatrixRow: { args: ['library', 'paper-1'], value: agentMatrixCells, invoke: api => api.agentExtractMatrixRow('library', 'paper-1') },
   lookupMetadata: { args: ['paper-1', lookupQuery], value: lookup, invoke: api => api.lookupMetadata('paper-1', lookupQuery) },
   lookupMetadataWithProvider: { args: ['paper-1', lookupQuery, providerOptions], value: providerLookup, invoke: api => api.lookupMetadataWithProvider('paper-1', lookupQuery, providerOptions) },
   reidentifyMetadata: { args: ['paper-1'], value: lookup, invoke: api => api.reidentifyMetadata('paper-1') },

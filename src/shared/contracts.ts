@@ -5,10 +5,10 @@ export type { EmbeddedBrowserBounds, EmbeddedBrowserDownload, EmbeddedBrowserSta
 import type { AcademicSearchQuery, AcademicSearchPage, SavedReference, SearchPdfImportResult } from './academic-search';
 import type { TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch } from './translation';
 import type { AiAssistantRequest, AiAssistantResult } from './ai-assistant';
-import type { AgentApprovalDecision, AgentCompactResult, AgentConnectionTestResult, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentMemoryEntry, AgentMemoryInput, AgentModelOption, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentStreamEvent } from './agent';
+import type { AgentApprovalDecision, AgentCompactResult, AgentConnectionTestResult, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCell, AgentMatrixCellInput, AgentMatrixColumn, AgentMatrixData, AgentMemoryEntry, AgentMemoryInput, AgentModelOption, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentStreamEvent } from './agent';
 export type { TranslationAiMode, TranslationProviderConfigInput, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch, TranslationTargetLang } from './translation';
 export type { AiAssistantKind, AiAssistantPageInput, AiAssistantRequest, AiAssistantResult } from './ai-assistant';
-export type { AgentApiProtocol, AgentApprovalDecision, AgentChatMessage, AgentCitation, AgentCompactResult, AgentConnectionTestResult, AgentContextUsage, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentImageAttachment, AgentMemoryCategory, AgentMemoryEntry, AgentMemoryInput, AgentMentionRef, AgentModelOption, AgentPendingApproval, AgentProtocolMeta, AgentProviderPreset, AgentReasoningEffort, AgentScope, AgentSendRequest, AgentSessionCompaction, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentSkillId, AgentSkillMeta, AgentStreamEvent, AgentToolPermission, AgentToolStatus, AgentToolStep, AgentWritePolicy } from './agent';
+export type { AgentApiProtocol, AgentApprovalDecision, AgentChatMessage, AgentCitation, AgentCompactResult, AgentConnectionTestResult, AgentContextUsage, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentImageAttachment, AgentMatrixCell, AgentMatrixCellInput, AgentMatrixColumn, AgentMatrixData, AgentMemoryCategory, AgentMemoryEntry, AgentMemoryInput, AgentMentionRef, AgentModelOption, AgentPendingApproval, AgentProtocolMeta, AgentProviderPreset, AgentReasoningEffort, AgentScope, AgentSendRequest, AgentSessionCompaction, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentSkillId, AgentSkillMeta, AgentStreamEvent, AgentToolPermission, AgentToolStatus, AgentToolStep, AgentWritePolicy } from './agent';
 
 /** Renderer-facing data contract. Never expose disk paths or arbitrary IPC. */
 export type ReadingStatus = 'unread' | 'reading' | 'read';
@@ -133,6 +133,10 @@ export interface QiduAPI {
   agentListCustomSkills(): Promise<AgentCustomSkill[]>;
   agentSaveCustomSkill(input: AgentCustomSkillInput): Promise<AgentCustomSkill>;
   agentDeleteCustomSkill(skillId: string): Promise<void>;
+  agentGetMatrix(scopeKey: string): Promise<AgentMatrixData>;
+  agentSaveMatrixColumns(scopeKey: string, columns: AgentMatrixColumn[]): Promise<AgentMatrixData>;
+  agentSaveMatrixCell(input: AgentMatrixCellInput): Promise<AgentMatrixCell>;
+  agentExtractMatrixRow(scopeKey: string, paperId: string): Promise<AgentMatrixCell[]>;
   onAgentEvent(listener: (event: AgentStreamEvent) => void): () => void;
   lookupMetadata(id: string, query?: MetadataQuery): Promise<MetadataLookup>;
   lookupMetadataWithProvider(id: string, query?: MetadataQuery, options?: MetadataProviderOptions): Promise<MetadataProviderResult>;

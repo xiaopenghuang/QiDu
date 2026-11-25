@@ -212,6 +212,43 @@ export interface AgentCompactResult {
   contextUsage: AgentContextUsage;
 }
 
+export interface AgentMatrixColumn {
+  id: string;
+  label: string;
+  promptHint: string;
+}
+
+export interface AgentMatrixCell {
+  paperId: string;
+  columnId: string;
+  value: string;
+  pages: number[];
+  source: 'user' | 'agent';
+  updatedAt: string;
+}
+
+export interface AgentMatrixData {
+  scopeKey: string;
+  columns: AgentMatrixColumn[];
+  cells: AgentMatrixCell[];
+}
+
+export interface AgentMatrixCellInput {
+  scopeKey: string;
+  paperId: string;
+  columnId: string;
+  value: string;
+  pages?: number[];
+}
+
+export const DEFAULT_AGENT_MATRIX_COLUMNS: readonly AgentMatrixColumn[] = [
+  { id: 'problem', label: '研究问题', promptHint: '核心研究痛点、任务定义与应用场景' },
+  { id: 'method', label: '核心方法', promptHint: '核心模型架构、算法机制或关键公式思想' },
+  { id: 'dataset', label: '数据集 / 工况', promptHint: '实验数据集、井区或样本规模与验证切分方式' },
+  { id: 'metrics', label: '基线与核心指标', promptHint: '主要对比基线及关键定量提升数值' },
+  { id: 'limitation', label: '局限与启发', promptHint: '方法假设边界、主要短板与可改进方向' },
+];
+
 export interface AgentSessionSummary {
   id: string;
   title: string;

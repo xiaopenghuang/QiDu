@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AgentCitation, AgentCustomSkill, AgentReasoningEffort, AgentScope, AgentSessionSummary, AgentSettings, Collection, Paper, QiduAPI } from '../../../shared/contracts';
 import { AgentChatView } from './AgentChatView';
+import { AgentMatrixView } from './AgentMatrixView';
 import { AgentSettingsDialog } from './AgentSettingsDialog';
 import './agent.css';
 
@@ -29,7 +30,9 @@ export function ResearchAgentScene({
 }: ResearchAgentSceneProps) {
   const [sessions, setSessions] = useState<AgentSessionSummary[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'chat' | 'matrix'>('chat');
   const [scope, setScope] = useState<AgentScope>({ kind: 'library' });
+  const [matrixScopeKey, setMatrixScopeKey] = useState<string>('library');
   const [sessionsOpen, setSessionsOpen] = useState<boolean>(() => loadSessionsOpen());
   const [showSettings, setShowSettings] = useState(false);
   const [agentSettings, setAgentSettings] = useState<AgentSettings | null>(null);
@@ -139,32 +142,60 @@ export function ResearchAgentScene({
     >
       <header className="agent-scene-topbar">
         <div className="agent-scene-topbar-left">
-          <button
-            type="button"
-            className={'agent-topbar-icon-btn' + (sessionsOpen ? ' is-active' : '')}
-            aria-label={sessionsOpen ? '收起历史会话' : '展开历史会话'}
-            aria-expanded={sessionsOpen}
-            title={sessionsOpen ? '收起历史会话侧栏' : '展开历史会话侧栏'}
-            onClick={() => toggleSessions()}
-          >
-            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d="M9 4v16" />
-            </svg>
-            <span>会话{sessions.length > 0 ? ` (${sessions.length})` : ''}</span>
-          </button>
-          <button
-            type="button"
-            className="agent-topbar-icon-btn"
-            disabled={disabled}
-            title="开启新研究对话"
-            onClick={handleNewSession}
-          >
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            <span>新对话</span>
-          </button>
+          <div className="agent-mode-switch" role="tablist" aria-label="科研助手工作模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'chat'}
+              className={'agent-mode-tab' + (viewMode === 'chat' ? ' is-active' : '')}
+              onClick={() => setViewMode('chat')}
+            >
+              科研对话
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'matrix'}
+              className={'agent-mode-tab' + (viewMode === 'matrix' ? ' is-active' : '')}
+              onClick={() => {
+                if (scope.kind === 'collection') setMatrixScopeKey(`collection:${scope.collectionId}`);
+                setViewMode('matrix');
+              }}
+            >
+              对比矩阵
+            </button>
+          </div>
+          {viewMode === 'chat' && (
+            <>
+              <span className="agent-topbar-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className={'agent-topbar-icon-btn' + (sessionsOpen ? ' is-active' : '')}
+                aria-label={sessionsOpen ? '收起历史会话' : '展开历史会话'}
+                aria-expanded={sessionsOpen}
+                title={sessionsOpen ? '收起历史会话侧栏' : '展开历史会话侧栏'}
+                onClick={() => toggleSessions()}
+              >
+                <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M9 4v16" />
+                </svg>
+                <span>会话{sessions.length > 0 ? ` (${sessions.length})` : ''}</span>
+              </button>
+              <button
+                type="button"
+                className="agent-topbar-icon-btn"
+                disabled={disabled}
+                title="开启新研究对话"
+                onClick={handleNewSession}
+              >
+                <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                <span>新对话</span>
+              </button>
+            </>
+          )}
         </div>
 
         <div className="agent-scene-topbar-right">
@@ -195,73 +226,88 @@ export function ResearchAgentScene({
       </header>
 
       <div className="agent-scene-body">
-        <aside
-          className={'agent-sessions-rail' + (sessionsOpen ? ' is-open' : '')}
-          aria-label="智能体会话历史"
-          aria-hidden={!sessionsOpen}
-          inert={!sessionsOpen}
-        >
-          <div className="agent-sessions-rail-inner">
-            <div className="agent-sessions-head">
-              <span>历史会话</span>
-              <button type="button" className="agent-rail-close" aria-label="收起历史会话" onClick={() => toggleSessions(false)}>‹</button>
-            </div>
-            <div className="agent-sessions-list">
-              {sessions.length === 0 ? (
-                <p className="agent-sessions-empty">暂无历史会话，提问后会自动保存在本地。</p>
-              ) : sessions.map(item => (
-                <div key={item.id} className={'agent-session-item' + (activeSessionId === item.id ? ' is-active' : '')}>
-                  <button
-                    type="button"
-                    className="agent-session-select"
-                    title={item.title}
-                    onClick={() => handleSelectSession(item)}
-                  >
-                    <span className="agent-session-title">{item.title}</span>
-                    <span className="agent-session-meta">{item.messageCount} 条消息</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="agent-session-del"
-                    aria-label={'删除会话：' + item.title}
-                    title="删除会话"
-                    onClick={() => void handleDeleteSession(item.id)}
-                  >
-                    ×
-                  </button>
+        {viewMode === 'matrix' ? (
+          <AgentMatrixView
+            api={api}
+            scopeKey={matrixScopeKey}
+            papers={papers}
+            collections={collections}
+            configured={Boolean(agentSettings?.configured)}
+            onChangeScopeKey={setMatrixScopeKey}
+            onOpenPaperPage={(paperId, page) => onOpenPaperPage(paperId, page, activeSessionId)}
+            onOpenSettings={() => setShowSettings(true)}
+          />
+        ) : (
+          <>
+            <aside
+              className={'agent-sessions-rail' + (sessionsOpen ? ' is-open' : '')}
+              aria-label="智能体会话历史"
+              aria-hidden={!sessionsOpen}
+              inert={!sessionsOpen}
+            >
+              <div className="agent-sessions-rail-inner">
+                <div className="agent-sessions-head">
+                  <span>历史会话</span>
+                  <button type="button" className="agent-rail-close" aria-label="收起历史会话" onClick={() => toggleSessions(false)}>‹</button>
                 </div>
-              ))}
-            </div>
-          </div>
-        </aside>
+                <div className="agent-sessions-list">
+                  {sessions.length === 0 ? (
+                    <p className="agent-sessions-empty">暂无历史会话，提问后会自动保存在本地。</p>
+                  ) : sessions.map(item => (
+                    <div key={item.id} className={'agent-session-item' + (activeSessionId === item.id ? ' is-active' : '')}>
+                      <button
+                        type="button"
+                        className="agent-session-select"
+                        title={item.title}
+                        onClick={() => handleSelectSession(item)}
+                      >
+                        <span className="agent-session-title">{item.title}</span>
+                        <span className="agent-session-meta">{item.messageCount} 条消息</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="agent-session-del"
+                        aria-label={'删除会话：' + item.title}
+                        title="删除会话"
+                        onClick={() => void handleDeleteSession(item.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </aside>
 
-        <AgentChatView
-          api={api}
-          scope={scope}
-          sessionId={activeSessionId}
-          resetNonce={sessionResetNonce}
-          refreshNonce={refreshNonce}
-          disabled={disabled}
-          scopeLabel={scopeLabel}
-          papers={papers}
-          collections={collections}
-          customSkills={customSkills}
-          currentModel={agentSettings?.configured ? agentSettings.model : undefined}
-          availableModels={availableModels}
-          reasoningEffort={agentSettings?.reasoningEffort ?? 'auto'}
-          onSelectModel={handleSelectModel}
-          onSelectReasoning={handleSelectReasoning}
-          onScopeChange={setScope}
-          onSessionResolved={id => {
-            setActiveSessionId(id);
-            void loadSessions();
-          }}
-          onLibraryMutated={() => {
-            void onRefreshLibrary();
-          }}
-          onOpenCitation={handleOpenCitation}
-          onOpenSettings={() => setShowSettings(true)}
-        />
+            <AgentChatView
+              api={api}
+              scope={scope}
+              sessionId={activeSessionId}
+              resetNonce={sessionResetNonce}
+              refreshNonce={refreshNonce}
+              disabled={disabled}
+              scopeLabel={scopeLabel}
+              papers={papers}
+              collections={collections}
+              customSkills={customSkills}
+              currentModel={agentSettings?.configured ? agentSettings.model : undefined}
+              availableModels={availableModels}
+              reasoningEffort={agentSettings?.reasoningEffort ?? 'auto'}
+              onSelectModel={handleSelectModel}
+              onSelectReasoning={handleSelectReasoning}
+              onScopeChange={setScope}
+              onSessionResolved={id => {
+                setActiveSessionId(id);
+                void loadSessions();
+              }}
+              onLibraryMutated={() => {
+                void onRefreshLibrary();
+              }}
+              onOpenCitation={handleOpenCitation}
+              onOpenSettings={() => setShowSettings(true)}
+            />
+          </>
+        )}
       </div>
 
       <AgentSettingsDialog
