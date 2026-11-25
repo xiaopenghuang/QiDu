@@ -86,6 +86,10 @@ const api: QiduAPI = {
   agentSaveMatrixCell: input => ipcRenderer.invoke('qidu:agentSaveMatrixCell', input),
   agentExtractMatrixRow: (scopeKey, paperId) => ipcRenderer.invoke('qidu:agentExtractMatrixRow', scopeKey, paperId),
   agentUndoWrite: undoId => ipcRenderer.invoke('qidu:agentUndoWrite', undoId),
+  agentSelectWorkspaceDir: () => ipcRenderer.invoke('qidu:agentSelectWorkspaceDir'),
+  agentOpenWorkspaceArtifact: (relPath, mode) => ipcRenderer.invoke('qidu:agentOpenWorkspaceArtifact', relPath, mode),
+  storageInfo: () => ipcRenderer.invoke('qidu:storageInfo'),
+  selectDataStorageDir: () => ipcRenderer.invoke('qidu:selectDataStorageDir'),
   onAgentEvent: listener => {
     const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/contracts').AgentStreamEvent) => listener(event);
     ipcRenderer.on('qidu:agentEvent', receive);

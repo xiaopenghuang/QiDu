@@ -13,7 +13,9 @@ import { renderTranslatedPdfBuffer } from './doc-pdf-export';
 import { runGroundedAiAssistant } from './ai-assistant';
 import { ResearchAgentService } from './agent/harness';
 import { adaptLibraryForAgent } from './agent/tools';
+import { resolveWorkspaceFilePath } from './agent/workspace';
 import { extractAllPdfTextPages } from './agent/pdf-pages';
+import { buildStorageInfo, configureDataStorageDir, resolveStartupDataDir } from './storage-config';
 import { AutomaticTextIndexQueue } from './automatic-text-index';
 import { WatchFolderService } from './watch-folder';
 import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCellInput, AgentMatrixColumn, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch, AgentTranslatePageInput, DocTranslationEngineId, ExportTranslatedPdfRequest, SaveDocTranslationPageInput, TranslationTargetLang, WatchFolderPatch } from '../shared/contracts';
@@ -32,6 +34,8 @@ import { resolveMetadataQuery, resolveMetadataProviderQuery } from './metadata-q
 
 // An explicit isolated directory is reserved for desktop tests / portable development.
 if (process.env.QIDU_DATA_DIR) app.setPath('userData', process.env.QIDU_DATA_DIR);
+let storagePointerDir = '';
+let activeDataDir = '';
 let library: LibraryService;
 let metadataQueue: AutomaticMetadataQueue;
 let textIndexQueue: AutomaticTextIndexQueue;
@@ -280,6 +284,55 @@ function registerIPC() {
   handle('agentSaveMatrixCell', input => researchAgent.saveMatrixCell(object(input) as unknown as AgentMatrixCellInput, 'user'));
   handle('agentExtractMatrixRow', (scopeKey, paperId) => researchAgent.extractMatrixRow(text(scopeKey, 120), id(paperId)));
   handle('agentUndoWrite', undoId => researchAgent.undoWrite(text(undoId, 80)));
+  handle('agentSelectWorkspaceDir', async () => {
+    const current = await researchAgent.getSettings();
+    const result = await dialog.showOpenDialog(window!, {
+      title: '选择科研实验工作区目录（建议选择 D/E/I 等非 C 盘文件夹）',
+      ...(current.workspaceDir ? { defaultPath: current.workspaceDir } : {}),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return researchAgent.updateSettings({ workspaceDir: result.filePaths[0] });
+  });
+  handle('agentOpenWorkspaceArtifact', async (rawRelPath, rawMode) => {
+    const relPath = text(rawRelPath, 500);
+    const mode = rawMode === 'reveal' ? 'reveal' : 'open';
+    const settings = await researchAgent.getSettings();
+    const resolved = resolveWorkspaceFilePath(
+      {
+        workspaceDir: settings.workspaceDir,
+        writePolicy: 'ask',
+        protectLibrary: settings.protectLibrary,
+        protectedDirs: [activeDataDir],
+      },
+      relPath,
+      'read',
+    );
+    if (mode === 'reveal') {
+      shell.showItemInFolder(resolved.absPath);
+      return;
+    }
+    const ext = extname(resolved.absPath).toLowerCase();
+    const safeOpenExts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.svg', '.pdf', '.csv', '.tsv', '.txt', '.md', '.tex', '.bib', '.html', '.json', '.xlsx']);
+    if (!safeOpenExts.has(ext)) {
+      shell.showItemInFolder(resolved.absPath);
+      return;
+    }
+    const openErr = await shell.openPath(resolved.absPath);
+    if (openErr) throw new Error(`无法打开产物文件：${openErr}`);
+  });
+  handle('storageInfo', () => buildStorageInfo(storagePointerDir, activeDataDir, process.env.QIDU_DATA_DIR));
+  handle('selectDataStorageDir', () => fileOperation(async () => {
+    if (process.env.QIDU_DATA_DIR) {
+      throw new Error('当前由环境变量 QIDU_DATA_DIR 固定数据目录，无法在界面修改');
+    }
+    const result = await dialog.showOpenDialog(window!, {
+      title: '选择非系统盘作为栖读文献库与数据存储目录（C 盘仅保留几 KB 路径指针）',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return configureDataStorageDir(storagePointerDir, activeDataDir, result.filePaths[0]);
+  }));
   handle('watchFolderSettings', () => watchFolder.settings());
   handle('selectWatchFolder', async () => {
     const result = await dialog.showOpenDialog(window!, {
@@ -481,8 +534,11 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     try {
       startupLog('应用已就绪，正在初始化本地文献库与服务...');
-      library = new LibraryService(join(app.getPath('userData'), 'library'));
-      metadataProviders = new MetadataProviderService(join(app.getPath('userData'), 'metadata-provider-cache.sqlite'));
+      const storageResolved = resolveStartupDataDir(app.getPath('userData'), process.env.QIDU_DATA_DIR);
+      storagePointerDir = storageResolved.pointerDir;
+      activeDataDir = storageResolved.activeDataDir;
+      library = new LibraryService(join(activeDataDir, 'library'));
+      metadataProviders = new MetadataProviderService(join(activeDataDir, 'metadata-provider-cache.sqlite'));
       academicSearch = new AcademicSearchService();
       searchWorkflow = new AcademicSearchWorkflow(library);
       const vault = {
@@ -490,7 +546,7 @@ if (!app.requestSingleInstanceLock()) {
         encrypt: (value: string) => safeStorage.encryptStringAsync(value),
         decrypt: async (bytes: Uint8Array) => (await safeStorage.decryptStringAsync(Buffer.from(bytes))).result,
       };
-      research = new ResearchService(app.getPath('userData'), {
+      research = new ResearchService(activeDataDir, {
         onRankingUpdated: ranking => { if (window && !window.isDestroyed()) window.webContents.send('qidu:journalRankingUpdated', ranking); },
         paper: paperId => {
           const paper = library.snapshot().papers.find(item => item.id === id(paperId));
@@ -504,13 +560,14 @@ if (!app.requestSingleInstanceLock()) {
         library,
         fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
       });
-      translation = new TranslationService(app.getPath('userData'), {
+      translation = new TranslationService(activeDataDir, {
         vault,
         // Use Electron Chromium's net.fetch so Windows system proxy / PAC / VPN work automatically.
         fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
       });
-      researchAgent = new ResearchAgentService(app.getPath('userData'), {
+      researchAgent = new ResearchAgentService(activeDataDir, {
         library: adaptLibraryForAgent(library),
+        protectedDirs: [activeDataDir, join(activeDataDir, 'library')],
         docTranslation: {
           getDocTranslation: (sha, prov, lang) => translation.getDocTranslation(sha, prov, lang),
           saveDocTranslationPage: input => translation.saveDocTranslationPage(input),
@@ -553,7 +610,7 @@ if (!app.requestSingleInstanceLock()) {
           textIndexQueue.enqueue(paperId, 200);
         },
       });
-      watchFolder = new WatchFolderService(app.getPath('userData'), {
+      watchFolder = new WatchFolderService(activeDataDir, {
         importFiles: (paths, collectionId) => fileOperation(() => importBatch.run(paths, { collectionId, online: true })),
         onImported: event => {
           if (window && !window.isDestroyed()) window.webContents.send('qidu:watchFolderEvent', event);

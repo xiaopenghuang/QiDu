@@ -67,8 +67,12 @@ const agentSendRes = { runId: 'run-1', sessionId: 'session-1' };
 const agentDecision: import('../src/shared/contracts').AgentApprovalDecision = { runId: 'run-1', approvalId: 'app-1', approved: true };
 const agentSettingsObj: import('../src/shared/contracts').AgentSettings = {
   baseUrl: 'https://api.deepseek.com/v1', protocol: 'openai-chat', model: 'deepseek-chat', availableModels: ['deepseek-chat', 'deepseek-reasoner'], reasoningEffort: 'auto', configured: true, apiKeySet: true,
-  inheritedFromTranslation: false, temperature: 0.2, maxToolRounds: 8, writePolicy: 'ask', allowOnlineSearch: true, contextWindowTokens: 128000, autoCompactThreshold: 0.75, researchProfile: '', secureStorageAvailable: true,
+  inheritedFromTranslation: false, temperature: 0.2, maxToolRounds: 8, writePolicy: 'ask', workspaceDir: 'D:/QiduWorkspace', protectLibrary: true, commandTimeoutSec: 60, allowOnlineSearch: true, contextWindowTokens: 128000, autoCompactThreshold: 0.75, researchProfile: '', secureStorageAvailable: true,
 };
+const storageInfoObj: import('../src/shared/contracts').QiduStorageInfo = {
+  pointerDir: 'C:/Users/demo/AppData/Roaming/qidu', activeDataDir: 'D:/QiduData', configuredDataDir: 'D:/QiduData', isSystemDrive: false, restartRequired: false,
+};
+const selectDataStorageRes = { info: storageInfoObj, copiedEntries: 3 };
 const agentSettingsPatch: import('../src/shared/contracts').AgentSettingsPatch = { protocol: 'openai-responses', model: 'deepseek-reasoner', availableModels: ['deepseek-chat', 'deepseek-reasoner'], reasoningEffort: 'high', temperature: 0.1, allowOnlineSearch: false, contextWindowTokens: 64000, autoCompactThreshold: 0.85 };
 const agentCompactRes: import('../src/shared/contracts').AgentCompactResult = {
   sessionId: 'session-1',
@@ -249,6 +253,10 @@ class FakeBridge implements QiduAPI {
   agentSaveMatrixCell(input: import('../src/shared/contracts').AgentMatrixCellInput): Promise<import('../src/shared/contracts').AgentMatrixCell> { return this.result('agentSaveMatrixCell', [input], agentMatrixCell); }
   agentExtractMatrixRow(scopeKey: string, paperId: string): Promise<import('../src/shared/contracts').AgentMatrixCell[]> { return this.result('agentExtractMatrixRow', [scopeKey, paperId], agentMatrixCells); }
   agentUndoWrite(undoId: string): Promise<import('../src/shared/contracts').AgentUndoResult> { return this.result('agentUndoWrite', [undoId], agentUndoRes); }
+  agentSelectWorkspaceDir(): Promise<import('../src/shared/contracts').AgentSettings | null> { return this.result('agentSelectWorkspaceDir', [], agentSettingsObj); }
+  agentOpenWorkspaceArtifact(relPath: string, mode?: 'open' | 'reveal'): Promise<void> { return this.result('agentOpenWorkspaceArtifact', mode === undefined ? [relPath] : [relPath, mode], undefined); }
+  storageInfo(): Promise<import('../src/shared/contracts').QiduStorageInfo> { return this.result('storageInfo', [], storageInfoObj); }
+  selectDataStorageDir(): Promise<{ info: import('../src/shared/contracts').QiduStorageInfo; copiedEntries: number } | null> { return this.result('selectDataStorageDir', [], selectDataStorageRes); }
   watchFolderSettings(): Promise<import('../src/shared/contracts').WatchFolderSettings> { return this.result('watchFolderSettings', [], watchFolderSettingsObj); }
   selectWatchFolder(): Promise<string | null> { return this.result('selectWatchFolder', [], 'D:/Papers'); }
   updateWatchFolderSettings(patch: import('../src/shared/contracts').WatchFolderPatch): Promise<import('../src/shared/contracts').WatchFolderSettings> { return this.result('updateWatchFolderSettings', [patch], watchFolderSettingsObj); }
@@ -366,6 +374,10 @@ const cases = {
   agentSaveMatrixCell: { args: [agentMatrixCellInput], value: agentMatrixCell, invoke: api => api.agentSaveMatrixCell(agentMatrixCellInput) },
   agentExtractMatrixRow: { args: ['library', 'paper-1'], value: agentMatrixCells, invoke: api => api.agentExtractMatrixRow('library', 'paper-1') },
   agentUndoWrite: { args: ['undo-1234'], value: agentUndoRes, invoke: api => api.agentUndoWrite('undo-1234') },
+  agentSelectWorkspaceDir: { args: [], value: agentSettingsObj, invoke: api => api.agentSelectWorkspaceDir() },
+  agentOpenWorkspaceArtifact: { args: ['plot.png', 'open'], value: undefined, invoke: api => api.agentOpenWorkspaceArtifact('plot.png', 'open') },
+  storageInfo: { args: [], value: storageInfoObj, invoke: api => api.storageInfo() },
+  selectDataStorageDir: { args: [], value: selectDataStorageRes, invoke: api => api.selectDataStorageDir() },
   watchFolderSettings: { args: [], value: watchFolderSettingsObj, invoke: api => api.watchFolderSettings() },
   selectWatchFolder: { args: [], value: 'D:/Papers', invoke: api => api.selectWatchFolder() },
   updateWatchFolderSettings: { args: [watchFolderPatch], value: watchFolderSettingsObj, invoke: api => api.updateWatchFolderSettings(watchFolderPatch) },

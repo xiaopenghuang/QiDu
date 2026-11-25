@@ -11,10 +11,10 @@ import type { TranslationRequest, TranslationResult, TranslationSettings, Transl
 import type { AgentTranslatePageInput, DocTranslatedBlock, DocTranslationEngineId, DocTranslationRecord, ExportTranslatedPdfRequest, ExportTranslatedPdfResult, SaveDocTranslationPageInput } from './doc-translation';
 export type { AgentTranslatePageBlockInput, AgentTranslatePageInput, DocTranslatedBlock, DocTranslationEngineId, DocTranslationRecord, ExportTranslatedPdfPage, ExportTranslatedPdfRequest, ExportTranslatedPdfResult, NormalizedRect, PdfBlockColumn, PdfBlockKind, SaveDocTranslationPageInput, TranslatedPdfExportMode } from './doc-translation';
 import type { AiAssistantRequest, AiAssistantResult } from './ai-assistant';
-import type { AgentApprovalDecision, AgentCompactResult, AgentConnectionTestResult, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCell, AgentMatrixCellInput, AgentMatrixColumn, AgentMatrixData, AgentMemoryEntry, AgentMemoryInput, AgentModelOption, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentStreamEvent, AgentUndoResult } from './agent';
+import type { AgentApprovalDecision, AgentCompactResult, AgentConnectionTestResult, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCell, AgentMatrixCellInput, AgentMatrixColumn, AgentMatrixData, AgentMemoryEntry, AgentMemoryInput, AgentModelOption, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentStreamEvent, AgentUndoResult, QiduStorageInfo } from './agent';
 export type { TranslationAiMode, TranslationProviderConfigInput, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch, TranslationTargetLang } from './translation';
 export type { AiAssistantKind, AiAssistantPageInput, AiAssistantRequest, AiAssistantResult } from './ai-assistant';
-export type { AgentApiProtocol, AgentApprovalDecision, AgentChatMessage, AgentCitation, AgentCompactResult, AgentConnectionTestResult, AgentContextUsage, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentImageAttachment, AgentMatrixCell, AgentMatrixCellInput, AgentMatrixColumn, AgentMatrixData, AgentMemoryCategory, AgentMemoryEntry, AgentMemoryInput, AgentMentionRef, AgentModelOption, AgentPendingApproval, AgentProtocolMeta, AgentProviderPreset, AgentReasoningEffort, AgentScope, AgentSendRequest, AgentSessionCompaction, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentSkillId, AgentSkillMeta, AgentStreamEvent, AgentToolPermission, AgentToolStatus, AgentToolStep, AgentUndoResult, AgentWritePolicy } from './agent';
+export type { AgentApiProtocol, AgentApprovalDecision, AgentChatMessage, AgentCitation, AgentCompactResult, AgentConnectionTestResult, AgentContextUsage, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentImageAttachment, AgentMatrixCell, AgentMatrixCellInput, AgentMatrixColumn, AgentMatrixData, AgentMemoryCategory, AgentMemoryEntry, AgentMemoryInput, AgentMentionRef, AgentModelOption, AgentPendingApproval, AgentProtocolMeta, AgentProviderPreset, AgentReasoningEffort, AgentScope, AgentSendRequest, AgentSessionCompaction, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentSkillId, AgentSkillMeta, AgentStreamEvent, AgentToolArtifact, AgentToolPermission, AgentToolStatus, AgentToolStep, AgentUndoResult, AgentWritePolicy, QiduStorageInfo } from './agent';
 
 /** Renderer-facing data contract. Never expose disk paths or arbitrary IPC. */
 export type ReadingStatus = 'unread' | 'reading' | 'read';
@@ -152,6 +152,10 @@ export interface QiduAPI {
   agentSaveMatrixCell(input: AgentMatrixCellInput): Promise<AgentMatrixCell>;
   agentExtractMatrixRow(scopeKey: string, paperId: string): Promise<AgentMatrixCell[]>;
   agentUndoWrite(undoId: string): Promise<AgentUndoResult>;
+  agentSelectWorkspaceDir(): Promise<AgentSettings | null>;
+  agentOpenWorkspaceArtifact(relPath: string, mode?: 'open' | 'reveal'): Promise<void>;
+  storageInfo(): Promise<QiduStorageInfo>;
+  selectDataStorageDir(): Promise<{ info: QiduStorageInfo; copiedEntries: number } | null>;
   onAgentEvent(listener: (event: AgentStreamEvent) => void): () => void;
   watchFolderSettings(): Promise<WatchFolderSettings>;
   selectWatchFolder(): Promise<string | null>;

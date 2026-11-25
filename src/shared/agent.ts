@@ -135,6 +135,15 @@ export type AgentToolStatus =
   | 'done'
   | 'error';
 
+export interface AgentToolArtifact {
+  kind: 'image' | 'pdf' | 'file';
+  name: string;
+  relPath: string;
+  sizeBytes: number;
+  /** Inline data URL for generated PNG/JPEG/WebP/SVG plots (<= 1.2 MB). */
+  previewDataUrl?: string;
+}
+
 export interface AgentToolStep {
   id: string;
   name: string;
@@ -148,6 +157,7 @@ export interface AgentToolStep {
   undone?: boolean;
   translatedPaperId?: string;
   translatedPage?: number;
+  artifacts?: AgentToolArtifact[];
 }
 
 export interface AgentUndoResult {
@@ -301,7 +311,57 @@ export interface AgentApprovalDecision {
   approved: boolean;
 }
 
-export type AgentWritePolicy = 'ask' | 'readonly';
+export type AgentWritePolicy = 'readonly' | 'ask' | 'workspace_auto' | 'full';
+
+export const AGENT_PERMISSION_MODES: readonly {
+  id: AgentWritePolicy;
+  label: string;
+  shortLabel: string;
+  hint: string;
+  tone: 'neutral' | 'safe' | 'auto' | 'danger';
+}[] = [
+  {
+    id: 'readonly',
+    label: '纯只读模式',
+    shortLabel: '纯只读',
+    hint: '仅允许检索文献、读工作区文件与搜索，禁止任何写入与命令执行',
+    tone: 'neutral',
+  },
+  {
+    id: 'ask',
+    label: '审批模式（默认）',
+    shortLabel: '审批模式',
+    hint: '只读自动放行；写笔记、改文件、运行 Python/LaTeX/终端命令前均弹窗确认',
+    tone: 'safe',
+  },
+  {
+    id: 'workspace_auto',
+    label: '工作区自动',
+    shortLabel: '工作区自动',
+    hint: '工作区内文件读写、写笔记及常规科研命令（Python/LaTeX等）自动放行；越界或删除/安装类命令仍弹窗确认',
+    tone: 'auto',
+  },
+  {
+    id: 'full',
+    label: '完全开放',
+    shortLabel: '完全开放',
+    hint: '所有工具与本机命令免审批直接运行（顶部醒目提醒，可随时一键终止）',
+    tone: 'danger',
+  },
+];
+
+export interface QiduStorageInfo {
+  /** Tiny pointer folder on default OS userData path (e.g., C:\Users\...\AppData\Roaming\qidu). */
+  pointerDir: string;
+  /** Currently active data root where library/, agent.sqlite, translation.sqlite live. */
+  activeDataDir: string;
+  /** Configured custom data root stored in storage-config.json (null if using default). */
+  configuredDataDir: string | null;
+  /** Whether activeDataDir currently resides on Windows system drive (C:\). */
+  isSystemDrive: boolean;
+  /** Whether a restart is needed to switch to configuredDataDir. */
+  restartRequired: boolean;
+}
 
 export type AgentReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
@@ -392,6 +452,9 @@ export interface AgentSettings {
   temperature: number;
   maxToolRounds: number;
   writePolicy: AgentWritePolicy;
+  workspaceDir: string;
+  protectLibrary: boolean;
+  commandTimeoutSec: number;
   researchProfile: string;
   secureStorageAvailable: boolean;
 }
@@ -410,6 +473,9 @@ export interface AgentSettingsPatch {
   temperature?: number;
   maxToolRounds?: number;
   writePolicy?: AgentWritePolicy;
+  workspaceDir?: string;
+  protectLibrary?: boolean;
+  commandTimeoutSec?: number;
   researchProfile?: string;
 }
 

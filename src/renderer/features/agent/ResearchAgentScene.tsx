@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AgentCitation, AgentCustomSkill, AgentReasoningEffort, AgentScope, AgentSessionSummary, AgentSettings, Collection, Paper, QiduAPI } from '../../../shared/contracts';
+import { AGENT_PERMISSION_MODES } from '../../../shared/agent';
+import type { AgentCitation, AgentCustomSkill, AgentReasoningEffort, AgentScope, AgentSessionSummary, AgentSettings, AgentWritePolicy, Collection, Paper, QiduAPI } from '../../../shared/contracts';
 import { AgentChatView } from './AgentChatView';
 import { AgentMatrixView } from './AgentMatrixView';
 import { AgentSettingsDialog } from './AgentSettingsDialog';
 import './agent.css';
+
+function compactFolderLabel(dirPath: string): string {
+  const clean = dirPath.trim().replace(/[\\/]+$/, '');
+  if (!clean) return '';
+  const parts = clean.split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= 2) return clean;
+  return `${parts[0]}\\…\\${parts[parts.length - 1]}`;
+}
 
 interface ResearchAgentSceneProps {
   api: QiduAPI;
@@ -89,6 +98,25 @@ export function ResearchAgentScene({
     const updated = await api.updateAgentSettings({ reasoningEffort: effort });
     setAgentSettings(updated);
   }, [api]);
+
+  const handleSelectWritePolicy = useCallback(async (policy: AgentWritePolicy) => {
+    try {
+      const updated = await api.updateAgentSettings({ writePolicy: policy });
+      setAgentSettings(updated);
+    } catch { /* ignore */ }
+  }, [api]);
+
+  const handlePickWorkspaceDir = useCallback(async () => {
+    try {
+      const updated = await api.agentSelectWorkspaceDir();
+      if (updated) setAgentSettings(updated);
+    } catch { /* ignore */ }
+  }, [api]);
+
+  const activePermissionMeta = useMemo(
+    () => AGENT_PERMISSION_MODES.find(m => m.id === (agentSettings?.writePolicy ?? 'ask')) ?? AGENT_PERMISSION_MODES[1],
+    [agentSettings?.writePolicy],
+  );
 
   const scopeLabel = useMemo(() => {
     if (scope.kind === 'collection') {
@@ -199,6 +227,37 @@ export function ResearchAgentScene({
         </div>
 
         <div className="agent-scene-topbar-right">
+          {viewMode === 'chat' && (
+            <>
+              <button
+                type="button"
+                className={'agent-topbar-ws-pill' + (agentSettings?.workspaceDir ? ' is-set' : '')}
+                title={agentSettings?.workspaceDir ? `科研实验工作区：${agentSettings.workspaceDir}（点击更换）` : '选择科研实验工作区（建议 D/E/I 等非 C 盘目录，用于复现代码、画图与编译 LaTeX）'}
+                disabled={disabled}
+                onClick={() => void handlePickWorkspaceDir()}
+              >
+                <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <span>{agentSettings?.workspaceDir ? compactFolderLabel(agentSettings.workspaceDir) : '选择工作区'}</span>
+              </button>
+
+              <label className={'agent-topbar-perm-wrap is-' + activePermissionMeta.tone} title={activePermissionMeta.hint}>
+                <span className="agent-perm-dot" aria-hidden="true" />
+                <select
+                  aria-label="切换 Agent 执行权限模式"
+                  className="agent-topbar-perm-select"
+                  value={agentSettings?.writePolicy ?? 'ask'}
+                  disabled={disabled}
+                  onChange={event => void handleSelectWritePolicy(event.target.value as AgentWritePolicy)}
+                >
+                  {AGENT_PERMISSION_MODES.map(mode => (
+                    <option key={mode.id} value={mode.id}>{mode.shortLabel}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           {!agentSettings?.configured && (
             <button
               type="button"
@@ -224,6 +283,15 @@ export function ResearchAgentScene({
           </button>
         </div>
       </header>
+
+      {viewMode === 'chat' && agentSettings?.writePolicy === 'full' && (
+        <div className="agent-full-access-banner" role="status">
+          <span>
+            ⚡ <strong>完全开放模式</strong>：Agent 将免审批直接读写文件与执行本机命令（文献库防误改保护：{agentSettings.protectLibrary ? '已开启' : '已关闭'}）
+          </span>
+          <button type="button" onClick={() => void handleSelectWritePolicy('ask')}>切回审批模式</button>
+        </div>
+      )}
 
       <div className="agent-scene-body">
         {viewMode === 'matrix' ? (

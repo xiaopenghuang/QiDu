@@ -5,6 +5,7 @@ import {
   AGENT_CONTEXT_WINDOW_PRESETS,
   AGENT_CUSTOM_SKILL_TEMPLATES,
   AGENT_MEMORY_CATEGORIES,
+  AGENT_PERMISSION_MODES,
   AGENT_PROVIDER_PRESETS,
   AGENT_REASONING_LEVELS,
   AGENT_SKILLS,
@@ -20,6 +21,7 @@ import type {
   AgentSettings,
   AgentWritePolicy,
   QiduAPI,
+  QiduStorageInfo,
 } from '../../../shared/contracts';
 import { AgentLogoMark } from './AgentLogoMark';
 import './agent.css';
@@ -85,6 +87,11 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
   const [temperature, setTemperature] = useState(0.2);
   const [maxToolRounds, setMaxToolRounds] = useState(8);
   const [writePolicy, setWritePolicy] = useState<AgentWritePolicy>('ask');
+  const [workspaceDir, setWorkspaceDir] = useState('');
+  const [protectLibrary, setProtectLibrary] = useState(true);
+  const [commandTimeoutSec, setCommandTimeoutSec] = useState(60);
+  const [storageInfo, setStorageInfo] = useState<QiduStorageInfo | null>(null);
+  const [migratingStorage, setMigratingStorage] = useState(false);
   const [allowOnlineSearch, setAllowOnlineSearch] = useState(true);
   const [contextWindowTokens, setContextWindowTokens] = useState(128000);
   const [autoCompactThreshold, setAutoCompactThreshold] = useState(0.75);
@@ -150,7 +157,8 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       api.agentSettings(),
       api.agentListMemories().catch(() => [] as AgentMemoryEntry[]),
       api.agentListCustomSkills().catch(() => [] as AgentCustomSkill[]),
-    ]).then(([data, memList, skillList]) => {
+      api.storageInfo().catch(() => null as QiduStorageInfo | null),
+    ]).then(([data, memList, skillList, store]) => {
       if (cancelled) return;
       setSettings(data);
       setBaseUrl(data.baseUrl);
@@ -161,6 +169,10 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       setTemperature(data.temperature);
       setMaxToolRounds(data.maxToolRounds);
       setWritePolicy(data.writePolicy);
+      setWorkspaceDir(data.workspaceDir ?? '');
+      setProtectLibrary(data.protectLibrary ?? true);
+      setCommandTimeoutSec(data.commandTimeoutSec ?? 60);
+      setStorageInfo(store);
       setAllowOnlineSearch(data.allowOnlineSearch ?? true);
       setContextWindowTokens(data.contextWindowTokens ?? 128000);
       setAutoCompactThreshold(data.autoCompactThreshold ?? 0.75);
@@ -185,7 +197,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
   }, [baseUrl]);
 
   const enabledSet = useMemo(() => new Set(enabledModels), [enabledModels]);
-  const busy = fetchingModels || testing || saving || memBusy || skillBusy;
+  const busy = fetchingModels || testing || saving || memBusy || skillBusy || migratingStorage;
   const localEndpoint = isLoopbackUrl(baseUrl);
   const resolvedEndpoint = previewEndpoint(baseUrl, protocol);
 
@@ -436,6 +448,43 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
     }
   };
 
+  const handlePickWorkspaceDir = async () => {
+    if (busy) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const updated = await api.agentSelectWorkspaceDir();
+      if (!updated) return;
+      setSettings(updated);
+      setWorkspaceDir(updated.workspaceDir);
+      setStatusMsg(`已绑定科研实验工作区：${updated.workspaceDir}`);
+      onSaved?.(updated);
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '选择工作区目录失败'));
+    }
+  };
+
+  const handleSelectDataStorageDir = async () => {
+    if (busy) return;
+    setMigratingStorage(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const res = await api.selectDataStorageDir();
+      if (!res) return;
+      setStorageInfo(res.info);
+      setStatusMsg(
+        res.copiedEntries > 0
+          ? `已将文献库与数据库（${res.copiedEntries} 项）安全复制至 ${res.info.configuredDataDir}，重启栖读后即完全切换至新目录（C 盘仅保留几 KB 指针）。`
+          : `已将数据目录指向 ${res.info.configuredDataDir}，重启栖读后生效。`,
+      );
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '迁移数据目录失败'));
+    } finally {
+      setMigratingStorage(false);
+    }
+  };
+
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -464,6 +513,9 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
         temperature,
         maxToolRounds,
         writePolicy,
+        workspaceDir: workspaceDir.trim(),
+        protectLibrary,
+        commandTimeoutSec,
         allowOnlineSearch,
         contextWindowTokens,
         autoCompactThreshold,
@@ -473,6 +525,9 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       setProtocol(updated.protocol);
       setModel(updated.model);
       setEnabledModels(updated.availableModels);
+      setWorkspaceDir(updated.workspaceDir);
+      setProtectLibrary(updated.protectLibrary);
+      setCommandTimeoutSec(updated.commandTimeoutSec);
       setAllowOnlineSearch(updated.allowOnlineSearch);
       setContextWindowTokens(updated.contextWindowTokens);
       setAutoCompactThreshold(updated.autoCompactThreshold);
@@ -1176,7 +1231,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                 <div className="agent-behavior-item">
                   <span className="agent-settings-label">单轮最大工具步数</span>
                   <div className="agent-seg-group">
-                    {([4, 8, 12] as const).map(val => (
+                    {([8, 12, 20] as const).map(val => (
                       <button
                         key={val}
                         type="button"
@@ -1251,26 +1306,117 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                 </div>
 
                 <div className="agent-behavior-item agent-behavior-wide">
-                  <span className="agent-settings-label">文献库写入权限</span>
-                  <div className="agent-seg-group">
-                    <button
-                      type="button"
-                      className={writePolicy === 'ask' ? 'is-active' : ''}
-                      disabled={busy}
-                      onClick={() => setWritePolicy('ask')}
-                    >
-                      写入前弹窗审批（推荐）
-                    </button>
-                    <button
-                      type="button"
-                      className={writePolicy === 'readonly' ? 'is-active' : ''}
-                      disabled={busy}
-                      onClick={() => setWritePolicy('readonly')}
-                    >
-                      纯只读模式（禁止任何写入）
-                    </button>
+                  <div className="agent-settings-label-row">
+                    <span className="agent-settings-label">执行与写入权限模式</span>
+                    <span className="agent-protocol-hint">控制写笔记、读写工作区代码、运行 Python / LaTeX / Shell 的审批方式</span>
+                  </div>
+                  <div className="agent-perm-grid" role="radiogroup" aria-label="选择 Agent 执行权限模式">
+                    {AGENT_PERMISSION_MODES.map(mode => {
+                      const active = writePolicy === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={'agent-perm-card is-' + mode.tone + (active ? ' is-active' : '')}
+                          disabled={busy}
+                          onClick={() => setWritePolicy(mode.id)}
+                        >
+                          <strong>{mode.label}</strong>
+                          <small>{mode.hint}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="agent-perm-extra-row">
+                    <label className="agent-checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={protectLibrary}
+                        disabled={busy}
+                        onChange={event => setProtectLibrary(event.target.checked)}
+                      />
+                      <span>保护栖读原始 PDF 文献库与内部数据库不被工作区命令直接改删（强烈推荐）</span>
+                    </label>
+                    <div className="agent-timeout-row">
+                      <span>单条命令超时</span>
+                      <div className="agent-seg-group">
+                        {([30, 60, 180, 300] as const).map(sec => (
+                          <button
+                            key={sec}
+                            type="button"
+                            className={commandTimeoutSec === sec ? 'is-active' : ''}
+                            disabled={busy}
+                            onClick={() => setCommandTimeoutSec(sec)}
+                          >
+                            {sec}s
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
+
+                <div className="agent-behavior-item agent-behavior-wide">
+                  <div className="agent-settings-label-row">
+                    <span className="agent-settings-label">科研实验工作区目录（建议非 C 盘）</span>
+                    <span className="agent-protocol-hint">用于存放 Agent 复现的 Python 代码、图表产物与 LaTeX 编译文件，绝不向 C 盘塞大文件</span>
+                  </div>
+                  <div className="agent-path-row">
+                    <input
+                      type="text"
+                      className="agent-path-input"
+                      value={workspaceDir}
+                      disabled={busy}
+                      placeholder="尚未设置（点击右侧选择 D:\ 或其他非系统盘目录）"
+                      onChange={event => setWorkspaceDir(event.target.value)}
+                    />
+                    <button type="button" disabled={busy} onClick={() => void handlePickWorkspaceDir()}>
+                      选择目录…
+                    </button>
+                    {workspaceDir && (
+                      <button type="button" disabled={busy} onClick={() => setWorkspaceDir('')}>
+                        清除
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {storageInfo && (
+                  <div className="agent-behavior-item agent-behavior-wide">
+                    <div className="agent-settings-label-row">
+                      <span className="agent-settings-label">软件数据存储位置（减少 C 盘占用）</span>
+                      <span className={'agent-storage-badge' + (storageInfo.isSystemDrive ? ' is-warn' : ' is-ok')}>
+                        {storageInfo.isSystemDrive ? '当前位于系统盘' : '已位于非系统盘'}
+                      </span>
+                    </div>
+                    <div className="agent-storage-box">
+                      <div className="agent-storage-line">
+                        <span>文献库与数据库目录：</span>
+                        <code>{storageInfo.activeDataDir}</code>
+                      </div>
+                      <div className="agent-storage-line is-muted">
+                        <span>系统引导指针（仅几 KB）：</span>
+                        <code>{storageInfo.pointerDir}</code>
+                      </div>
+                      {storageInfo.restartRequired && storageInfo.configuredDataDir && (
+                        <div className="agent-storage-restart-note">
+                          ✦ 下次启动将切换至：<code>{storageInfo.configuredDataDir}</code>（重启栖读立即生效）
+                        </div>
+                      )}
+                      <div className="agent-storage-actions">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSelectDataStorageDir()}
+                        >
+                          {migratingStorage ? '正在安全迁移…' : '迁移文献库与数据至非 C 盘目录…'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <div className="agent-behavior-item agent-behavior-wide">
                   <span className="agent-settings-label">在线学术文献检索（OpenAlex / Crossref）</span>

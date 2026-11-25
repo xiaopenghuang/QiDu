@@ -64,12 +64,23 @@ import {
 } from './protocols';
 
 const LOCAL_HTTP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
-const WRITE_TOOL_NAMES = new Set(['save_paper_note', 'save_topic_note', 'update_paper_organization', 'save_research_memory', 'save_online_reference', 'translate_paper_layout']);
+const WRITE_TOOL_NAMES = new Set([
+  'save_paper_note',
+  'save_topic_note',
+  'update_paper_organization',
+  'save_research_memory',
+  'save_online_reference',
+  'translate_paper_layout',
+  'write_workspace_file',
+  'edit_workspace_file',
+  'run_command',
+]);
 const ONLINE_TOOL_NAMES = new Set(['search_online_literature', 'save_online_reference']);
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/v1';
 const DEFAULT_MODEL = 'deepseek-chat';
 const DEFAULT_TEMPERATURE = 0.2;
 const DEFAULT_MAX_TOOL_ROUNDS = 8;
+const DEFAULT_COMMAND_TIMEOUT_SEC = 60;
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 128000;
 const MIN_CONTEXT_WINDOW_TOKENS = 8000;
 const MAX_CONTEXT_WINDOW_TOKENS = 1000000;
@@ -201,6 +212,8 @@ export interface ResearchAgentDeps {
     getDocTranslation(sha256: string, provider: 'agent', targetLang: 'zh' | 'en'): DocTranslationRecord | null;
     saveDocTranslationPage(input: SaveDocTranslationPageInput): void;
   };
+  /** Directories protected from direct modification by workspace tools when protectLibrary is true. */
+  protectedDirs?: readonly string[];
   getAiCredentials(): Promise<ProviderCredentials>;
   vault?: TranslationVault;
   emit(event: AgentStreamEvent): void;
@@ -267,12 +280,14 @@ function sanitizeModelList(raw: unknown, activeModel: string): string[] {
 
 export class ResearchAgentService {
   private readonly db: DatabaseSync;
+  private readonly dataDir: string;
   private readonly deps: ResearchAgentDeps;
   private readonly runs = new Map<string, ActiveRun>();
   private closed = false;
 
   constructor(userDataDir: string, deps: ResearchAgentDeps) {
     mkdirSync(userDataDir, { recursive: true });
+    this.dataDir = userDataDir;
     this.deps = deps;
     this.db = new DatabaseSync(join(userDataDir, 'agent.sqlite'));
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
@@ -957,6 +972,9 @@ export class ResearchAgentService {
     contextWindowTokens: number;
     autoCompactThreshold: number;
     writePolicy: AgentWritePolicy;
+    workspaceDir: string;
+    protectLibrary: boolean;
+    commandTimeoutSec: number;
     allowOnlineSearch: boolean;
     researchProfile: string;
   } {
@@ -965,10 +983,19 @@ export class ResearchAgentService {
     const thresholdRaw = this.readSetting('autoCompactThreshold');
     const autoCompactThreshold = thresholdRaw !== null ? normalizeAutoCompactThreshold(thresholdRaw) : DEFAULT_AUTO_COMPACT_THRESHOLD;
     const policyRaw = this.readSetting('writePolicy');
-    const writePolicy: AgentWritePolicy = policyRaw === 'readonly' ? 'readonly' : 'ask';
+    const writePolicy: AgentWritePolicy =
+      policyRaw === 'readonly' || policyRaw === 'workspace_auto' || policyRaw === 'full'
+        ? policyRaw
+        : 'ask';
+    const workspaceDir = (this.readSetting('workspaceDir') ?? '').trim();
+    const protectLibrary = this.readSetting('protectLibrary') !== '0';
+    const timeoutRaw = Number(this.readSetting('commandTimeoutSec'));
+    const commandTimeoutSec = Number.isInteger(timeoutRaw) && timeoutRaw >= 10 && timeoutRaw <= 600
+      ? timeoutRaw
+      : DEFAULT_COMMAND_TIMEOUT_SEC;
     const allowOnlineSearch = this.readSetting('allowOnlineSearch') !== '0';
     const researchProfile = this.readSetting('researchProfile') ?? '';
-    return { contextWindowTokens, autoCompactThreshold, writePolicy, allowOnlineSearch, researchProfile };
+    return { contextWindowTokens, autoCompactThreshold, writePolicy, workspaceDir, protectLibrary, commandTimeoutSec, allowOnlineSearch, researchProfile };
   }
 
   private async resolveRuntimeConfig(): Promise<{
@@ -984,13 +1011,19 @@ export class ResearchAgentService {
     temperature: number;
     maxToolRounds: number;
     writePolicy: AgentWritePolicy;
+    workspaceDir: string;
+    protectLibrary: boolean;
+    commandTimeoutSec: number;
     researchProfile: string;
   }> {
     const tempRaw = Number(this.readSetting('temperature'));
     const temperature = Number.isFinite(tempRaw) ? Math.max(0, Math.min(1, Math.round(tempRaw * 100) / 100)) : DEFAULT_TEMPERATURE;
     const roundsRaw = Number(this.readSetting('maxToolRounds'));
-    const maxToolRounds = Number.isInteger(roundsRaw) && roundsRaw >= 1 && roundsRaw <= 16 ? roundsRaw : DEFAULT_MAX_TOOL_ROUNDS;
-    const { contextWindowTokens, autoCompactThreshold, writePolicy, allowOnlineSearch, researchProfile } = this.readContextPolicy();
+    const maxToolRounds = Number.isInteger(roundsRaw) && roundsRaw >= 1 && roundsRaw <= 24 ? roundsRaw : DEFAULT_MAX_TOOL_ROUNDS;
+    const {
+      contextWindowTokens, autoCompactThreshold, writePolicy, workspaceDir,
+      protectLibrary, commandTimeoutSec, allowOnlineSearch, researchProfile,
+    } = this.readContextPolicy();
     const protocol = normalizeAgentProtocol(this.readSetting('protocol'));
     const reasoningEffort = normalizeReasoningEffort(this.readSetting('reasoningEffort'));
 
@@ -998,7 +1031,11 @@ export class ResearchAgentService {
       const baseUrl = validateAiBaseUrl(this.readSetting('baseUrl') || DEFAULT_BASE_URL);
       const model = this.readSetting('model') || DEFAULT_MODEL;
       const apiKey = await this.readSecretKey();
-      return { baseUrl, protocol, model, reasoningEffort, allowOnlineSearch, contextWindowTokens, autoCompactThreshold, apiKey, inheritedFromTranslation: false, temperature, maxToolRounds, writePolicy, researchProfile };
+      return {
+        baseUrl, protocol, model, reasoningEffort, allowOnlineSearch, contextWindowTokens, autoCompactThreshold,
+        apiKey, inheritedFromTranslation: false, temperature, maxToolRounds, writePolicy, workspaceDir,
+        protectLibrary, commandTimeoutSec, researchProfile,
+      };
     }
 
     const fallback = await this.deps.getAiCredentials();
@@ -1007,7 +1044,11 @@ export class ResearchAgentService {
     const apiKey = fallback.apiKey?.trim() ?? '';
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     const inherited = Boolean(apiKey || (fallback.baseUrl && isLocal));
-    return { baseUrl, protocol, model, reasoningEffort, allowOnlineSearch, contextWindowTokens, autoCompactThreshold, apiKey, inheritedFromTranslation: inherited, temperature, maxToolRounds, writePolicy, researchProfile };
+    return {
+      baseUrl, protocol, model, reasoningEffort, allowOnlineSearch, contextWindowTokens, autoCompactThreshold,
+      apiKey, inheritedFromTranslation: inherited, temperature, maxToolRounds, writePolicy, workspaceDir,
+      protectLibrary, commandTimeoutSec, researchProfile,
+    };
   }
 
   private readAvailableModels(activeModel: string): string[] {
@@ -1037,6 +1078,9 @@ export class ResearchAgentService {
       temperature: resolved.temperature,
       maxToolRounds: resolved.maxToolRounds,
       writePolicy: resolved.writePolicy,
+      workspaceDir: resolved.workspaceDir,
+      protectLibrary: resolved.protectLibrary,
+      commandTimeoutSec: resolved.commandTimeoutSec,
       researchProfile: resolved.researchProfile,
       secureStorageAvailable,
     };
@@ -1112,11 +1156,30 @@ export class ResearchAgentService {
       this.writeSetting('temperature', String(clamped));
     }
     if (typeof rawPatch.maxToolRounds === 'number' && Number.isInteger(rawPatch.maxToolRounds)) {
-      const clamped = Math.max(1, Math.min(16, rawPatch.maxToolRounds));
+      const clamped = Math.max(1, Math.min(24, rawPatch.maxToolRounds));
       this.writeSetting('maxToolRounds', String(clamped));
     }
-    if (rawPatch.writePolicy === 'ask' || rawPatch.writePolicy === 'readonly') {
+    if (
+      rawPatch.writePolicy === 'ask'
+      || rawPatch.writePolicy === 'readonly'
+      || rawPatch.writePolicy === 'workspace_auto'
+      || rawPatch.writePolicy === 'full'
+    ) {
       this.writeSetting('writePolicy', rawPatch.writePolicy);
+    }
+    if (typeof rawPatch.workspaceDir === 'string') {
+      const cleaned = rawPatch.workspaceDir.trim().slice(0, 600);
+      if (cleaned.includes('\0') || /[\r\n]/.test(cleaned)) {
+        throw new Error('工作区路径包含非法字符');
+      }
+      this.writeSetting('workspaceDir', cleaned);
+    }
+    if (typeof rawPatch.protectLibrary === 'boolean') {
+      this.writeSetting('protectLibrary', rawPatch.protectLibrary ? '1' : '0');
+    }
+    if (typeof rawPatch.commandTimeoutSec === 'number' && Number.isInteger(rawPatch.commandTimeoutSec)) {
+      const clamped = Math.max(10, Math.min(600, rawPatch.commandTimeoutSec));
+      this.writeSetting('commandTimeoutSec', String(clamped));
     }
     if (typeof rawPatch.researchProfile === 'string') {
       this.writeSetting('researchProfile', rawPatch.researchProfile.trim().slice(0, 1500));
@@ -1300,6 +1363,7 @@ export class ResearchAgentService {
       policy.researchProfile,
       policy.writePolicy,
       policy.allowOnlineSearch,
+      policy.workspaceDir,
     );
     const systemTokens = estimateAgentTokens(systemPrompt) + 380; // reserve modest overhead for tool schemas
     const summaryTokens = compaction?.summary ? estimateAgentTokens(compaction.summary) + 40 : 0;
@@ -1517,7 +1581,8 @@ export class ResearchAgentService {
     const runtime = await this.resolveRuntimeConfig();
     const {
       baseUrl, protocol, model, reasoningEffort, allowOnlineSearch,
-      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds, writePolicy, researchProfile,
+      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds,
+      writePolicy, workspaceDir, protectLibrary, commandTimeoutSec, researchProfile,
     } = runtime;
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     if (!apiKey && !isLocal) {
@@ -1560,7 +1625,8 @@ export class ResearchAgentService {
     // Execute loop asynchronously so invoke returns { runId, sessionId } immediately while events stream.
     void this.executeLoop(runId, sessionId, scope, skillId, mentions, {
       baseUrl, protocol, model, reasoningEffort, allowOnlineSearch,
-      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds, writePolicy, researchProfile,
+      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds,
+      writePolicy, workspaceDir, protectLibrary, commandTimeoutSec, researchProfile,
     }, runState);
     return { runId, sessionId };
   }
@@ -1668,6 +1734,7 @@ export class ResearchAgentService {
     researchProfile: string,
     writePolicy: AgentWritePolicy,
     allowOnlineSearch: boolean,
+    workspaceDir = '',
     mentions?: readonly AgentMentionRef[],
   ): string {
     const snap = this.deps.library.snapshot();
@@ -1695,16 +1762,25 @@ export class ResearchAgentService {
     const skillBlock = resolvedSkill
       ? `\n\n【已启用科研技能：${resolvedSkill.label}】\n${resolvedSkill.instructions}`
       : '';
-    const writeRule = writePolicy === 'readonly'
-      ? '3. 当前为【纯只读模式】：禁止调用任何写入工具，仅以高质量 Markdown 文本呈现结果。'
-      : '3. 写入操作最小化且尊重审批：save_paper_note、save_topic_note、update_paper_organization、save_research_memory、save_online_reference 均会弹窗请用户批准；仅在用户明确要求或完成高价值分析后合理提议调用。若用户拒绝，不要重复重试。';
+    const writeRule =
+      writePolicy === 'readonly'
+        ? '3. 当前为【纯只读模式】：禁止调用任何写入或命令执行工具，仅以高质量 Markdown 文本呈现结果。'
+        : writePolicy === 'workspace_auto'
+          ? '3. 当前为【工作区自动模式】：工作区内文件读写、写笔记及常规科研命令（python/xelatex/pdflatex/node/java/grep等）会自动执行，越界路径或删除/安装类命令会弹窗确认。若用户拒绝，不要重复重试。'
+          : writePolicy === 'full'
+            ? '3. 当前为【完全开放模式】：所有写入与本地命令均免审批直接执行，请仍保持克制、准确与可复现，严禁破坏用户原有文献库。'
+            : '3. 当前为【审批模式】：写入笔记/记忆/工作区文件与执行本地命令前均会弹窗请用户批准；仅在用户要求或完成高价值分析后合理调用，若用户拒绝不要重复重试。';
     const onlineRule = allowOnlineSearch && this.deps.onlineSearch
       ? '5. 本地优先，联网补缺：优先查证用户本地 PDF 文献库；仅当本地覆盖不足或用户要求拓展相关文献时调用 search_online_literature（OpenAlex/Crossref），严禁编造 DOI 或联网结果。'
       : '5. 当前为【纯离线检索模式】：严禁假装联网，仅基于本地 PDF 文献库与长期记忆作答。';
+    const shellName = process.platform === 'win32' ? 'Windows PowerShell' : 'POSIX sh';
+    const workspaceRule = workspaceDir.trim()
+      ? `6. 科研实验工作区已就绪（路径：${workspaceDir.trim()}，终端：${shellName}）：你可以使用 list_workspace_files / read_workspace_file / grep_workspace / write_workspace_file / edit_workspace_file / run_command 复现论文代码、运行 Python 画图（将图像保存为 .png/.svg 到工作区，系统会自动在聊天卡片内联展示）、或编写 .tex 并调用 xelatex/pdflatex 编译出 PDF 呈现给用户。若脚本或编译报错，请阅读报错并自行 edit_workspace_file 修复后重跑验证。`
+      : '6. 科研实验工作区尚未配置：如果用户要求复现代码并运行、画图或编译 LaTeX 成品，请提醒用户先点击顶栏「选择工作区」（建议选择 D/E/I 等非 C 盘文件夹），配置后即可直接写文件并运行。';
 
     return [
       '你是「栖读（Qidu）」内置的本地专属科研智能体（Research Agent）。',
-      '你的核心职责是帮助科研工作者深入阅读、检索、对比和整理本地 PDF 文献库。',
+      '你的核心职责是帮助科研工作者深入阅读、检索、对比、复现实验代码、编写/编译 LaTeX 与整理本地 PDF 文献库。',
       scopeContext,
       '【严格学术与工具准则】',
       '1. 先查证再作答：不要凭记忆猜测论文内容。需要事实、公式、数据、基线对比或引用时，先调用工具读取原文或检索全文索引。',
@@ -1712,6 +1788,7 @@ export class ResearchAgentService {
       writeRule,
       '4. 语言清晰严谨：默认用简体中文作答，保留关键英文学术术语与符号，善用分点与 Markdown 表格。',
       onlineRule,
+      workspaceRule,
     ].join('\n') + profileBlock + memoryBlock + mentionsBlock + skillBlock;
   }
 
@@ -1733,13 +1810,17 @@ export class ResearchAgentService {
       temperature: number;
       maxToolRounds: number;
       writePolicy: AgentWritePolicy;
+      workspaceDir: string;
+      protectLibrary: boolean;
+      commandTimeoutSec: number;
       researchProfile: string;
     },
     runState: ActiveRun,
   ): Promise<void> {
     const {
       baseUrl, protocol, model, reasoningEffort, allowOnlineSearch,
-      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds, writePolicy, researchProfile,
+      contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds,
+      writePolicy, workspaceDir, protectLibrary, commandTimeoutSec, researchProfile,
     } = cfg;
     const toolSteps: AgentToolStep[] = [];
     let accumulatedText = '';
@@ -1785,7 +1866,7 @@ export class ResearchAgentService {
         return;
       }
 
-      const systemPrompt = this.buildSystemPrompt(scope, skillId, researchProfile, writePolicy, allowOnlineSearch, mentions);
+      const systemPrompt = this.buildSystemPrompt(scope, skillId, researchProfile, writePolicy, allowOnlineSearch, workspaceDir, mentions);
       const summaryBlock = compaction?.summary
         ? `【早期对话压缩摘要（已折叠前 ${compaction.compactedMessageCount} 条消息；如需细节可重新查证原文）】\n${compaction.summary}`
         : '';
@@ -1874,6 +1955,10 @@ export class ResearchAgentService {
           if (runState.aborted) break;
           const parsedArgs = safeJsonParse(call.arguments);
           const stepRef: { current: AgentToolStep | null } = { current: null };
+          const protectedDirs = [
+            this.dataDir,
+            ...(this.deps.protectedDirs ?? []),
+          ];
           const prepared = prepareAgentToolCall(call.name, parsedArgs, {
             library: this.deps.library,
             memory: {
@@ -1896,9 +1981,24 @@ export class ResearchAgentService {
                   },
                 }
               : undefined,
+            workspace: {
+              workspaceDir,
+              writePolicy,
+              protectLibrary,
+              protectedDirs,
+              commandTimeoutSec,
+              signal: runState.controller.signal,
+            },
             allowOnlineSearch,
             extractPdfRange: this.deps.extractPdfRange,
           });
+
+          const needsApproval =
+            prepared.permission === 'write'
+            && !prepared.blockedReason
+            && writePolicy !== 'readonly'
+            && writePolicy !== 'full'
+            && !(writePolicy === 'workspace_auto' && prepared.autoApproveInWorkspace === true);
 
           const step: AgentToolStep = {
             id: call.id,
@@ -1906,7 +2006,7 @@ export class ResearchAgentService {
             label: prepared.label,
             permission: prepared.permission,
             argsSummary: prepared.argsSummary,
-            status: prepared.permission === 'write' ? 'awaiting_approval' : 'running',
+            status: needsApproval ? 'awaiting_approval' : 'running',
             ...(prepared.preview ? { preview: prepared.preview } : {}),
           };
           stepRef.current = step;
@@ -1914,58 +2014,69 @@ export class ResearchAgentService {
           this.deps.emit({ type: 'tool_start', runId, sessionId, step: { ...step } });
 
           let toolOutput = '';
+          if (prepared.blockedReason) {
+            step.status = 'rejected';
+            step.resultSummary = prepared.blockedReason;
+            toolOutput = `操作被安全策略拦截：${prepared.blockedReason}`;
+            this.deps.emit({ type: 'tool_result', runId, sessionId, step: { ...step } });
+            llmMessages.push({ role: 'tool', tool_call_id: call.id, content: toolOutput });
+            continue;
+          }
+
           if (prepared.permission === 'write') {
             if (writePolicy === 'readonly') {
               step.status = 'rejected';
               step.resultSummary = '当前为纯只读模式，已拦截写入';
-              toolOutput = '当前 Agent 处于纯只读模式，禁止执行写入工具，请直接输出文字内容。';
+              toolOutput = '当前 Agent 处于纯只读模式，禁止执行写入或命令工具，请直接输出文字内容。';
               this.deps.emit({ type: 'tool_result', runId, sessionId, step: { ...step } });
               llmMessages.push({ role: 'tool', tool_call_id: call.id, content: toolOutput });
               continue;
             }
-            if (rejectionCount >= MAX_REJECTIONS_PER_RUN) {
-              step.status = 'rejected';
-              step.resultSummary = '本轮已触发写入拒绝熔断';
-              toolOutput = '用户本轮已多次拒绝写入操作，请停止调用任何写入工具，直接以文本形式总结结果。';
-              this.deps.emit({ type: 'tool_result', runId, sessionId, step: { ...step } });
-              llmMessages.push({ role: 'tool', tool_call_id: call.id, content: toolOutput });
-              continue;
-            }
+            if (needsApproval) {
+              if (rejectionCount >= MAX_REJECTIONS_PER_RUN) {
+                step.status = 'rejected';
+                step.resultSummary = '本轮已触发写入拒绝熔断';
+                toolOutput = '用户本轮已多次拒绝写入/执行操作，请停止调用写入工具，直接以文本形式总结结果。';
+                this.deps.emit({ type: 'tool_result', runId, sessionId, step: { ...step } });
+                llmMessages.push({ role: 'tool', tool_call_id: call.id, content: toolOutput });
+                continue;
+              }
 
-            const approvalId = randomUUID();
-            const approvalPromise = new Promise<boolean>(resolve => {
-              runState.pendingApproval = { approvalId, resolve };
-            });
-            this.deps.emit({
-              type: 'tool_approval_required',
-              runId,
-              sessionId,
-              approval: {
+              const approvalId = randomUUID();
+              const approvalPromise = new Promise<boolean>(resolve => {
+                runState.pendingApproval = { approvalId, resolve };
+              });
+              this.deps.emit({
+                type: 'tool_approval_required',
                 runId,
-                approvalId,
                 sessionId,
-                toolCallId: call.id,
-                toolName: prepared.name,
-                label: prepared.label,
-                summary: prepared.argsSummary,
-                preview: prepared.preview ?? prepared.argsSummary,
-              },
-            });
+                approval: {
+                  runId,
+                  approvalId,
+                  sessionId,
+                  toolCallId: call.id,
+                  toolName: prepared.name,
+                  label: prepared.label,
+                  summary: prepared.argsSummary,
+                  preview: prepared.preview ?? prepared.argsSummary,
+                },
+              });
 
-            const approved = await approvalPromise;
+              const approved = await approvalPromise;
 
-            if (runState.aborted) break;
+              if (runState.aborted) break;
 
-            if (!approved) {
-              rejectionCount++;
-              step.status = 'rejected';
-              step.resultSummary = '用户已拒绝本次写入';
-              toolOutput = '用户拒绝了本次写入操作。请尊重用户决定，不要重复发起相同的写入请求，直接在回复中展示内容即可。';
-              this.deps.emit({ type: 'tool_result', runId, sessionId, step: { ...step } });
-              llmMessages.push({ role: 'tool', tool_call_id: call.id, content: toolOutput });
-              continue;
+              if (!approved) {
+                rejectionCount++;
+                step.status = 'rejected';
+                step.resultSummary = '用户已拒绝本次操作';
+                toolOutput = '用户拒绝了本次写入或执行操作。请尊重用户决定，不要重复发起相同请求，直接在回复中展示内容即可。';
+                this.deps.emit({ type: 'tool_result', runId, sessionId, step: { ...step } });
+                llmMessages.push({ role: 'tool', tool_call_id: call.id, content: toolOutput });
+                continue;
+              }
+              step.status = 'approved';
             }
-            step.status = 'approved';
           }
 
           try {
@@ -1977,6 +2088,9 @@ export class ResearchAgentService {
             if (res.translatedPaperId) {
               step.translatedPaperId = res.translatedPaperId;
               step.translatedPage = res.translatedPage ?? 1;
+            }
+            if (res.artifacts && res.artifacts.length > 0) {
+              step.artifacts = res.artifacts;
             }
             step.status = 'done';
             step.resultSummary = res.summary;
