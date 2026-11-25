@@ -12,7 +12,7 @@ interface ResearchAgentSceneProps {
   papers: Paper[];
   collections: Collection[];
   onRefreshLibrary(): Promise<void>;
-  onOpenPaperPage(paperId: string, page: number, sessionId?: string | null): void;
+  onOpenPaperPage(paperId: string, page: number, sessionId?: string | null, openBilingual?: boolean): void;
 }
 
 const SESSIONS_OPEN_KEY = 'qidu.agent.sessions-open';
@@ -304,6 +304,7 @@ export function ResearchAgentScene({
                 void onRefreshLibrary();
               }}
               onOpenCitation={handleOpenCitation}
+              onOpenTranslatedPaper={(paperId, page) => onOpenPaperPage(paperId, page, activeSessionId, true)}
               onOpenSettings={() => setShowSettings(true)}
             />
           </>

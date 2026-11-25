@@ -40,6 +40,7 @@ import {
   type AgentUndoResult,
   type AgentWritePolicy,
 } from '../../shared/agent';
+import type { AgentTranslatePageInput, DocTranslatedBlock, DocTranslationRecord, SaveDocTranslationPageInput } from '../../shared/doc-translation';
 import type { TranslationVault } from '../translation';
 import { validateAiBaseUrl, type ProviderCredentials } from '../translation-providers';
 import {
@@ -49,7 +50,7 @@ import {
   type AgentOnlineSearchPort,
   type AgentUndoPayload,
 } from './tools';
-import { extractPdfPagesRange } from './pdf-pages';
+import { extractPdfLayoutsRange, extractPdfPagesRange } from './pdf-pages';
 import {
   buildConnectionTestRequest,
   buildStreamingRequest,
@@ -63,7 +64,7 @@ import {
 } from './protocols';
 
 const LOCAL_HTTP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
-const WRITE_TOOL_NAMES = new Set(['save_paper_note', 'save_topic_note', 'update_paper_organization', 'save_research_memory', 'save_online_reference']);
+const WRITE_TOOL_NAMES = new Set(['save_paper_note', 'save_topic_note', 'update_paper_organization', 'save_research_memory', 'save_online_reference', 'translate_paper_layout']);
 const ONLINE_TOOL_NAMES = new Set(['search_online_literature', 'save_online_reference']);
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/v1';
 const DEFAULT_MODEL = 'deepseek-chat';
@@ -196,11 +197,16 @@ interface ActiveRun {
 export interface ResearchAgentDeps {
   library: AgentLibraryPort;
   onlineSearch?: AgentOnlineSearchPort;
+  docTranslation?: {
+    getDocTranslation(sha256: string, provider: 'agent', targetLang: 'zh' | 'en'): DocTranslationRecord | null;
+    saveDocTranslationPage(input: SaveDocTranslationPageInput): void;
+  };
   getAiCredentials(): Promise<ProviderCredentials>;
   vault?: TranslationVault;
   emit(event: AgentStreamEvent): void;
   fetchImpl?: typeof fetch;
   extractPdfRange?: typeof extractPdfPagesRange;
+  extractPdfLayoutsRange?: typeof extractPdfLayoutsRange;
 }
 
 function validateScope(raw: unknown): AgentScope {
@@ -811,6 +817,111 @@ export class ResearchAgentService {
     }
 
     return { undoId, undone: true, summary, mutatedLibrary };
+  }
+
+  /**
+   * Whole-page academic layout translator powered by the Research Agent's configured 3-protocol LLM
+   * and pinned terminology/preference memories. Translates an entire page in a single structured JSON call.
+   */
+  async translateDocPage(rawInput: AgentTranslatePageInput, parentRunState?: ActiveRun): Promise<DocTranslatedBlock[]> {
+    if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+      throw new Error('整页翻译参数无效');
+    }
+    const page = Number(rawInput.page);
+    if (!Number.isInteger(page) || page < 1 || page > 10000) throw new Error('翻译页码无效');
+    if (!Array.isArray(rawInput.blocks) || rawInput.blocks.length === 0) return [];
+    const blocks = rawInput.blocks.slice(0, 80);
+    const targetLang: 'zh' | 'en' = rawInput.targetLang === 'en' ? 'en' : 'zh';
+    const paperTitle = typeof rawInput.paperTitle === 'string' ? rawInput.paperTitle.trim().slice(0, 240) : '';
+
+    const resolved = await this.resolveRuntimeConfig();
+    const isLocal = LOCAL_HTTP_HOSTS.has(new URL(resolved.baseUrl).hostname.toLowerCase());
+    if (!resolved.apiKey && !isLocal) {
+      throw new Error('请先在「科研助手 → Agent 设置」中配置 API 密钥或本机 Ollama 接口');
+    }
+
+    // Inject pinned terminology & writing preference memories for consistent domain translation
+    const termMemories = this.listMemories()
+      .filter(m => m.pinned && (m.category === 'terminology' || m.category === 'preference'))
+      .slice(0, 12);
+    const glossaryBlock = termMemories.length > 0
+      ? '\n【研究者专业术语与表达约定（请严格遵守）】\n' + termMemories.map(m => `- ${m.title}：${m.content.slice(0, 220)}`).join('\n')
+      : '';
+
+    const payloadItems = blocks.map(b => ({
+      id: b.blockId,
+      kind: b.kind,
+      text: b.text.slice(0, 2200),
+    }));
+
+    const llmMessages: LlmMessage[] = [
+      {
+        role: 'system',
+        content: [
+          targetLang === 'en'
+            ? '你是严谨的顶刊学术论文翻译引擎，负责将科研论文版面文本块精准译为地道学术英文。'
+            : '你是严谨的顶刊学术论文翻译引擎，负责将科研论文版面文本块精准译为流畅、专业、精炼的学术简体中文。',
+          '【严格版面与学术规范】',
+          '1. 仅输出一个合法的 JSON 对象，键为每个输入块的 "id"，值为对应的纯文本译文字符串，严禁输出额外解释或 Markdown 包装以外的文字。',
+          '2. 原样保留所有行内数学符号、变量名、缩写与文献编号（如 x_i, f(x), O(N²), [12], Fig. 1→图 1, Table 2→表 2），严禁编造或改写公式含义。',
+          '3. 译文需精炼紧凑，自然适配原双栏排版宽度，保持同一页上下文连贯与术语高度一致。',
+        ].join('\n') + glossaryBlock,
+      },
+      {
+        role: 'user',
+        content: [
+          paperTitle ? `论文题名：${paperTitle}` : '',
+          `当前页码：第 ${page} 页（共 ${payloadItems.length} 个正文/标题/图注块）`,
+          '请翻译以下 JSON 数组中的每一个块，并返回 {"<id>": "<译文>"} 格式的 JSON 对象：',
+          JSON.stringify(payloadItems),
+        ].filter(Boolean).join('\n\n'),
+      },
+    ];
+
+    const runState: ActiveRun = parentRunState ?? {
+      controller: new AbortController(),
+      aborted: false,
+      pendingApproval: null,
+    };
+
+    const res = await this.callModelStreaming(
+      resolved.baseUrl,
+      resolved.protocol,
+      resolved.model,
+      'low',
+      resolved.apiKey,
+      0.1,
+      llmMessages,
+      runState,
+      () => {},
+      () => {},
+      null,
+    );
+
+    const parsed = extractJsonObject(res.text);
+    if (!parsed) {
+      throw new Error('科研 Agent 模型未能返回合法的整页 JSON 译文，请重试或切换更稳定的推理模型');
+    }
+
+    const out: DocTranslatedBlock[] = [];
+    for (const blk of blocks) {
+      const rawVal = parsed[blk.blockId];
+      const translatedText = typeof rawVal === 'string' ? rawVal.trim().slice(0, 4000) : '';
+      if (!translatedText) continue;
+      out.push({
+        blockId: blk.blockId,
+        page,
+        kind: blk.kind,
+        column: blk.column,
+        rect: blk.rect,
+        fontSizeRatio: blk.fontSizeRatio,
+        lineCount: blk.lineCount,
+        sourceText: blk.text,
+        translatedText,
+        ...(blk.isReference ? { isReference: true } : {}),
+      });
+    }
+    return out;
   }
 
   private readSetting(key: string): string | null {
@@ -1762,6 +1873,7 @@ export class ResearchAgentService {
         for (const call of turn.toolCalls) {
           if (runState.aborted) break;
           const parsedArgs = safeJsonParse(call.arguments);
+          const stepRef: { current: AgentToolStep | null } = { current: null };
           const prepared = prepareAgentToolCall(call.name, parsedArgs, {
             library: this.deps.library,
             memory: {
@@ -1769,6 +1881,21 @@ export class ResearchAgentService {
               save: (input, src) => this.saveMemory(input, src),
             },
             onlineSearch: this.deps.onlineSearch,
+            docTranslator: this.deps.docTranslation
+              ? {
+                  translatePage: input => this.translateDocPage(input, runState),
+                  getDocTranslation: (sha, prov, lang) => this.deps.docTranslation!.getDocTranslation(sha, prov, lang),
+                  saveDocTranslationPage: input => this.deps.docTranslation!.saveDocTranslationPage(input),
+                  extractLayoutsRange: this.deps.extractPdfLayoutsRange,
+                  signal: runState.controller.signal,
+                  onProgress: progressText => {
+                    if (stepRef.current) {
+                      stepRef.current.resultSummary = progressText;
+                      this.deps.emit({ type: 'tool_start', runId, sessionId, step: { ...stepRef.current } });
+                    }
+                  },
+                }
+              : undefined,
             allowOnlineSearch,
             extractPdfRange: this.deps.extractPdfRange,
           });
@@ -1782,6 +1909,7 @@ export class ResearchAgentService {
             status: prepared.permission === 'write' ? 'awaiting_approval' : 'running',
             ...(prepared.preview ? { preview: prepared.preview } : {}),
           };
+          stepRef.current = step;
           toolSteps.push(step);
           this.deps.emit({ type: 'tool_start', runId, sessionId, step: { ...step } });
 
@@ -1845,6 +1973,10 @@ export class ResearchAgentService {
             if (res.mutatedLibrary) mutatedLibrary = true;
             if (res.undoAction) {
               step.undoId = this.recordWriteUndo(sessionId, res.undoAction);
+            }
+            if (res.translatedPaperId) {
+              step.translatedPaperId = res.translatedPaperId;
+              step.translatedPage = res.translatedPage ?? 1;
             }
             step.status = 'done';
             step.resultSummary = res.summary;

@@ -6,7 +6,8 @@
   - **学术版面解析与公式/图表精准保护引擎**（[pdf-layout.ts](<../src/shared/pdf-layout.ts>)）：通过 X 坐标水平投影直方图自动识别双栏论文（跨栏标题/摘要 → 左栏 → 右栏有序阅读，绝不串栏）；结合数学字体族（`CMMI/CMSY/CMEX/Symbol/STIX` 等）、数学符号密度、右侧方程编号与表格数值行特征，自动保护行间公式、图表坐标轴与数据表格原样不动，仅提取纯正文/章节标题/图表题注矩形坐标，并支持自动识别 `References / 参考文献` 起始位以便按需跳过。
   - **阅读器原版面译文层 + 连续滚动左右双语对照**：阅读器工具栏新增「全文译文」快捷栏，支持在 **`原文` / `双语对照（左原文 | 右译文水平 1:1 同步滚动）` / `原版面译文`** 三态间瞬切；鼠标悬停任意段落两侧同步联动高亮；按 `sha256` 持久化至 `translation.sqlite`（`doc_translation_pages` 表），支持一键翻译全文、仅译当前页、随时暂停与断点续译。
   - **正式排版译文 / 双语对照 PDF 导出（不修改原始 PDF）**：主进程利用 Electron 内置离屏 Chromium `printToPDF` 矢量排版引擎（[doc-pdf-export.ts](<../src/main/doc-pdf-export.ts>)），支持一键导出 **`双语对照 PDF`（左原页 | 右译文页水平齐平）**、**`中文译文 PDF`（保留高清图表公式 + 矢量可选中中文）** 与 **`交替打印 PDF`（奇页原文 / 偶页译文）**。
-- **验证**：`npm run check`、`npm run build`、`npm test` 全绿通过（新增 [pdf-layout.test.ts](<../tests/pdf-layout.test.ts>) 与 [frontend-api.test.ts](<../tests/frontend-api.test.ts>) 4 项新 IPC 转发用例），并在隔离克隆库上对真实英文学术 PDF 完成「双语对照 / 原版面译文」原生 Electron 实机截图及 PDF 导出生成实测。
+  - **科研 Agent 全文版面翻译闭环（`translate_paper_layout` 工具 + 整页批量精译）**（[tools.ts](<../src/main/agent/tools.ts>)、[harness.ts](<../src/main/agent/harness.ts>)、[pdf-pages.ts](<../src/main/agent/pdf-pages.ts>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)）：阅读器「全文译文」下拉框置顶新增「✦ 科研 Agent · 整页精译」（单页合并 1 次结构化 JSON 请求，自动复用三协议中转配置与置顶术语记忆，并清洗 IPC 报错前缀）；科研 Agent 新增第 11 项内置受控工具 `translate_paper_layout`（批准后在主进程执行双栏与公式保护解析、逐页精译并直写 `doc_translation_pages`），对话工具卡片内置「✦ 双语对照阅读」直跳按钮，一键衔接阅读器双语对照与双语 PDF 导出。
+- **验证**：`npm run check`、`npm run build`、`npm test` 全绿通过（新增 [pdf-layout.test.ts](<../tests/pdf-layout.test.ts>)、[agent-harness.test.ts](<../tests/agent-harness.test.ts>) Agent 全文版面翻译与术语记忆注入单测、[frontend-api.test.ts](<../tests/frontend-api.test.ts>) 5 项新 IPC 转发用例），并在隔离克隆库上对真实英文学术 PDF 完成「双语对照 / 原版面译文」原生 Electron 实机截图复核。
 
 ## 2026-11-25 · Phase 3 切片 3D：整页双语对照阅读、监听文件夹自动入库与 Agent 写入一键撤销
 

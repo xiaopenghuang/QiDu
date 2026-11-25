@@ -47,6 +47,7 @@ export function createDesktopAPI(bridge: QiduAPI): QiduAPI {
     saveDocTranslationPage: input => bridge.saveDocTranslationPage(input),
     clearDocTranslation: sha256 => bridge.clearDocTranslation(sha256),
     exportTranslatedPdf: request => bridge.exportTranslatedPdf(request),
+    agentTranslateDocPage: input => bridge.agentTranslateDocPage(input),
     revealPaperPdf: paperId => bridge.revealPaperPdf(paperId),
     setWindowTheme: theme => bridge.setWindowTheme(theme),
     aiAssistantQuery: request => bridge.aiAssistantQuery(request),

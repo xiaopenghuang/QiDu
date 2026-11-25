@@ -190,6 +190,7 @@ export interface AgentChatViewProps {
   onSessionResolved?(sessionId: string): void;
   onLibraryMutated?(): void;
   onOpenCitation(citation: AgentCitation): void;
+  onOpenTranslatedPaper?(paperId: string, page: number): void;
   onCopyText?(text: string): void;
   onSaveToNote?(heading: string, content: string): void;
   onOpenSettings?(): void;
@@ -199,7 +200,7 @@ export function AgentChatView({
   api, scope, sessionId, pendingVisual, resetNonce = 0, refreshNonce = 0, compact = false, disabled = false, scopeLabel,
   papers = [], collections = [], customSkills = [], currentModel, availableModels = [], reasoningEffort = 'auto',
   onSelectModel, onSelectReasoning, onScopeChange, onSessionResolved, onLibraryMutated,
-  onOpenCitation, onCopyText, onSaveToNote, onOpenSettings,
+  onOpenCitation, onOpenTranslatedPaper, onCopyText, onSaveToNote, onOpenSettings,
 }: AgentChatViewProps) {
   const [messages, setMessages] = useState<AgentChatMessage[]>([]);
   const [compaction, setCompaction] = useState<AgentSessionCompaction | null>(null);
@@ -1561,6 +1562,16 @@ export function AgentChatView({
                         <div className="agent-tool-pill-head">
                           <span className="agent-tool-name">{step.label}</span>
                           <div className="agent-tool-head-right">
+                            {step.status === 'done' && step.translatedPaperId && onOpenTranslatedPaper && (
+                              <button
+                                type="button"
+                                className="agent-tool-open-bilingual-btn"
+                                title="在阅读器中打开左右双语对照视图（可一键导出双语 PDF）"
+                                onClick={() => onOpenTranslatedPaper(step.translatedPaperId!, step.translatedPage ?? 1)}
+                              >
+                                ✦ 双语对照阅读
+                              </button>
+                            )}
                             {step.status === 'done' && step.undoId && (
                               step.undone || undoneIds.has(step.undoId) ? (
                                 <span className="agent-tool-undone-badge">已撤销</span>

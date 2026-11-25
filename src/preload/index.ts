@@ -60,6 +60,7 @@ const api: QiduAPI = {
   saveDocTranslationPage: input => ipcRenderer.invoke('qidu:saveDocTranslationPage', input),
   clearDocTranslation: sha256 => ipcRenderer.invoke('qidu:clearDocTranslation', sha256),
   exportTranslatedPdf: request => ipcRenderer.invoke('qidu:exportTranslatedPdf', request),
+  agentTranslateDocPage: input => ipcRenderer.invoke('qidu:agentTranslateDocPage', input),
   revealPaperPdf: paperId => ipcRenderer.invoke('qidu:revealPaperPdf', paperId),
   setWindowTheme: theme => ipcRenderer.invoke('qidu:setWindowTheme', theme),
   aiAssistantQuery: request => ipcRenderer.invoke('qidu:aiAssistantQuery', request),

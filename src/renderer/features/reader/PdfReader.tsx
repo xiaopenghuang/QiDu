@@ -7,7 +7,7 @@ import { loadPdfDocument } from '../search/pdf-text';
 import { usePdfSearch } from '../search/use-pdf-search';
 import { MAX_SEARCH_MATCHES, type PdfSearchMatch } from '../search/matching';
 import viewerCss from 'pdfjs-dist/web/pdf_viewer.css?inline';
-import type { AgentImageAttachment, AiAssistantKind, AiAssistantResult, Annotation, AnnotationRect, AnnotationStyle, DocTranslatedBlock, ExportTranslatedPdfPage, Note, PdfReaderProps, TranslatedPdfExportMode, TranslationProviderId, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
+import type { AgentImageAttachment, AiAssistantKind, AiAssistantResult, Annotation, AnnotationRect, AnnotationStyle, DocTranslatedBlock, DocTranslationEngineId, ExportTranslatedPdfPage, Note, PdfReaderProps, TranslatedPdfExportMode, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
 import { TRANSLATION_PROVIDERS } from '../../../shared/translation';
 import { analyzePdfPageProxy, renderPdfPageForExport } from './pdf-page-extract';
 import { annotationFragments, annotationPageLabel, annotationSelectionError, sameAnnotationSelection, saveAnnotationSelection } from './annotation-selection';
@@ -43,7 +43,10 @@ function parseOutline(input: unknown, depth = 0): OutlineItem[] {
     return [{ title: value.title, dest, items: parseOutline('items' in value ? value.items : [], depth + 1) }];
   });
 }
-function errorText(error: unknown) { return error instanceof Error ? error.message : String(error); }
+function errorText(error: unknown) {
+  const raw = error instanceof Error ? error.message : String(error);
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim() || raw;
+}
 function selectionBoundingPoint(): FloatingPoint | null {
   const native = window.getSelection();
   if (!native || native.isCollapsed || native.rangeCount === 0) return null;
@@ -78,13 +81,14 @@ export interface RetainedPdfReaderProps extends PdfReaderProps {
   workspaceBlocked?: boolean;
   searchNonce?: number;
   handoffAgentSession?: { sessionId: string; nonce: number };
+  handoffBilingual?: { nonce: number };
   retainOnReturn?: boolean;
   idPrefix?: string;
   sessionRef?: Ref<ReaderSessionHandle>;
   onSessionStateChange?(state: ReaderSessionState): void;
   onSearchAcademic?(query: string): void;
   onOpenSettings?(): void;
-  onOpenOtherPaper?(paperId: string, page: number, sessionId: string | null): void;
+  onOpenOtherPaper?(paperId: string, page: number, sessionId: string | null, openBilingual?: boolean): void;
 }
 
 /** A keyed session ensures every async completion remains bound to the original paper/hash. */
@@ -92,7 +96,7 @@ export default function PdfReader(props: RetainedPdfReaderProps) {
   return <ReaderSession key={props.paper.id + ':' + props.paper.sha256} {...props} />;
 }
 
-function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onSearchAcademic, onOpenSettings, onOpenOtherPaper, jumpToPage, initialSearch, active = true, sessionAvailable = true, workspaceBlocked = false, searchNonce, handoffAgentSession, retainOnReturn = false, idPrefix, sessionRef, onSessionStateChange }: RetainedPdfReaderProps) {
+function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onSearchAcademic, onOpenSettings, onOpenOtherPaper, jumpToPage, initialSearch, active = true, sessionAvailable = true, workspaceBlocked = false, searchNonce, handoffAgentSession, handoffBilingual, retainOnReturn = false, idPrefix, sessionRef, onSessionStateChange }: RetainedPdfReaderProps) {
   const confirmAction = useConfirm();
   const activeRef = useRef(active); activeRef.current = active;
   const availableRef = useRef(sessionAvailable); availableRef.current = sessionAvailable && !workspaceBlocked;
@@ -131,7 +135,9 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   const [showAnnotationRibbon, setShowAnnotationRibbon] = useState<boolean>(() => loadAnnotationRibbonOpen());
   const [showDocTranslateRibbon, setShowDocTranslateRibbon] = useState(false);
   const [docTranslateView, setDocTranslateView] = useState<'off' | 'bilingual' | 'translated'>('off');
-  const [docTranslateProvider, setDocTranslateProvider] = useState<TranslationProviderId>('microsoft');
+  const [docTranslateProvider, setDocTranslateProvider] = useState<DocTranslationEngineId>('agent');
+  const [docAgentConfigured, setDocAgentConfigured] = useState(false);
+  const [docAgentModelName, setDocAgentModelName] = useState('');
   const [docTranslateTarget, setDocTranslateTarget] = useState<TranslationTargetLang>('zh');
   const [docTranslateSettings, setDocTranslateSettings] = useState<TranslationSettings | null>(null);
   const [docSkipReferences, setDocSkipReferences] = useState(true);
@@ -140,6 +146,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   const [docTranslateExporting, setDocTranslateExporting] = useState(false);
   const [hoveredTrBlockId, setHoveredTrBlockId] = useState<string | null>(null);
   const docTranslateAbortRef = useRef(false);
+  const appliedBilingualNonce = useRef<number | undefined>(undefined);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [pageHistory, setPageHistory] = useState<PageHistoryState>(() => createPageHistory(Math.max(1, paper.lastPage || 1)));
   const pageHistoryRef = useRef(pageHistory); pageHistoryRef.current = pageHistory;
@@ -785,30 +792,63 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     return paragraphs.filter(item => item.length >= 12).slice(0, 16);
   }
 
-  // Load cached full-document layout translation and default provider when opening a paper
+  const reloadCachedDocTranslation = useCallback(async (openBilingualMode = false) => {
+    try {
+      const record = await apiRef.current.getDocTranslation(paper.sha256);
+      if (record) {
+        setDocTranslatedPages(record.pages);
+        setDocTranslateProvider(record.provider);
+        setDocTranslateTarget(record.targetLang === 'en' ? 'en' : 'zh');
+      }
+      if (openBilingualMode) {
+        setShowDocTranslateRibbon(true);
+        setDocTranslateView('bilingual');
+      }
+    } catch { /* ignore */ }
+  }, [paper.sha256]);
+
+  // Load cached full-document layout translation and default engine (prefers configured Research Agent!)
   useEffect(() => {
     let cancelled = false;
     docTranslateAbortRef.current = true;
     setDocTranslateProgress(null);
     setDocTranslatedPages({});
     setDocTranslateView('off');
-    void apiRef.current.translationSettings().then(settings => {
+    void Promise.all([
+      apiRef.current.translationSettings().catch(() => null),
+      apiRef.current.agentSettings().catch(() => null),
+      apiRef.current.getDocTranslation(paper.sha256).catch(() => null),
+    ]).then(([trSettings, agSettings, record]) => {
       if (cancelled) return;
-      setDocTranslateSettings(settings);
-      setDocTranslateProvider(settings.defaultProvider);
-      setDocTranslateTarget(settings.targetLang === 'en' ? 'en' : 'zh');
-    }).catch(() => undefined);
-    void apiRef.current.getDocTranslation(paper.sha256).then(record => {
-      if (cancelled || !record) return;
-      setDocTranslatedPages(record.pages);
-      setDocTranslateProvider(record.provider);
-      setDocTranslateTarget(record.targetLang === 'en' ? 'en' : 'zh');
-    }).catch(() => undefined);
+      if (trSettings) setDocTranslateSettings(trSettings);
+      if (agSettings) {
+        setDocAgentConfigured(agSettings.configured);
+        setDocAgentModelName(agSettings.model || '');
+      }
+      if (record) {
+        setDocTranslatedPages(record.pages);
+        setDocTranslateProvider(record.provider);
+        setDocTranslateTarget(record.targetLang === 'en' ? 'en' : 'zh');
+      } else if (agSettings?.configured) {
+        setDocTranslateProvider('agent');
+        setDocTranslateTarget(trSettings?.targetLang === 'en' ? 'en' : 'zh');
+      } else if (trSettings) {
+        setDocTranslateProvider(trSettings.defaultProvider);
+        setDocTranslateTarget(trSettings.targetLang === 'en' ? 'en' : 'zh');
+      }
+    });
     return () => {
       cancelled = true;
       docTranslateAbortRef.current = true;
     };
   }, [paper.sha256]);
+
+  // Honor explicit "open bilingual view" handoff from Research Agent's `translate_paper_layout` tool
+  useEffect(() => {
+    if (!handoffBilingual || handoffBilingual.nonce === appliedBilingualNonce.current) return;
+    appliedBilingualNonce.current = handoffBilingual.nonce;
+    void reloadCachedDocTranslation(true);
+  }, [handoffBilingual, reloadCachedDocTranslation]);
 
   async function translateDocumentPages(targetPages: number[], forceRefresh = false) {
     if (!pdf || docTranslateProgress) return;
@@ -821,7 +861,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     let skippedFormulas = 0;
     let failedCount = 0;
     let translatedCount = 0;
-    const targetLang: TranslationTargetLang = docTranslateTarget === 'en' ? 'en' : 'zh';
+    const targetLang: 'zh' | 'en' = docTranslateTarget === 'en' ? 'en' : 'zh';
     const existingPages = { ...docTranslatedPages };
 
     for (let idx = 0; idx < targetPages.length; idx++) {
@@ -851,7 +891,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         continue;
       }
 
-      const translatedBlocks: DocTranslatedBlock[] = [];
+      let translatedBlocks: DocTranslatedBlock[] = [];
       setDocTranslateProgress({
         currentPage: pNum,
         totalPages: targetPages.length,
@@ -860,48 +900,84 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         skippedFormulas,
       });
 
-      for (let bIdx = 0; bIdx < candidateBlocks.length; bIdx++) {
-        if (docTranslateAbortRef.current) break;
-        const blk = candidateBlocks[bIdx];
+      if (docTranslateProvider === 'agent') {
+        // Whole-page batch academic translation via Research Agent's 3-protocol LLM + terminology memory!
         try {
-          const res = await apiRef.current.translateText({
-            text: blk.text,
-            provider: docTranslateProvider,
-            targetLang,
-            aiMode: 'translate',
+          translatedBlocks = await apiRef.current.agentTranslateDocPage({
             paperTitle: paper.bibliographicTitle || paper.title,
-            forceRefresh,
-          });
-          translatedBlocks.push({
-            blockId: blk.blockId,
             page: pNum,
-            kind: blk.kind,
-            column: blk.column,
-            rect: blk.rect,
-            fontSizeRatio: blk.fontSizeRatio,
-            lineCount: blk.lineCount,
-            sourceText: blk.text,
-            translatedText: res.translatedText,
-            ...(blk.isReference ? { isReference: true } : {}),
+            targetLang,
+            blocks: candidateBlocks.map(b => ({
+              blockId: b.blockId,
+              kind: b.kind,
+              column: b.column,
+              rect: b.rect,
+              fontSizeRatio: b.fontSizeRatio,
+              lineCount: b.lineCount,
+              text: b.text,
+              ...(b.isReference ? { isReference: true } : {}),
+            })),
           });
+          setDocTranslateProgress({
+            currentPage: pNum,
+            totalPages: targetPages.length,
+            doneBlocks: candidateBlocks.length,
+            totalBlocks: candidateBlocks.length,
+            skippedFormulas,
+          });
+          if (translatedBlocks.length > 0) {
+            setDocTranslatedPages(prev => ({ ...prev, [pNum]: translatedBlocks }));
+          }
         } catch (cause) {
           failedCount++;
-          if (failedCount >= 3 && translatedBlocks.length === 0) {
-            setActionError('全文翻译中断：' + errorText(cause));
-            docTranslateAbortRef.current = true;
-            break;
-          }
+          setActionError('科研 Agent 整页精译失败：' + errorText(cause));
+          docTranslateAbortRef.current = true;
+          break;
         }
-        setDocTranslateProgress({
-          currentPage: pNum,
-          totalPages: targetPages.length,
-          doneBlocks: bIdx + 1,
-          totalBlocks: candidateBlocks.length,
-          skippedFormulas,
-        });
-        if (translatedBlocks.length > 0) {
-          const snapshotBlocks = [...translatedBlocks];
-          setDocTranslatedPages(prev => ({ ...prev, [pNum]: snapshotBlocks }));
+      } else {
+        for (let bIdx = 0; bIdx < candidateBlocks.length; bIdx++) {
+          if (docTranslateAbortRef.current) break;
+          const blk = candidateBlocks[bIdx];
+          try {
+            const res = await apiRef.current.translateText({
+              text: blk.text,
+              provider: docTranslateProvider,
+              targetLang,
+              aiMode: 'translate',
+              paperTitle: paper.bibliographicTitle || paper.title,
+              forceRefresh,
+            });
+            translatedBlocks.push({
+              blockId: blk.blockId,
+              page: pNum,
+              kind: blk.kind,
+              column: blk.column,
+              rect: blk.rect,
+              fontSizeRatio: blk.fontSizeRatio,
+              lineCount: blk.lineCount,
+              sourceText: blk.text,
+              translatedText: res.translatedText,
+              ...(blk.isReference ? { isReference: true } : {}),
+            });
+          } catch (cause) {
+            failedCount++;
+            if (failedCount >= 3 && translatedBlocks.length === 0) {
+              setActionError('全文翻译中断：' + errorText(cause));
+              docTranslateAbortRef.current = true;
+              break;
+            }
+          }
+          setDocTranslateProgress({
+            currentPage: pNum,
+            totalPages: targetPages.length,
+            doneBlocks: bIdx + 1,
+            totalBlocks: candidateBlocks.length,
+            skippedFormulas,
+          });
+          if (translatedBlocks.length > 0) {
+            const snapshotBlocks = [...translatedBlocks];
+            setDocTranslatedPages(prev => ({ ...prev, [pNum]: snapshotBlocks }));
+          }
         }
       }
 
@@ -924,7 +1000,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     } else if (translatedCount > 0) {
       showToast(`翻译完成：新增 ${translatedCount} 页（自动保护 ${skippedFormulas} 处公式/图元）`);
     } else if (!failedCount) {
-      showToast('所选页面均已翻译完成（可点「清除重译」重新翻译）');
+      showToast('所选页面均已翻译完成（可点「重译」重新翻译）');
     }
   }
 
@@ -1570,13 +1646,16 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
           value={docTranslateProvider}
           disabled={Boolean(docTranslateProgress)}
           onChange={event => {
-            const next = event.target.value as TranslationProviderId;
+            const next = event.target.value as DocTranslationEngineId;
             setDocTranslateProvider(next);
             void apiRef.current.getDocTranslation(paper.sha256, next, docTranslateTarget)
               .then(rec => setDocTranslatedPages(rec?.pages ?? {}))
               .catch(() => undefined);
           }}
         >
+          <option value="agent">
+            ✦ 科研 Agent{docAgentModelName ? ` (${docAgentModelName.slice(0, 18)})` : ''}{docAgentConfigured ? ' · 整页精译' : '（需配置）'}
+          </option>
           {TRANSLATION_PROVIDERS.map(item => (
             <option key={item.id} value={item.id}>
               {item.shortLabel}{docTranslateSettings?.providers[item.id].configured ? '' : '（需配置）'}
@@ -1908,6 +1987,10 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
               onRunAssistant={runPaperAiAssistant}
               onJumpToPage={targetPage => void goToPage(targetPage)}
               onOpenOtherPaper={onOpenOtherPaper}
+              onOpenBilingualView={targetPage => {
+                void reloadCachedDocTranslation(true);
+                void goToPage(targetPage);
+              }}
               onCopyText={value => { copyTextToClipboard(value); showToast('已复制 AI 内容'); }}
               onSaveToNote={saveAiContentToNote}
               onLibraryMutated={() => { void changedRef.current(); }}

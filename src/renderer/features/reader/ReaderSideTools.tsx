@@ -389,7 +389,8 @@ interface ReaderAiPanelProps {
   pendingVisual?: { prompt: string; image: AgentImageAttachment; nonce: number };
   onRunAssistant(kind: AiAssistantKind, question?: string, forceRefresh?: boolean): Promise<AiAssistantResult>;
   onJumpToPage(page: number): void;
-  onOpenOtherPaper?(paperId: string, page: number, sessionId: string | null): void;
+  onOpenOtherPaper?(paperId: string, page: number, sessionId: string | null, openBilingual?: boolean): void;
+  onOpenBilingualView?(page: number): void;
   onCopyText(text: string): void;
   onSaveToNote(heading: string, content: string): void;
   onLibraryMutated?(): void;
@@ -402,7 +403,7 @@ const QUICK_QUESTIONS = [
   '论文提到了哪些局限性或未来研究方向？',
 ];
 
-export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual, onRunAssistant, onJumpToPage, onOpenOtherPaper, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
+export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual, onRunAssistant, onJumpToPage, onOpenOtherPaper, onOpenBilingualView, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
   const [mode, setMode] = useState<'agent' | 'quick'>('agent');
   const [agentSessionId, setAgentSessionId] = useState<string | null>(() => handoffSession?.sessionId ?? null);
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
@@ -559,6 +560,13 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual,
             onOpenCitation={cite => {
               if (cite.paperId === paper.id) onJumpToPage(cite.page);
               else onOpenOtherPaper?.(cite.paperId, cite.page, agentSessionId);
+            }}
+            onOpenTranslatedPaper={(targetPaperId, targetPage) => {
+              if (targetPaperId === paper.id) {
+                onOpenBilingualView?.(targetPage);
+              } else {
+                onOpenOtherPaper?.(targetPaperId, targetPage, agentSessionId, true);
+              }
             }}
             onCopyText={onCopyText}
             onSaveToNote={onSaveToNote}

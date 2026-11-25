@@ -16,7 +16,7 @@ import { adaptLibraryForAgent } from './agent/tools';
 import { extractAllPdfTextPages } from './agent/pdf-pages';
 import { AutomaticTextIndexQueue } from './automatic-text-index';
 import { WatchFolderService } from './watch-folder';
-import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCellInput, AgentMatrixColumn, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch, ExportTranslatedPdfRequest, SaveDocTranslationPageInput, TranslationProviderId, TranslationTargetLang, WatchFolderPatch } from '../shared/contracts';
+import type { AgentApprovalDecision, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCellInput, AgentMatrixColumn, AgentMemoryInput, AgentSendRequest, AgentSettingsPatch, AgentTranslatePageInput, DocTranslationEngineId, ExportTranslatedPdfRequest, SaveDocTranslationPageInput, TranslationTargetLang, WatchFolderPatch } from '../shared/contracts';
 import { AcademicDiscoveryService as AcademicSearchService } from './academic-discovery';
 import { AcademicSearchWorkflow } from './academic-search-workflow';
 import type { AcademicSearchResult } from '../shared/academic-search';
@@ -196,11 +196,12 @@ function registerIPC() {
   handle('translateText', request => translation.translate(request));
   handle('getDocTranslation', (sha256, provider, targetLang) => translation.getDocTranslation(
     text(sha256, 64),
-    provider === undefined ? undefined : text(provider, 40) as TranslationProviderId,
+    provider === undefined ? undefined : text(provider, 40) as DocTranslationEngineId,
     targetLang === undefined ? undefined : text(targetLang, 10) as TranslationTargetLang,
   ));
   handle('saveDocTranslationPage', input => translation.saveDocTranslationPage(object(input) as unknown as SaveDocTranslationPageInput));
   handle('clearDocTranslation', sha256 => translation.clearDocTranslation(text(sha256, 64)));
+  handle('agentTranslateDocPage', input => researchAgent.translateDocPage(object(input) as unknown as AgentTranslatePageInput));
   handle('exportTranslatedPdf', rawReq => fileOperation(async () => {
     const req = object(rawReq) as unknown as ExportTranslatedPdfRequest;
     const mode = req.mode === 'translated-only' || req.mode === 'bilingual-side-by-side' || req.mode === 'bilingual-interleaved'
@@ -510,6 +511,10 @@ if (!app.requestSingleInstanceLock()) {
       });
       researchAgent = new ResearchAgentService(app.getPath('userData'), {
         library: adaptLibraryForAgent(library),
+        docTranslation: {
+          getDocTranslation: (sha, prov, lang) => translation.getDocTranslation(sha, prov, lang),
+          saveDocTranslationPage: input => translation.saveDocTranslationPage(input),
+        },
         onlineSearch: {
           search: (query, source) => academicSearch.search({ query, source, page: 1 }),
           saveReference: (resultId, retrievedAt) => {

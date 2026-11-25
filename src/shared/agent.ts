@@ -146,6 +146,8 @@ export interface AgentToolStep {
   preview?: string;
   undoId?: string;
   undone?: boolean;
+  translatedPaperId?: string;
+  translatedPage?: number;
 }
 
 export interface AgentUndoResult {

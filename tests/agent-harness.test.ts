@@ -1097,3 +1097,115 @@ test('ResearchAgentService Phase 3D: approved write tools record undo tokens and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ResearchAgentService: translate_paper_layout tool & translateDocPage reuse terminology memory and persist pages', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-doctr-'));
+  const fake = makeFakeLibrary();
+  const savedDocPages = new Map<number, import('../src/shared/contracts').DocTranslatedBlock[]>();
+  const seenSystemPrompts: string[] = [];
+  let callCount = 0;
+  let onDone: ((event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void) | null = null;
+  let service!: ResearchAgentService;
+
+  service = new ResearchAgentService(dir, {
+    library: fake.port,
+    docTranslation: {
+      getDocTranslation: () => null,
+      saveDocTranslationPage: input => {
+        savedDocPages.set(input.page, input.blocks);
+      },
+    },
+    extractPdfLayoutsRange: async () => ({
+      totalPages: 2,
+      pages: [
+        {
+          page: 1,
+          twoColumn: true,
+          gutterX: 0.5,
+          bodyFontSize: 10,
+          startsReferences: false,
+          skippedFormulaLines: 3,
+          blocks: [
+            {
+              blockId: 'p1-b1',
+              page: 1,
+              kind: 'paragraph',
+              column: 'left',
+              rect: { x: 0.08, y: 0.2, width: 0.38, height: 0.1 },
+              fontSizeRatio: 0.013,
+              lineCount: 4,
+              text: 'Selective state spaces achieve linear complexity.',
+              isReference: false,
+            },
+          ],
+        },
+      ],
+    }),
+    getAiCredentials: async () => ({ baseUrl: 'https://relay.example.com/v1', model: 'deepseek-chat', apiKey: 'sk-tr' }),
+    vault: {
+      available: async () => true,
+      encrypt: async v => Buffer.from('enc:' + v, 'utf8'),
+      decrypt: async b => Buffer.from(b).toString('utf8').replace(/^enc:/, ''),
+    },
+    emit: event => {
+      if (event.type === 'tool_approval_required') {
+        service.resolveApproval({ runId: event.runId, approvalId: event.approval.approvalId, approved: true });
+      }
+      if (event.type === 'run_finished') onDone?.(event);
+    },
+    fetchImpl: async (_url, init) => {
+      callCount++;
+      const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: Array<{ role: string; content: string }> };
+      const sys = body.messages?.find(m => m.role === 'system')?.content ?? '';
+      seenSystemPrompts.push(sys);
+      if (callCount === 1) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{
+                id: 'tc-tr',
+                type: 'function',
+                function: { name: 'translate_paper_layout', arguments: JSON.stringify({ paperId: 'paper-1', startPage: 1, endPage: 1 }) },
+              }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (callCount === 2) {
+        // Whole-page batch translation response
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: '```json\n{"p1-b1": "选择性状态空间实现了线性复杂度。"}\n```',
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '已完成第 1 页版面翻译，请点击下方按钮打开双语对照视图。' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  try {
+    // Pin a domain terminology rule in research memory
+    service.saveMemory({ category: 'terminology', title: 'Selective state spaces', content: '统一译为「选择性状态空间」', pinned: true }, 'user');
+
+    const doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({ scope: { kind: 'paper', paperId: 'paper-1' }, message: '帮我把这篇论文第 1 页全文翻译' });
+    const finished = await doneP;
+
+    const step = finished.message.toolCalls?.[0];
+    assert.ok(step);
+    assert.equal(step?.status, 'done');
+    assert.equal(step?.translatedPaperId, 'paper-1');
+    assert.equal(step?.translatedPage, 1);
+    assert.equal(savedDocPages.get(1)?.length, 1);
+    assert.equal(savedDocPages.get(1)?.[0].translatedText, '选择性状态空间实现了线性复杂度。');
+    assert.match(seenSystemPrompts[1], /选择性状态空间/);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

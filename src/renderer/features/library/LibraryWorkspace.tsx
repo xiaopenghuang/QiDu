@@ -44,7 +44,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   const [reading, setReading] = useState(false);
   const readerWorkspace = useRef<ReaderWorkspaceHandle>(null);
   const readerRequestNonce = useRef(0);
-  const [readerRequest, setReaderRequest] = useState<{ paperId: string; nonce: number; page?: number; search?: string; agentSessionId?: string }>();
+  const [readerRequest, setReaderRequest] = useState<{ paperId: string; nonce: number; page?: number; search?: string; agentSessionId?: string; openBilingual?: boolean }>();
   const [readerEpoch, setReaderEpoch] = useState(0);
   const [readerCount, setReaderCount] = useState(0);
   const [readerBusy, setReaderBusy] = useState(false);
@@ -297,7 +297,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     if (next === 'trash') setSelected(snapshot.trash[0]?.paper.id ?? null);
     else { const candidates = snapshot.papers.filter(p => next === 'all' || (next === 'starred' ? p.starred : next.startsWith('collection:') ? p.collectionId === next.slice(11) : p.status === next)); setSelected(candidates.some(p => p.id === selected) ? selected : candidates[0]?.id ?? null); }
   };
-  const choose = async (id: string, open = false, trigger?: HTMLElement, target?: { page?: number; search?: string; agentSessionId?: string }) => {
+  const choose = async (id: string, open = false, trigger?: HTMLElement, target?: { page?: number; search?: string; agentSessionId?: string; openBilingual?: boolean }) => {
     const origin = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     if (busyRef.current || readerBusyRef.current || editorBusy || ((id !== selected || open) && !await canDiscard())) return false;
     if (id !== selected || open) resetEditors();
@@ -707,8 +707,8 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
           papers={snapshot.papers}
           collections={snapshot.collections}
           onRefreshLibrary={refresh}
-          onOpenPaperPage={(paperId, page, agentSessionId) => {
-            void choose(paperId, true, undefined, { page, ...(agentSessionId ? { agentSessionId } : {}) });
+          onOpenPaperPage={(paperId, page, agentSessionId, openBilingual) => {
+            void choose(paperId, true, undefined, { page, ...(agentSessionId ? { agentSessionId } : {}), ...(openBilingual ? { openBilingual: true } : {}) });
           }}
         />
         <div className="library-workspace-view" hidden={scene !== 'library'} inert={scene !== 'library'}>

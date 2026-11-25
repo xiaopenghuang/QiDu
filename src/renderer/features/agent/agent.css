@@ -4667,6 +4667,25 @@
   background: #fdf3f3;
 }
 
+.agent-tool-open-bilingual-btn {
+  height: 21px;
+  min-height: 21px;
+  padding: 0 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(31, 78, 67, 0.34);
+  background: var(--green-soft, #ebf3f0);
+  color: var(--green, #1f4e43);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.agent-tool-open-bilingual-btn:hover {
+  background: var(--green, #1f4e43);
+  border-color: var(--green, #1f4e43);
+  color: #ffffff;
+}
+
 .agent-tool-undone-badge {
   padding: 1px 6px;
   border-radius: 99px;

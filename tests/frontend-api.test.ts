@@ -46,6 +46,11 @@ const exportTranslatedPdfReq: import('../src/shared/contracts').ExportTranslated
   paperTitle: 'Test Paper', mode: 'bilingual-side-by-side', pages: [{ page: 1, widthPt: 600, heightPt: 800, imageDataUrl: 'data:image/png;base64,AA==', blocks: [docTranslatedBlock] }],
 };
 const exportTranslatedPdfRes: import('../src/shared/contracts').ExportTranslatedPdfResult = { exported: true, pageCount: 1 };
+const agentTranslatePageInput: import('../src/shared/contracts').AgentTranslatePageInput = {
+  paperTitle: 'Test Paper', page: 1, targetLang: 'zh',
+  blocks: [{ blockId: 'p1-b1', kind: 'paragraph', column: 'left', rect: { x: 0.08, y: 0.2, width: 0.38, height: 0.06 }, fontSizeRatio: 0.013, lineCount: 2, text: 'Abstract text' }],
+};
+const agentTranslatePageRes: import('../src/shared/contracts').DocTranslatedBlock[] = [docTranslatedBlock];
 const aiRequest: import('../src/shared/contracts').AiAssistantRequest = {
   paperId: 'paper-1', sha256: 'a'.repeat(64), paperTitle: 'Test Paper', kind: 'overview', pages: [{ page: 1, text: 'Abstract text' }],
 };
@@ -218,6 +223,7 @@ class FakeBridge implements QiduAPI {
   saveDocTranslationPage(input: import('../src/shared/contracts').SaveDocTranslationPageInput): Promise<void> { return this.result('saveDocTranslationPage', [input], undefined); }
   clearDocTranslation(sha256: string): Promise<number> { return this.result('clearDocTranslation', [sha256], 1); }
   exportTranslatedPdf(request: import('../src/shared/contracts').ExportTranslatedPdfRequest): Promise<import('../src/shared/contracts').ExportTranslatedPdfResult> { return this.result('exportTranslatedPdf', [request], exportTranslatedPdfRes); }
+  agentTranslateDocPage(input: import('../src/shared/contracts').AgentTranslatePageInput): Promise<import('../src/shared/contracts').DocTranslatedBlock[]> { return this.result('agentTranslateDocPage', [input], agentTranslatePageRes); }
   revealPaperPdf(paperId: string): Promise<void> { return this.result('revealPaperPdf', [paperId], undefined); }
   setWindowTheme(theme: 'light' | 'dark'): Promise<void> { return this.result('setWindowTheme', [theme], undefined); }
   aiAssistantQuery(request: import('../src/shared/contracts').AiAssistantRequest): Promise<import('../src/shared/contracts').AiAssistantResult> { return this.result('aiAssistantQuery', [request], aiResult); }
@@ -334,6 +340,7 @@ const cases = {
   saveDocTranslationPage: { args: [saveDocPageInput], value: undefined, invoke: api => api.saveDocTranslationPage(saveDocPageInput) },
   clearDocTranslation: { args: ['a'.repeat(64)], value: 1, invoke: api => api.clearDocTranslation('a'.repeat(64)) },
   exportTranslatedPdf: { args: [exportTranslatedPdfReq], value: exportTranslatedPdfRes, invoke: api => api.exportTranslatedPdf(exportTranslatedPdfReq) },
+  agentTranslateDocPage: { args: [agentTranslatePageInput], value: agentTranslatePageRes, invoke: api => api.agentTranslateDocPage(agentTranslatePageInput) },
   revealPaperPdf: { args: ['paper-1'], value: undefined, invoke: api => api.revealPaperPdf('paper-1') },
   setWindowTheme: { args: ['dark'], value: undefined, invoke: api => api.setWindowTheme('dark') },
   aiAssistantQuery: { args: [aiRequest], value: aiResult, invoke: api => api.aiAssistantQuery(aiRequest) },

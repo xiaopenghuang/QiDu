@@ -18,7 +18,7 @@ import {
   type TranslationSettingsPatch,
   type TranslationTargetLang,
 } from '../shared/translation';
-import type { DocTranslatedBlock, DocTranslationRecord, SaveDocTranslationPageInput } from '../shared/doc-translation';
+import type { DocTranslatedBlock, DocTranslationEngineId, DocTranslationRecord, SaveDocTranslationPageInput } from '../shared/doc-translation';
 import { dispatchProviderTranslation, validateAiBaseUrl, type ProviderCredentials } from './translation-providers';
 
 export interface TranslationVault {
@@ -450,7 +450,7 @@ export class TranslationService {
     }
   }
 
-  getDocTranslation(sha256: string, provider?: TranslationProviderId, targetLang?: TranslationTargetLang): DocTranslationRecord | null {
+  getDocTranslation(sha256: string, provider?: DocTranslationEngineId, targetLang?: TranslationTargetLang): DocTranslationRecord | null {
     this.ensureOpen();
     if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error('文献校验哈希无效');
     let activeProvider = provider;
@@ -464,7 +464,9 @@ export class TranslationService {
         LIMIT 1
       `).get(sha256);
       if (!latest) return null;
-      if (!activeProvider && isTranslationProviderId(latest.provider)) activeProvider = latest.provider;
+      if (!activeProvider && (latest.provider === 'agent' || isTranslationProviderId(latest.provider))) {
+        activeProvider = latest.provider as DocTranslationEngineId;
+      }
       if (!activeTarget && (latest.target_lang === 'zh' || latest.target_lang === 'en' || latest.target_lang === 'auto')) {
         activeTarget = latest.target_lang;
       }
@@ -504,7 +506,7 @@ export class TranslationService {
     this.ensureOpen();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('全文译文保存参数无效');
     if (!/^[a-f0-9]{64}$/.test(input.sha256)) throw new Error('文献校验哈希无效');
-    if (!isTranslationProviderId(input.provider)) throw new Error('翻译引擎无效');
+    if (input.provider !== 'agent' && !isTranslationProviderId(input.provider)) throw new Error('翻译引擎无效');
     const targetLang: TranslationTargetLang = input.targetLang === 'zh' || input.targetLang === 'en' ? input.targetLang : 'auto';
     if (!Number.isInteger(input.page) || input.page < 1 || input.page > 10000) throw new Error('页码无效');
     if (!Array.isArray(input.blocks) || input.blocks.length > 200) throw new Error('译文版面块数据无效');

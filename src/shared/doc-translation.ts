@@ -1,5 +1,7 @@
 import type { TranslationProviderId, TranslationTargetLang } from './translation';
 
+export type DocTranslationEngineId = 'agent' | TranslationProviderId;
+
 export type TranslatedPdfExportMode = 'translated-only' | 'bilingual-side-by-side' | 'bilingual-interleaved';
 
 export type PdfBlockKind = 'heading' | 'paragraph' | 'caption';
@@ -29,7 +31,7 @@ export interface DocTranslatedBlock {
 
 export interface DocTranslationRecord {
   sha256: string;
-  provider: TranslationProviderId;
+  provider: DocTranslationEngineId;
   targetLang: TranslationTargetLang;
   pages: Record<number, DocTranslatedBlock[]>;
   updatedAt: string;
@@ -37,10 +39,28 @@ export interface DocTranslationRecord {
 
 export interface SaveDocTranslationPageInput {
   sha256: string;
-  provider: TranslationProviderId;
+  provider: DocTranslationEngineId;
   targetLang: TranslationTargetLang;
   page: number;
   blocks: DocTranslatedBlock[];
+}
+
+export interface AgentTranslatePageBlockInput {
+  blockId: string;
+  kind: PdfBlockKind;
+  column: PdfBlockColumn;
+  rect: NormalizedRect;
+  fontSizeRatio: number;
+  lineCount: number;
+  text: string;
+  isReference?: boolean;
+}
+
+export interface AgentTranslatePageInput {
+  paperTitle: string;
+  page: number;
+  targetLang?: 'zh' | 'en';
+  blocks: AgentTranslatePageBlockInput[];
 }
 
 export interface ExportTranslatedPdfPage {
