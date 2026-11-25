@@ -32,6 +32,8 @@ export function createDesktopAPI(bridge: QiduAPI): QiduAPI {
     journalRanking: (paperId, refresh) => bridge.journalRanking(paperId, refresh),
     onJournalRankingUpdated: listener => bridge.onJournalRankingUpdated(listener),
     openResearchResource: (resource, paperId) => bridge.openResearchResource(resource, paperId),
+    citationGraph: (paperId, refresh) => refresh === undefined ? bridge.citationGraph(paperId) : bridge.citationGraph(paperId, refresh),
+    saveCitationNode: openAlexId => bridge.saveCitationNode(openAlexId),
     openExternalUrl: url => bridge.openExternalUrl(url),
     translationSettings: () => bridge.translationSettings(),
     updateTranslationSettings: patch => bridge.updateTranslationSettings(patch),

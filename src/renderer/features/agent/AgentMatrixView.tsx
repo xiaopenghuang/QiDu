@@ -8,6 +8,7 @@ import type {
   QiduAPI,
 } from '../../../shared/contracts';
 import { DEFAULT_AGENT_MATRIX_COLUMNS } from '../../../shared/agent';
+import { exportMatrixToLatex } from '../../../shared/manuscript-export';
 
 export interface AgentMatrixViewProps {
   api: QiduAPI;
@@ -276,6 +277,19 @@ export function AgentMatrixView({
     }
   };
 
+  const exportLatex = async () => {
+    const scopeName = scopeKey === 'library'
+      ? 'Literature Comparison Matrix'
+      : collections.find(c => `collection:${c.id}` === scopeKey)?.name || 'Literature Comparison Matrix';
+    const result = exportMatrixToLatex(matrix.columns, visiblePapers, matrix.cells, scopeName);
+    try {
+      await navigator.clipboard.writeText(result.combined);
+      setStatusMsg(`已复制 LaTeX 对比表 + ${result.citedPaperIds.length} 条 .bib（含 \\cite{}）`);
+    } catch {
+      setErrorMsg('复制到剪贴板失败');
+    }
+  };
+
   const downloadCsv = () => {
     const header = ['论文题名', '作者', '年份', '来源', ...matrix.columns.map(c => c.label)];
     const lines = [header.map(csvEscape).join(',')];
@@ -359,6 +373,14 @@ export function AgentMatrixView({
           )}
           <button type="button" onClick={openColumnManager}>管理列 ({matrix.columns.length})</button>
           <button type="button" disabled={visiblePapers.length === 0} onClick={() => void exportMarkdown()}>复制 MD</button>
+          <button
+            type="button"
+            disabled={visiblePapers.length === 0}
+            title="复制 booktabs LaTeX 对比表格及完整 .bib 参考文献块"
+            onClick={() => void exportLatex()}
+          >
+            复制 LaTeX
+          </button>
           <button type="button" disabled={visiblePapers.length === 0} onClick={downloadCsv}>导出 CSV</button>
         </div>
       </div>

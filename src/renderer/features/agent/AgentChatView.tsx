@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AGENT_REASONING_LEVELS, AGENT_SKILLS, formatTokenCount } from '../../../shared/agent';
+import { convertTextToGbt7714Manuscript, convertTextToLatexManuscript } from '../../../shared/manuscript-export';
 import type {
   AgentChatMessage,
   AgentCitation,
@@ -217,6 +218,26 @@ export function AgentChatView({
   const [liveTools, setLiveTools] = useState<AgentToolStep[]>([]);
   const [pendingApproval, setPendingApproval] = useState<AgentPendingApproval | null>(null);
   const [error, setError] = useState('');
+  const [copiedActionKey, setCopiedActionKey] = useState<string | null>(null);
+  const copyFeedbackTimerRef = useRef<number | null>(null);
+
+  const copyManuscriptFormat = (msgId: string, format: 'latex' | 'gbt', content: string) => {
+    const defaultPaperId = scope.kind === 'paper' ? scope.paperId : undefined;
+    const exported = format === 'latex'
+      ? convertTextToLatexManuscript(content, papers, { defaultPaperId })
+      : convertTextToGbt7714Manuscript(content, papers, { defaultPaperId });
+    if (onCopyText) {
+      onCopyText(exported.combined);
+    } else {
+      void navigator.clipboard.writeText(exported.combined).catch(() => undefined);
+    }
+    const key = `${msgId}:${format}`;
+    setCopiedActionKey(key);
+    if (copyFeedbackTimerRef.current !== null) window.clearTimeout(copyFeedbackTimerRef.current);
+    copyFeedbackTimerRef.current = window.setTimeout(() => {
+      setCopiedActionKey(current => (current === key ? null : current));
+    }, 1800);
+  };
 
   // Dynamic UI states
   const [suggestionPage, setSuggestionPage] = useState(0);
@@ -1610,6 +1631,20 @@ export function AgentChatView({
                 {msg.role === 'assistant' && (onCopyText || onSaveToNote) && (
                   <div className="agent-msg-actions">
                     {onCopyText && <button type="button" onClick={() => onCopyText(msg.content)}>复制回复</button>}
+                    <button
+                      type="button"
+                      title="自动将 [p.X] / [paper:id|p.X] 转为 LaTeX \\cite{key} 并附配套 .bib 条目"
+                      onClick={() => copyManuscriptFormat(msg.id, 'latex', msg.content)}
+                    >
+                      {copiedActionKey === `${msg.id}:latex` ? '已复制 LaTeX ✓' : '复制 LaTeX'}
+                    </button>
+                    <button
+                      type="button"
+                      title="自动按首次出现顺序转为 [1][2] 编号并在文末附 GB/T 7714 参考文献表"
+                      onClick={() => copyManuscriptFormat(msg.id, 'gbt', msg.content)}
+                    >
+                      {copiedActionKey === `${msg.id}:gbt` ? '已复制 GB/T 7714 ✓' : '复制 GB/T 7714'}
+                    </button>
                     {onSaveToNote && <button type="button" disabled={busy} onClick={() => onSaveToNote('科研 Agent 对话摘录', msg.content)}>转存草稿</button>}
                   </div>
                 )}

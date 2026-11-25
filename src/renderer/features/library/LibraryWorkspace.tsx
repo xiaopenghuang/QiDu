@@ -18,6 +18,7 @@ import { AcademicSearchScene } from './AcademicSearchScene';
 import { ResearchAgentScene } from '../agent/ResearchAgentScene';
 import { PublicationBadge } from '../research/PublicationInfo';
 import { JournalRankingsProvider, PaperRankingTags } from '../research/JournalRankingTags';
+import { CitationGraphPanel } from '../research/CitationGraphPanel';
 import { ConfirmProvider, useConfirm } from './ConfirmDialog';
 import { ResizeHandle, usePanelWidth, useWindowWidth } from './ResizablePanel';
 import { attachExternalDropGuard, finalImportProgress, importCollectionId, importDropBlockReason, importReportSummary, isExternalFileDrag, partitionDroppedPdfs, startImportFeedbackAutoClose, startImportProgressPolling } from './import-ui';
@@ -27,7 +28,7 @@ import { AgentLogoMark } from '../agent/AgentLogoMark';
 import './library-workspace.css';
 const EMPTY: LibrarySnapshot = { papers: [], collections: [], notes: [], annotations: [], topicNotes: [], trash: [], textIndexes: [] };
 const statusNames = { unread: '未读', reading: '在读', read: '已读' };
-const detailTabs = ['metadata', 'notes', 'annotations'] as const;
+const detailTabs = ['metadata', 'notes', 'annotations', 'citations'] as const;
 export default function LibraryWorkspace({ api }: { api: QiduAPI }) {
   return <ConfirmProvider><JournalRankingsProvider api={api}><LibraryWorkspaceContent api={api} /></JournalRankingsProvider></ConfirmProvider>;
 }
@@ -140,7 +141,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   const [notice, setNotice] = useState('');
   const [collectionName, setCollectionName] = useState('');
   const [showNewCollection, setShowNewCollection] = useState(false);
-  const [detailTab, setDetailTab] = useState<'metadata' | 'notes' | 'annotations'>('metadata');
+  const [detailTab, setDetailTab] = useState<'metadata' | 'notes' | 'annotations' | 'citations'>('metadata');
   const [legacyReport, setLegacyReport] = useState<LegacyImportReport | null>(null);
   const [fullTextQuery, setFullTextQuery] = useState('');
   const [searchedQuery, setSearchedQuery] = useState('');
@@ -758,7 +759,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
                 {inTrash ? <div className="detail-placeholder trash-details"><h2>{trashEntry?.paper.title ?? '文献原文安全保留'}</h2>{trashEntry && <Button className="primary" disabled={locked} onClick={() => actBatch([trashEntry.paper.id], 'restore')}>恢复文献</Button>}</div> : paper ? <><div className="detail-title"><h2>{paper.title}</h2><div className="detail-quick-actions"><Button className="read-action" disabled={locked} onClick={() => void choose(paper.id, true)}>打开文献<Icon name="arrow" /></Button><button type="button" className="detail-mini-btn" disabled={locked} title="复制 GB/T 7714 格式引用" onClick={() => void copySingleCitation(paper, 'gb')}>复制引用</button><button type="button" className="detail-mini-btn" disabled={locked} title="复制 BibTeX" onClick={() => void copySingleCitation(paper, 'bibtex')}>BibTeX</button><button type="button" className="detail-mini-btn" disabled={locked} title="在系统资源管理器中定位原 PDF 文件" onClick={() => void revealPaperPdfFile(paper.id)}>原文件</button></div></div><div className="detail-tabs" role="tablist" aria-label="文献侧栏">{detailTabs.map((t, index) => <button type="button" id={'library-detail-tab-' + t} role="tab" aria-selected={detailTab === t} aria-controls={'library-detail-panel-' + t} tabIndex={detailTab === t ? 0 : -1} key={t} onClick={() => setDetailTab(t)} onKeyDown={event => {
                   const next = nextTabIndex(index, event.key, detailTabs.length);
                   if (next >= 0) { event.preventDefault(); setDetailTab(detailTabs[next]); document.getElementById('library-detail-tab-' + detailTabs[next])?.focus(); }
-                }}>{t === 'metadata' ? '信息' : t === 'notes' ? '笔记' : '批注'}</button>)}</div>
+                }}>{t === 'metadata' ? '信息' : t === 'notes' ? '笔记' : t === 'annotations' ? '批注' : '引文'}</button>)}</div>
                   <div id="library-detail-panel-metadata" role="tabpanel" aria-labelledby="library-detail-tab-metadata" tabIndex={0} hidden={detailTab !== 'metadata'}><MetadataEditor key={paper.id + ':' + libraryEpoch} paper={paper} collections={snapshot.collections} api={api} onChanged={refresh} reportError={setError} disabled={busy || !!citationExport} onDirtyChange={value => onEditorDirty('metadata', value)} onSavingChange={value => onEditorSaving('metadata', value)} /></div>
                   <div id="library-detail-panel-notes" role="tabpanel" aria-labelledby="library-detail-tab-notes" tabIndex={0} hidden={detailTab !== 'notes'}><NotesEditor key={paper.id + ':' + libraryEpoch} paperId={paper.id} notes={snapshot.notes.filter(n => n.paperId === paper.id)} api={api} onChanged={refresh} reportError={setError} disabled={busy || !!citationExport} onDirtyChange={value => onEditorDirty('notes', value)} onSavingChange={value => onEditorSaving('notes', value)} /></div>
                   <div id="library-detail-panel-annotations" role="tabpanel" aria-labelledby="library-detail-tab-annotations" tabIndex={0} hidden={detailTab !== 'annotations'} className="annotation-review">{snapshot.annotations.filter(a => a.paperId === paper.id).map(a => <article key={a.id}><span className="eyebrow detail-ann-meta"><span className={'detail-ann-dot detail-ann-' + a.color} aria-hidden="true" />第 {a.page} 页 · {ANNOTATION_STYLE_LABELS[annotationStyle(a)]}{a.kind === 'comment' ? ' · 评论' : ''}</span><blockquote>{a.quote}</blockquote>{a.comment && <p>{a.comment}</p>}<div><Button disabled={locked} onClick={async () => { await choose(paper.id, true, undefined, { page: a.page }); }}>定位到该页</Button><Button disabled={locked} onClick={async () => {
@@ -769,6 +770,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
                     let removed = false; await run(async () => { await api.deleteAnnotation(a.id); removed = true; });
                     if (removed) focus.complete(() => origin?.isConnected ? origin : target()); else focus.cancel();
                   }}>删除</Button></div></article>)}{!snapshot.annotations.some(a => a.paperId === paper.id) && <p className="quiet">暂无批注</p>}</div>
+                  <div id="library-detail-panel-citations" role="tabpanel" aria-labelledby="library-detail-tab-citations" tabIndex={0} hidden={detailTab !== 'citations'}><CitationGraphPanel paper={paper} api={api} disabled={busy || !!citationExport} onOpenLocalPaper={targetId => void choose(targetId, true)} onSavedReference={() => void refresh()} /></div>
                   <footer className="detail-footer"><Button className="danger text-button" disabled={locked || reading} onClick={() => { actBatch([paper.id], 'trash'); }}>移出文献库</Button></footer>
                 </> : null}
               </aside></div>

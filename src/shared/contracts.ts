@@ -3,6 +3,8 @@ import type { MetadataProviderOptions, MetadataProviderResult } from './metadata
 import type { EmbeddedBrowserBounds, EmbeddedBrowserState } from './embedded-browser';
 export type { EmbeddedBrowserBounds, EmbeddedBrowserDownload, EmbeddedBrowserState } from './embedded-browser';
 import type { AcademicSearchQuery, AcademicSearchPage, SavedReference, SearchPdfImportResult } from './academic-search';
+import type { CitationGraphNode, CitationGraphResult } from './citation-graph';
+export type { CitationGraphNode, CitationGraphResult } from './citation-graph';
 import type { TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch } from './translation';
 import type { AiAssistantRequest, AiAssistantResult } from './ai-assistant';
 import type { AgentApprovalDecision, AgentCompactResult, AgentConnectionTestResult, AgentCustomSkill, AgentCustomSkillInput, AgentFetchModelsInput, AgentMatrixCell, AgentMatrixCellInput, AgentMatrixColumn, AgentMatrixData, AgentMemoryEntry, AgentMemoryInput, AgentModelOption, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentStreamEvent } from './agent';
@@ -107,6 +109,9 @@ export interface QiduAPI {
   journalRanking(paperId: string, refresh?: boolean): Promise<JournalRankingResult>;
   onJournalRankingUpdated(listener: (ranking: JournalRanking) => void): () => void;
   openResearchResource(resource: ResearchResource, paperId?: string): Promise<void>;
+  /** Explicit OpenAlex bidirectional citation graph (references + citedBy) with local library matching. */
+  citationGraph(paperId: string, refresh?: boolean): Promise<CitationGraphResult>;
+  saveCitationNode(openAlexId: string): Promise<SavedReference>;
   /** Open a validated http(s)/mailto URL (e.g. DOI link inside a PDF) in the system browser. */
   openExternalUrl(url: string): Promise<void>;
   translationSettings(): Promise<TranslationSettings>;

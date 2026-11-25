@@ -74,6 +74,10 @@ const agentMatrixCell: import('../src/shared/contracts').AgentMatrixCell = { pap
 const agentMatrixCells = [agentMatrixCell];
 const agentMatrixData: import('../src/shared/contracts').AgentMatrixData = { scopeKey: 'library', columns: agentMatrixColumns, cells: agentMatrixCells };
 const ranking: JournalRankingResult = { state: 'not-queried', ranking: null, message: '未查询' };
+const citationGraphRes: import('../src/shared/contracts').CitationGraphResult = {
+  paperId: 'paper-1', seedOpenAlexId: 'W123', seedTitle: 'Test Paper', seedDoi: '10.1000/test',
+  seedCitedByCount: 12, seedReferenceCount: 20, references: [], citedBy: [], fetchedAt: '2026-11-25T00:00:00.000Z', cached: false,
+};
 const search: AcademicSearchRequest = { engine: 'arxiv', query: 'attention' };
 const browserState: EmbeddedBrowserState = { open: false, engine: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, downloads: [] };
 const browserBounds = { x: 200, y: 240, width: 800, height: 400 };
@@ -180,6 +184,8 @@ class FakeBridge implements QiduAPI {
   setEasyScholarKey(key: string): Promise<ResearchSettings> { return this.result('setEasyScholarKey', [key], settings); }
   journalRanking(id: string, refresh?: boolean): Promise<JournalRankingResult> { return this.result('journalRanking', [id, refresh], ranking); }
   openResearchResource(resource: ResearchResource, id?: string): Promise<void> { return this.result('openResearchResource', [resource, id], undefined); }
+  citationGraph(paperId: string, refresh?: boolean): Promise<import('../src/shared/contracts').CitationGraphResult> { return this.result('citationGraph', refresh === undefined ? [paperId] : [paperId, refresh], citationGraphRes); }
+  saveCitationNode(openAlexId: string): Promise<SavedReference> { return this.result('saveCitationNode', [openAlexId], reference); }
   openExternalUrl(url: string): Promise<void> { return this.result('openExternalUrl', [url], undefined); }
   translationSettings(): Promise<import('../src/shared/contracts').TranslationSettings> { return this.result('translationSettings', [], translationSettings); }
   updateTranslationSettings(patch: import('../src/shared/contracts').TranslationSettingsPatch): Promise<import('../src/shared/contracts').TranslationSettings> { return this.result('updateTranslationSettings', [patch], translationSettings); }
@@ -286,6 +292,8 @@ const cases = {
   setEasyScholarKey: { args: ['key'], value: settings, invoke: api => api.setEasyScholarKey('key') },
   journalRanking: { args: ['paper-1', true], value: ranking, invoke: api => api.journalRanking('paper-1', true) },
   openResearchResource: { args: ['letpub', 'paper-1'], value: undefined, invoke: api => api.openResearchResource('letpub', 'paper-1') },
+  citationGraph: { args: ['paper-1', true], value: citationGraphRes, invoke: api => api.citationGraph('paper-1', true) },
+  saveCitationNode: { args: ['W12345'], value: reference, invoke: api => api.saveCitationNode('W12345') },
   openExternalUrl: { args: ['https://doi.org/10.1016/j.ress.2025.111309'], value: undefined, invoke: api => api.openExternalUrl('https://doi.org/10.1016/j.ress.2025.111309') },
   translationSettings: { args: [], value: translationSettings, invoke: api => api.translationSettings() },
   updateTranslationSettings: { args: [translationPatch], value: translationSettings, invoke: api => api.updateTranslationSettings(translationPatch) },

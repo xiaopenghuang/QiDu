@@ -7,6 +7,7 @@ import { EmbeddedAcademicBrowser } from './embedded-browser';
 import { LibraryService } from './library';
 import { FileOperationGate, ImportBatchRunner } from './import-batch';
 import { ResearchService } from './research';
+import { CitationGraphService } from './citation-graph';
 import { TranslationService } from './translation';
 import { runGroundedAiAssistant } from './ai-assistant';
 import { ResearchAgentService } from './agent/harness';
@@ -42,6 +43,7 @@ function browser(): EmbeddedAcademicBrowser {
 const fileOperations = new FileOperationGate();
 let importBatch: ImportBatchRunner;
 let research: ResearchService;
+let citationGraphService: CitationGraphService;
 let translation: TranslationService;
 let researchAgent: ResearchAgentService;
 let academicSearch: AcademicSearchService;
@@ -172,6 +174,11 @@ function registerIPC() {
   handle('setEasyScholarKey', async key => { const settings = await research.setKey(key); resumeRankings(); return settings; });
   handle('journalRanking', (paperId, refresh) => research.ranking(paperId, refresh));
   handle('openResearchResource', (resource, paperId) => research.openResource(resource, paperId));
+  handle('citationGraph', (paperId, refresh) => {
+    if (refresh !== undefined && typeof refresh !== 'boolean') throw new Error('引文刷新参数无效');
+    return citationGraphService.getCitationGraph(id(paperId), refresh === true);
+  });
+  mutate('saveCitationNode', openAlexId => citationGraphService.saveCitationNode(text(openAlexId, 80)));
   handle('openExternalUrl', raw => {
     const value = text(raw, 2048).trim();
     if (!value || /[\u0000-\u001f\u007f]/.test(value)) throw new Error('外部链接格式无效');
@@ -440,6 +447,10 @@ if (!app.requestSingleInstanceLock()) {
         },
         openExternal: url => shell.openExternal(url),
         vault,
+      });
+      citationGraphService = new CitationGraphService({
+        library,
+        fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
       });
       translation = new TranslationService(app.getPath('userData'), {
         vault,
