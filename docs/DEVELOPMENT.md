@@ -1,5 +1,43 @@
 # 开发记录
 
+## 2026-11-25 · 科研助手极简动态首页与思考强度（Reasoning Effort）全链路支持
+
+- 参考 Antigravity 等现代 Agent 工作区，精简科研助手首页信息密度并补齐思考强度与推理过程流（[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/main/agent/protocols.ts](<../src/main/agent/protocols.ts>)、[src/main/agent/harness.ts](<../src/main/agent/harness.ts>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[ResearchAgentScene.tsx](<../src/renderer/features/agent/ResearchAgentScene.tsx>)、[AgentSettingsDialog.tsx](<../src/renderer/features/agent/AgentSettingsDialog.tsx>)、[agent-suggestions.ts](<../src/renderer/features/agent/agent-suggestions.ts>)、[agent.css](<../src/renderer/features/agent/agent.css>)）：
+  - **极简居中首页 + 动态打字机主标题**：移除重复出现 3 次的模型/范围胶囊、长段副标题与底部免责条，聚焦为松墨星羽呼吸徽标 + 随本地文献库动态轮播的打字机流光标题 + 居中万能输入框 + 单行 4 枚追光技能胶囊 + 极简 2 条灵感推荐与换一批按钮；顶栏仅保留会话、新对话与设置入口。
+  - **思考强度（Reasoning Effort）跨 3 协议真实透传**：支持 `默认 / 低 / 中 / 高` 四档，输入框底栏与设置页「行为与画像」均可一键切换并落盘；按协议分别透传 `reasoning_effort`（OpenAI Chat）、`reasoning: { effort, summary: 'auto' }`（OpenAI Responses）与 `thinking: { type: 'enabled', budget_tokens }`（Anthropic Messages）。
+  - **实时思考过程流与折叠展示**：解析三协议的 `reasoning_content` / `reasoning` / `response.reasoning_summary_text.delta` / `thinking_delta`，流式展示「正在深度思考…」折叠块并随消息落盘持久化。
+
+## 2026-11-25 · 中转多协议适配、设置分栏重构与引用跳转会话无缝衔接
+
+- **多协议中转底座**（[protocols.ts](<../src/main/agent/protocols.ts>)、[harness.ts](<../src/main/agent/harness.ts>)、[agent.ts](<../src/shared/agent.ts>)）：
+  - 新增「自定义中转」服务商预设与 3 种协议切换：`OpenAI Chat`（`/chat/completions`）、`OpenAI Responses`（`/responses`，支持 `instructions` / `input` / `function_call` / `function_call_output` 及 SSE 增量流）与 `Anthropic Messages`（`/messages`，支持 `x-api-key`、`anthropic-version`、`tool_use`/`tool_result` 与 SSE 流）；
+  - Base URL 支持自动规整末尾路径并在设置页实时预览最终请求端点，`测试连通` 与 `获取模型列表` 按选定协议发送请求。
+- **科研 Agent 设置 3 栏重构**（[AgentSettingsDialog.tsx](<../src/renderer/features/agent/AgentSettingsDialog.tsx>)、[agent.css](<../src/renderer/features/agent/agent.css>)）：
+  - 拆分为「接口与协议」「模型列表 (N)」「行为与画像」三个清爽分组页签，固定底栏实时汇总当前协议与默认模型，显著降低视觉拥挤感。
+- **科研助手 ↔ 阅读器 AI 会话无缝衔接与出处聚合**（[ResearchAgentScene.tsx](<../src/renderer/features/agent/ResearchAgentScene.tsx>)、[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[ReaderWorkspace.tsx](<../src/renderer/features/reader/ReaderWorkspace.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)、[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)）：
+  - 点击科研助手中的原文出处跳转 PDF 时，自动携带当前 `sessionId` 并在阅读器右侧直接展开「AI → 科研 Agent」载入同一场对话，支持边对照原文边继续追问，跨篇引用亦可直接切开对应文献标签页并延续会话；返回主科研助手后自动刷新最新消息；
+  - 阅读器右侧 AI 新增紧凑会话切换条与自动续接本篇最近对话；原文出处芯片按文献分组并按页码升序排列，去掉重复长题名堆砌。
+
+## 2026-11-25 · 科研 Agent 多模型列表管理与一键热切换
+
+- 升级科研 Agent 模型配置与对话切换链路（[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/main/agent/harness.ts](<../src/main/agent/harness.ts>)、[AgentSettingsDialog.tsx](<../src/renderer/features/agent/AgentSettingsDialog.tsx>)、[ResearchAgentScene.tsx](<../src/renderer/features/agent/ResearchAgentScene.tsx>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)）：
+  - `AgentSettings` 新增 `availableModels: string[]` 持久化存储于 `agent.sqlite`（去重限长、自动保障当前默认模型在线）；
+  - 设置弹窗的「推理模型」区块重构为多选模型列表：支持从 `/models` 勾选多个模型（带筛选、全选、仅留默认、单行「设为默认」）、手动添加自定义模型 ID，以及已启用模型胶囊条点击切换默认或移除；
+  - 科研助手顶栏模型胶囊、首页模型状态徽标、输入框底栏以及阅读器右侧 AI 面板均支持一键弹出模型切换列表，对话过程中免进设置即时热切换模型。
+
+## 2026-11-25 · 科研助手首页动态交互与灵活工作流升级
+
+- 优化专属科研助手首页与对话动效（[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[ResearchAgentScene.tsx](<../src/renderer/features/agent/ResearchAgentScene.tsx>)、[agent-suggestions.ts](<../src/renderer/features/agent/agent-suggestions.ts>)、[agent.css](<../src/renderer/features/agent/agent.css>)）：
+  - **居中聚焦到对话停靠的空间流转**：空首页将悬浮输入框直接置于品牌头下方、技能卡片上方，消除底部大块留白；开始对话后自然切至底部停靠，背景加入柔和漂移的松绿/暖金环境光晕与渐变点阵纸纹（全面兼容深色主题及 `prefers-reduced-motion`）。
+  - **更灵活的输入与快捷操作**：输入框支持自动增高、IME 安全的 `Enter` 发送 / `Shift+Enter` 换行、随本机文献库轮播的动态占位提示、输入 `/` 弹出的键盘可导航技能面板，以及底栏内嵌可搜索的「范围快切弹窗」（全库 / 专题 / 单篇实时同步）。
+  - **光标追光技能卡 + 动态文献库推荐**：4 张技能卡支持鼠标跟随松绿聚光与错峰入场，点击卡片自动武装技能并填入可编辑草稿（输入框呼吸高亮并聚焦），悬停显示「直接运行 ↗」一键直发；新增「基于你的本地文献库推荐」灵感条与「换一批」旋转刷新，按真实专题和在读论文动态生成提示词；历史会话侧栏升级为平滑滑入/滑出抽屉，实时工具步骤新增流光进度与呼吸脉冲。
+
+## 2026-11-25 · 桌面端启动日志与主窗口显示兜底加固
+
+- 针对 `npm start` 在终端静默阻塞且偶发未见主窗口的问题，加固 [src/main/index.ts](<../src/main/index.ts>) 与 [scripts/start.mjs](<../scripts/start.mjs>)：
+  - 主窗口显示由单一 `ready-to-show` 升级为 `revealWindow` 统一唤起（兼容 `ready-to-show`、`did-finish-load`、2.5s 安全超时兜底与 `second-instance`），修复此前 `second-instance` 仅 `focus()` 未调用 `show()` 导致隐藏实例无法唤起的问题，并补充 `did-fail-load` / `render-process-gone` / `loadFile` 错误日志；
+  - `scripts/start.mjs` 新增 `dist/` 产物预检、启动状态提示与 `QIDU_STARTUP_LOG=1` 窗口位置回显，显式传入 `windowsHide: false`，并修复 Windows 下 `Ctrl+C` 向子进程转发终止信号的行为。
+
 ## 2026-11-25 · 原生内置专属科研 Agent Harness（一期落地）
 
 - 借鉴 `pi-mono`（进程内极简 TypeScript 工具原语）、`OpenCode`/`Cline`（流式工具轨迹 + 分级权限审批 + 防死循环熔断）、`Hermes Agent`（渐进披露科研技能）与 `PaperQA2`（按页原文查证与出处溯源），在栖读主进程原生搭建专属科研智能体底座（零外部 Python/Docker 依赖，复用现有 `safeStorage` 加密的 DeepSeek / OpenAI / 硅基流动 / 本机 Ollama 配置与 `net.fetch` 系统代理通道）：

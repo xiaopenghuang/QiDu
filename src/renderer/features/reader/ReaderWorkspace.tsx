@@ -17,12 +17,13 @@ export interface ReaderWorkspaceHandle {
 export interface ReaderWorkspaceProps {
   papers: Paper[]; collections?: Collection[]; annotations: Annotation[]; notes: Note[]; api: QiduAPI;
   onChanged(): Promise<void>; visible: boolean;
-  request?: { paperId: string; nonce: number; page?: number; search?: string };
+  request?: { paperId: string; nonce: number; page?: number; search?: string; agentSessionId?: string };
   epoch: number; onReturn(focus?: FocusHandoff): void; onSearchAcademic?(query: string): void; onOpenSettings?(): void; onBusyChange?(busy: boolean): void; onTabsChange?(count: number): void;
 }
 interface ReaderTab {
   paperId: string; sha256: string; paper: Paper;
   navigation?: { page: number; nonce: number }; search?: string; searchNonce?: number;
+  agentSession?: { sessionId: string; nonce: number };
 }
 
 /** Keep this component mounted: hiding the workspace is a non-destructive return. */
@@ -143,13 +144,15 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
       if (!papersRef.current.some(item => item.id === paper.id && item.sha256 === paper.sha256) || isBusy()) return false;
     }
     const tab: ReaderTab = { paperId: paper.id, sha256: paper.sha256, paper,
-      navigation: target?.page === undefined ? undefined : { page: target.page, nonce: target.nonce }, search: target?.search };
+      navigation: target?.page === undefined ? undefined : { page: target.page, nonce: target.nonce }, search: target?.search,
+      agentSession: target?.agentSessionId ? { sessionId: target.agentSessionId, nonce: target.nonce } : undefined };
     const result = openReaderTab(stateRef.current, tab);
     if (result.limitReached) { setLimitReached(true); setNotice('最多同时打开 ' + MAX_READER_TABS + ' 份文献。请先关闭一个标签。'); return false; }
     // Opening from the drawer must retain existing page, search and draft state.
     const next = { ...result.state, tabs: result.state.tabs.map(item => item.paperId !== paper.id ? item : {
       ...item, navigation: tab.navigation ?? item.navigation, search: target?.search ?? item.search,
       searchNonce: target?.search === undefined ? item.searchNonce : target.nonce,
+      agentSession: tab.agentSession ?? item.agentSession,
     }) };
     commit(next); setLimitReached(false); setNotice(''); return true;
   }
@@ -278,6 +281,10 @@ const ReaderWorkspace = forwardRef<ReaderWorkspaceHandle, ReaderWorkspaceProps>(
             onOpenSettings={onOpenSettings ? () => { void returnToLibrary().then(() => onOpenSettings()); } : undefined}
             active={active} sessionAvailable={Boolean(currentPaper)} retainOnReturn idPrefix={panelId}
             workspaceBlocked={operationBusy} jumpToPage={tab.navigation} initialSearch={tab.search} searchNonce={tab.searchNonce}
+            handoffAgentSession={tab.agentSession}
+            onOpenOtherPaper={(otherPaperId, targetPage, sessionId) => {
+              void openDocument(otherPaperId, { paperId: otherPaperId, page: targetPage, nonce: Date.now(), ...(sessionId ? { agentSessionId: sessionId } : {}) });
+            }}
             sessionRef={handle => { if (handle) handles.current.set(key, handle); else handles.current.delete(key); }}
             onSessionStateChange={next => reportState(key, next)} />
         </div>;

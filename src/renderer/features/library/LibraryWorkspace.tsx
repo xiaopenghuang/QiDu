@@ -43,7 +43,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
   const [reading, setReading] = useState(false);
   const readerWorkspace = useRef<ReaderWorkspaceHandle>(null);
   const readerRequestNonce = useRef(0);
-  const [readerRequest, setReaderRequest] = useState<{ paperId: string; nonce: number; page?: number; search?: string }>();
+  const [readerRequest, setReaderRequest] = useState<{ paperId: string; nonce: number; page?: number; search?: string; agentSessionId?: string }>();
   const [readerEpoch, setReaderEpoch] = useState(0);
   const [readerCount, setReaderCount] = useState(0);
   const [readerBusy, setReaderBusy] = useState(false);
@@ -287,7 +287,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
     if (next === 'trash') setSelected(snapshot.trash[0]?.paper.id ?? null);
     else { const candidates = snapshot.papers.filter(p => next === 'all' || (next === 'starred' ? p.starred : next.startsWith('collection:') ? p.collectionId === next.slice(11) : p.status === next)); setSelected(candidates.some(p => p.id === selected) ? selected : candidates[0]?.id ?? null); }
   };
-  const choose = async (id: string, open = false, trigger?: HTMLElement, target?: { page?: number; search?: string }) => {
+  const choose = async (id: string, open = false, trigger?: HTMLElement, target?: { page?: number; search?: string; agentSessionId?: string }) => {
     const origin = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     if (busyRef.current || readerBusyRef.current || editorBusy || ((id !== selected || open) && !await canDiscard())) return false;
     if (id !== selected || open) resetEditors();
@@ -697,7 +697,9 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
           papers={snapshot.papers}
           collections={snapshot.collections}
           onRefreshLibrary={refresh}
-          onOpenPaperPage={(paperId, page) => { void choose(paperId, true, undefined, { page }); }}
+          onOpenPaperPage={(paperId, page, agentSessionId) => {
+            void choose(paperId, true, undefined, { page, ...(agentSessionId ? { agentSessionId } : {}) });
+          }}
         />
         <div className="library-workspace-view" hidden={scene !== 'library'} inert={scene !== 'library'}>
           <header className="workspace-header" inert={overlayDetails} aria-label="文献库工具栏"><label className="search-box"><Icon name="search" /><input ref={searchInputRef} disabled={locked || reading} type="search" aria-label="检索文献、笔记和批注" placeholder="搜索文献、作者、标签或批注" value={query} onChange={e => setQuery(e.target.value)} />{!query && <kbd className="search-shortcut" aria-hidden="true">Ctrl+K</kbd>}</label><div className="workspace-tools">{readerCount > 0 ? <button type="button" className="reader-resume" disabled={locked} onClick={async event => { const origin = event.currentTarget; if (busyRef.current || readerBusyRef.current || !await canDiscard()) return; readerReturnTarget.current = origin; resetEditors(); setReading(true); }}>继续阅读 · {readerCount}</button> : restorableTabIds.length > 0 && <button type="button" className="reader-restore-tabs" disabled={locked} title="恢复上次关闭前打开的阅读标签" onClick={event => void restoreLastSession(event.currentTarget)}>恢复上次阅读（{restorableTabIds.length}）</button>}{!showDetails && (paper || trashEntry) && <button type="button" className="detail-reopen" disabled={locked} onClick={() => openDetails()}>展开信息 ‹</button>}{!inTrash && <button ref={fullTextTrigger} type="button" aria-expanded={showFullText} aria-controls="library-fulltext" disabled={locked} onClick={() => showFullText ? closeFullText() : setShowFullText(true)}>全文检索</button>}</div></header>

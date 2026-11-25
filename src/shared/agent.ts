@@ -77,6 +77,7 @@ export interface AgentChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  reasoning?: string;
   createdAt: string;
   skillId?: AgentSkillId;
   toolCalls?: AgentToolStep[];
@@ -124,27 +125,72 @@ export interface AgentApprovalDecision {
 
 export type AgentWritePolicy = 'ask' | 'readonly';
 
+export type AgentReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
+
+export const AGENT_REASONING_LEVELS: readonly { id: AgentReasoningEffort; label: string; shortLabel: string; hint: string }[] = [
+  { id: 'auto', label: '默认（由模型决定）', shortLabel: '默认', hint: '不额外限制推理强度' },
+  { id: 'low', label: '低强度 · 快速响应', shortLabel: '低', hint: '适合速览、检索与轻量整理' },
+  { id: 'medium', label: '中强度 · 均衡深度', shortLabel: '中', hint: '适合精读拆解与多篇对比' },
+  { id: 'high', label: '高强度 · 深度推理', shortLabel: '高', hint: '适合审稿挑刺、公式推演与综述' },
+];
+
+export type AgentApiProtocol = 'openai-chat' | 'openai-responses' | 'anthropic-messages';
+
+export interface AgentProtocolMeta {
+  id: AgentApiProtocol;
+  label: string;
+  pathHint: string;
+  description: string;
+}
+
+export const AGENT_API_PROTOCOLS: readonly AgentProtocolMeta[] = [
+  {
+    id: 'openai-chat',
+    label: 'OpenAI Chat',
+    pathHint: '/chat/completions',
+    description: '最通用协议，适用于 DeepSeek、OpenAI 及绝大多数中转站',
+  },
+  {
+    id: 'openai-responses',
+    label: 'OpenAI Responses',
+    pathHint: '/responses',
+    description: '新版 Responses 协议，适用于 GPT-5 / Codex 及支持 /responses 的中转',
+  },
+  {
+    id: 'anthropic-messages',
+    label: 'Anthropic Messages',
+    pathHint: '/messages',
+    description: 'Claude 原生消息协议，适用于 Anthropic 官方及 Claude 中转接口',
+  },
+];
+
 export interface AgentProviderPreset {
   id: string;
   label: string;
   baseUrl: string;
   defaultModel: string;
+  protocol?: AgentApiProtocol;
   local?: boolean;
+  custom?: boolean;
 }
 
 export const AGENT_PROVIDER_PRESETS: readonly AgentProviderPreset[] = [
-  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat' },
-  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini' },
-  { id: 'siliconflow', label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', defaultModel: 'Qwen/Qwen2.5-72B-Instruct' },
-  { id: 'moonshot', label: 'Kimi (Moonshot)', baseUrl: 'https://api.moonshot.cn/v1', defaultModel: 'moonshot-v1-32k' },
-  { id: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', defaultModel: 'glm-4-plus' },
-  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', defaultModel: 'anthropic/claude-3.7-sonnet' },
-  { id: 'ollama', label: '本机 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', defaultModel: 'qwen2.5:7b', local: true },
+  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat', protocol: 'openai-chat' },
+  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', protocol: 'openai-chat' },
+  { id: 'siliconflow', label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', defaultModel: 'Qwen/Qwen2.5-72B-Instruct', protocol: 'openai-chat' },
+  { id: 'moonshot', label: 'Kimi', baseUrl: 'https://api.moonshot.cn/v1', defaultModel: 'moonshot-v1-32k', protocol: 'openai-chat' },
+  { id: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', defaultModel: 'glm-4-plus', protocol: 'openai-chat' },
+  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', defaultModel: 'anthropic/claude-3.7-sonnet', protocol: 'openai-chat' },
+  { id: 'ollama', label: '本机 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', defaultModel: 'qwen2.5:7b', protocol: 'openai-chat', local: true },
+  { id: 'custom', label: '自定义中转', baseUrl: '', defaultModel: '', custom: true },
 ];
 
 export interface AgentSettings {
   baseUrl: string;
+  protocol: AgentApiProtocol;
   model: string;
+  availableModels: string[];
+  reasoningEffort: AgentReasoningEffort;
   configured: boolean;
   apiKeySet: boolean;
   inheritedFromTranslation: boolean;
@@ -157,7 +203,10 @@ export interface AgentSettings {
 
 export interface AgentSettingsPatch {
   baseUrl?: string;
+  protocol?: AgentApiProtocol;
   model?: string;
+  availableModels?: string[];
+  reasoningEffort?: AgentReasoningEffort;
   apiKey?: string;
   clearApiKey?: boolean;
   temperature?: number;
@@ -168,6 +217,7 @@ export interface AgentSettingsPatch {
 
 export interface AgentFetchModelsInput {
   baseUrl?: string;
+  protocol?: AgentApiProtocol;
   apiKey?: string;
   model?: string;
 }
@@ -186,6 +236,7 @@ export interface AgentConnectionTestResult {
 
 export type AgentStreamEvent =
   | { type: 'run_started'; runId: string; sessionId: string; model: string; userMessage: AgentChatMessage }
+  | { type: 'reasoning_delta'; runId: string; sessionId: string; delta: string }
   | { type: 'text_delta'; runId: string; sessionId: string; delta: string }
   | { type: 'tool_start'; runId: string; sessionId: string; step: AgentToolStep }
   | { type: 'tool_approval_required'; runId: string; sessionId: string; approval: AgentPendingApproval }

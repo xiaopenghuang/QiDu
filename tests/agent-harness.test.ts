@@ -280,6 +280,7 @@ test('ResearchAgentService supports dedicated encrypted settings, /models discov
     const updated = await service.updateSettings({
       baseUrl: 'https://api.openai.com/v1',
       model: 'gpt-4o',
+      availableModels: ['gpt-4o', 'deepseek-reasoner', 'glm-5.2', 'gpt-4o'],
       apiKey: 'sk-dedicated-agent-key',
       temperature: 0.1,
       maxToolRounds: 4,
@@ -291,6 +292,13 @@ test('ResearchAgentService supports dedicated encrypted settings, /models discov
     assert.equal(updated.inheritedFromTranslation, false);
     assert.equal(updated.writePolicy, 'readonly');
     assert.equal(updated.maxToolRounds, 4);
+    assert.deepEqual(updated.availableModels, ['gpt-4o', 'deepseek-reasoner', 'glm-5.2']);
+
+    // Quick-switching model preserves the saved model list
+    const switched = await service.updateSettings({ model: 'glm-5.2' });
+    assert.equal(switched.model, 'glm-5.2');
+    assert.deepEqual(switched.availableModels, ['gpt-4o', 'deepseek-reasoner', 'glm-5.2']);
+    await service.updateSettings({ model: 'gpt-4o' });
 
     const models = await service.fetchModels();
     assert.deepEqual(models.map(m => m.id), ['deepseek-reasoner', 'gpt-4o']);
@@ -306,6 +314,153 @@ test('ResearchAgentService supports dedicated encrypted settings, /models discov
     await new Promise(resolve => setTimeout(resolve, 40));
     assert.match(savedPrompt, /主攻页岩气压裂数值模拟/);
     assert.match(savedPrompt, /纯只读模式/);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function rawSseResponse(blocks: string[]): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      for (const block of blocks) {
+        controller.enqueue(encoder.encode(block + '\n\n'));
+      }
+      controller.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+test('ResearchAgentService supports openai-responses and anthropic-messages protocols with streaming tool loops', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-proto-'));
+  const fake = makeFakeLibrary();
+  const seenRequests: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+  let respRound = 0;
+  let claudeRound = 0;
+
+  let onDone: ((event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void) | null = null;
+  const service = new ResearchAgentService(dir, {
+    library: fake.port,
+    getAiCredentials: async () => ({ baseUrl: 'https://relay.example.com/v1', model: 'gpt-5', apiKey: 'sk-relay' }),
+    vault: {
+      available: async () => true,
+      encrypt: async value => Buffer.from('enc:' + value, 'utf8'),
+      decrypt: async bytes => Buffer.from(bytes).toString('utf8').replace(/^enc:/, ''),
+    },
+    emit: event => {
+      if (event.type === 'run_finished') onDone?.(event);
+    },
+    fetchImpl: async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      seenRequests.push({ url, headers, body });
+
+      if (url.endsWith('/responses')) {
+        if (body.max_output_tokens) {
+          return new Response(JSON.stringify({ output_text: 'OK' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        respRound++;
+        if (respRound === 1) {
+          return rawSseResponse([
+            'event: response.output_item.added\ndata: ' + JSON.stringify({
+              type: 'response.output_item.added',
+              output_index: 0,
+              item: { id: 'fc_1', type: 'function_call', call_id: 'call_resp_1', name: 'read_paper_pages', arguments: '' },
+            }),
+            'event: response.function_call_arguments.delta\ndata: ' + JSON.stringify({
+              type: 'response.function_call_arguments.delta',
+              item_id: 'fc_1',
+              delta: '{"paperId":"paper-1","startPage":2}',
+            }),
+            'event: response.output_item.done\ndata: ' + JSON.stringify({
+              type: 'response.output_item.done',
+              output_index: 0,
+              item: { id: 'fc_1', type: 'function_call', call_id: 'call_resp_1', name: 'read_paper_pages', arguments: '{"paperId":"paper-1","startPage":2}' },
+            }),
+          ]);
+        }
+        return rawSseResponse([
+          'event: response.reasoning_summary_text.delta\ndata: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: '先比对第2页实验数据。' }),
+          'event: response.output_text.delta\ndata: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'Responses 协议核查：准确率 94.2% [p.2]。' }),
+        ]);
+      }
+
+      if (url.endsWith('/messages')) {
+        if (body.max_tokens === 16) {
+          return new Response(JSON.stringify({ content: [{ type: 'text', text: 'OK' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        claudeRound++;
+        if (claudeRound === 1) {
+          return rawSseResponse([
+            'event: content_block_start\ndata: ' + JSON.stringify({
+              type: 'content_block_start',
+              index: 0,
+              content_block: { type: 'tool_use', id: 'toolu_1', name: 'read_paper_pages', input: {} },
+            }),
+            'event: content_block_delta\ndata: ' + JSON.stringify({
+              type: 'content_block_delta',
+              index: 0,
+              delta: { type: 'input_json_delta', partial_json: '{"paperId":"paper-1","startPage":2}' },
+            }),
+          ]);
+        }
+        return rawSseResponse([
+          'event: content_block_delta\ndata: ' + JSON.stringify({
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'text_delta', text: 'Anthropic 协议核查：准确率 94.2% [p.2]。' },
+          }),
+        ]);
+      }
+
+      throw new Error('Unexpected URL: ' + url);
+    },
+  });
+
+  try {
+    // 1. OpenAI Responses protocol with high reasoning effort
+    const s1 = await service.updateSettings({
+      baseUrl: 'https://relay.example.com/v1',
+      protocol: 'openai-responses',
+      model: 'gpt-5',
+      reasoningEffort: 'high',
+      apiKey: 'sk-relay',
+    });
+    assert.equal(s1.protocol, 'openai-responses');
+    assert.equal(s1.reasoningEffort, 'high');
+    const conn1 = await service.testConnection();
+    assert.equal(conn1.ok, true);
+
+    let doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({ scope: { kind: 'paper', paperId: 'paper-1' }, message: '查第2页指标' });
+    const r1 = await doneP;
+    assert.match(r1.message.content, /Responses 协议核查.*94\.2%/);
+    assert.match(r1.message.reasoning ?? '', /先比对第2页实验数据/);
+    assert.equal(r1.message.citations?.[0]?.page, 2);
+    const respReq = seenRequests.find(r => r.url.endsWith('/responses') && r.body.stream === true);
+    assert.deepEqual(respReq?.body.reasoning, { effort: 'high', summary: 'auto' });
+
+    // 2. Anthropic Messages protocol
+    const s2 = await service.updateSettings({
+      baseUrl: 'https://relay.example.com/v1',
+      protocol: 'anthropic-messages',
+      model: 'claude-sonnet-4',
+    });
+    assert.equal(s2.protocol, 'anthropic-messages');
+    const conn2 = await service.testConnection();
+    assert.equal(conn2.ok, true);
+
+    doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({ scope: { kind: 'paper', paperId: 'paper-1' }, message: '用 Claude 协议查第2页' });
+    const r2 = await doneP;
+    assert.match(r2.message.content, /Anthropic 协议核查.*94\.2%/);
+    assert.equal(r2.message.citations?.[0]?.page, 2);
+    const claudeReq = seenRequests.find(r => r.url.endsWith('/messages') && r.body.stream === true);
+    assert.equal(claudeReq?.headers['x-api-key'], 'sk-relay');
+    assert.equal(claudeReq?.headers['anthropic-version'], '2023-06-01');
   } finally {
     service.close();
     rmSync(dir, { recursive: true, force: true });

@@ -340,6 +340,18 @@ function resumeRankings() {
     if (paper.metadataStatus?.online !== false && !['queued', 'processing'].includes(paper.metadataStatus?.state ?? '')) research.enqueueRanking(paper.id);
   }
 }
+const startupLogEnabled = process.env.QIDU_STARTUP_LOG === '1';
+function startupLog(message: string) {
+  if (startupLogEnabled) console.log('[qidu] ' + message);
+}
+function revealWindow(reason: string) {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  if (!window.isVisible()) window.show();
+  window.focus();
+  const bounds = window.getBounds();
+  startupLog(`主窗口已显示（${reason}，位置 ${bounds.x},${bounds.y} ${bounds.width}x${bounds.height}）`);
+}
 function createWindow() {
   const iconPath = join(__dirname, '../assets/icons/' + (process.platform === 'win32' ? 'qidu-icon.ico' : 'qidu-icon-256.png'));
   window = new BrowserWindow({
@@ -361,16 +373,37 @@ function createWindow() {
   window.webContents.on('will-navigate', (event, url) => { if (url !== entryUrl) event.preventDefault(); });
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
-  window.once('ready-to-show', () => window?.show());
+  const fallbackShow = setTimeout(() => revealWindow('timeout-fallback'), 2500);
+  fallbackShow.unref();
+  window.once('show', () => clearTimeout(fallbackShow));
+  window.once('ready-to-show', () => revealWindow('ready-to-show'));
+  window.webContents.once('did-finish-load', () => {
+    if (window && !window.isDestroyed() && !window.isVisible()) revealWindow('did-finish-load');
+  });
+  window.webContents.on('did-fail-load', (_event, code, description, validatedUrl) => {
+    console.error('[qidu] 页面加载失败:', code, description, validatedUrl);
+    revealWindow('did-fail-load');
+  });
+  window.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[qidu] 渲染进程异常退出:', details.reason, details.exitCode);
+  });
   embeddedBrowser = new EmbeddedAcademicBrowser(window, join(app.getPath('userData'), 'library'));
-  window.on('closed', () => { embeddedBrowser?.dispose(); embeddedBrowser = null; window = null; });
-  void window.loadFile(entryPath);
+  window.on('closed', () => { clearTimeout(fallbackShow); embeddedBrowser?.dispose(); embeddedBrowser = null; window = null; });
+  void window.loadFile(entryPath).catch(error => {
+    console.error('[qidu] 无法加载界面入口:', error instanceof Error ? error.message : String(error));
+    revealWindow('load-error');
+  });
 }
-if (!app.requestSingleInstanceLock()) app.quit();
-else {
-  app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
+if (!app.requestSingleInstanceLock()) {
+  startupLog('检测到已有栖读实例正在运行，已发送唤起信号并退出当前进程。');
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (window && !window.isDestroyed()) revealWindow('second-instance');
+  });
   app.whenReady().then(() => {
     try {
+      startupLog('应用已就绪，正在初始化本地文献库与服务...');
       library = new LibraryService(join(app.getPath('userData'), 'library'));
       metadataProviders = new MetadataProviderService(join(app.getPath('userData'), 'metadata-provider-cache.sqlite'));
       academicSearch = new AcademicSearchService();
@@ -420,7 +453,12 @@ else {
       });
       registerIPC(); Menu.setApplicationMenu(null); createWindow(); resumeMetadata();
     }
-    catch (error) { dialog.showErrorBox('文献库无法打开', error instanceof Error ? error.message : String(error)); app.quit(); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[qidu] 启动失败:', message);
+      dialog.showErrorBox('文献库无法打开', message);
+      app.quit();
+    }
   });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0 && library) createWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

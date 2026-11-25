@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AgentCitation, AgentScope, AgentSessionSummary, AgentSettings, Collection, Paper, QiduAPI } from '../../../shared/contracts';
+import type { AgentCitation, AgentReasoningEffort, AgentScope, AgentSessionSummary, AgentSettings, Collection, Paper, QiduAPI } from '../../../shared/contracts';
 import { AgentChatView } from './AgentChatView';
 import { AgentSettingsDialog } from './AgentSettingsDialog';
 import './agent.css';
@@ -11,7 +11,7 @@ interface ResearchAgentSceneProps {
   papers: Paper[];
   collections: Collection[];
   onRefreshLibrary(): Promise<void>;
-  onOpenPaperPage(paperId: string, page: number): void;
+  onOpenPaperPage(paperId: string, page: number, sessionId?: string | null): void;
 }
 
 const SESSIONS_OPEN_KEY = 'qidu.agent.sessions-open';
@@ -33,6 +33,8 @@ export function ResearchAgentScene({
   const [sessionsOpen, setSessionsOpen] = useState<boolean>(() => loadSessionsOpen());
   const [showSettings, setShowSettings] = useState(false);
   const [agentSettings, setAgentSettings] = useState<AgentSettings | null>(null);
+  const [sessionResetNonce, setSessionResetNonce] = useState(0);
+  const [refreshNonce, setRefreshNonce] = useState(0);
 
   const toggleSessions = (next?: boolean) => {
     setSessionsOpen(current => {
@@ -60,14 +62,21 @@ export function ResearchAgentScene({
     if (active) {
       void loadSessions();
       void loadSettings();
+      setRefreshNonce(n => n + 1);
     }
   }, [active, loadSessions, loadSettings]);
 
-  const scopeValue = scope.kind === 'library'
-    ? 'library'
-    : scope.kind === 'collection'
-      ? `collection:${scope.collectionId}`
-      : `paper:${scope.paperId}`;
+  const handleSelectModel = useCallback(async (modelId: string) => {
+    const clean = modelId.trim();
+    if (!clean) return;
+    const updated = await api.updateAgentSettings({ model: clean });
+    setAgentSettings(updated);
+  }, [api]);
+
+  const handleSelectReasoning = useCallback(async (effort: AgentReasoningEffort) => {
+    const updated = await api.updateAgentSettings({ reasoningEffort: effort });
+    setAgentSettings(updated);
+  }, [api]);
 
   const scopeLabel = useMemo(() => {
     if (scope.kind === 'collection') {
@@ -76,10 +85,18 @@ export function ResearchAgentScene({
     }
     if (scope.kind === 'paper') {
       const p = papers.find(item => item.id === scope.paperId);
-      return p ? `《${(p.bibliographicTitle || p.title).slice(0, 26)}》` : '单篇论文';
+      const raw = p ? (p.bibliographicTitle || p.title) : '单篇论文';
+      return raw.length > 18 ? `《${raw.slice(0, 18)}…》` : `《${raw}》`;
     }
-    return `全部本地文献（${papers.length} 篇）`;
+    return `全库 (${papers.length})`;
   }, [collections, papers, scope]);
+
+  const availableModels = useMemo(() => {
+    if (!agentSettings) return [];
+    const list = agentSettings.availableModels ?? [];
+    if (list.length > 0) return list;
+    return agentSettings.model ? [agentSettings.model] : [];
+  }, [agentSettings]);
 
   const handleSelectSession = (item: AgentSessionSummary) => {
     setActiveSessionId(item.id);
@@ -88,6 +105,7 @@ export function ResearchAgentScene({
 
   const handleNewSession = () => {
     setActiveSessionId(null);
+    setSessionResetNonce(n => n + 1);
   };
 
   const handleDeleteSession = async (sessionId: string) => {
@@ -99,7 +117,7 @@ export function ResearchAgentScene({
   };
 
   const handleOpenCitation = (cite: AgentCitation) => {
-    onOpenPaperPage(cite.paperId, cite.page);
+    onOpenPaperPage(cite.paperId, cite.page, activeSessionId);
   };
 
   return (
@@ -138,50 +156,20 @@ export function ResearchAgentScene({
             </svg>
             <span>新对话</span>
           </button>
-          <span className="agent-topbar-sep" aria-hidden="true" />
-          <div className="agent-scope-controls">
-            <select
-              aria-label="科研助手文献范围"
-              value={scopeValue}
-              disabled={disabled}
-              onChange={event => {
-                const val = event.target.value;
-                if (val === 'library') setScope({ kind: 'library' });
-                else if (val.startsWith('collection:')) setScope({ kind: 'collection', collectionId: val.slice(11) });
-                else if (val.startsWith('paper:')) setScope({ kind: 'paper', paperId: val.slice(6) });
-              }}
-            >
-              <option value="library">范围：全部本地文献（{papers.length} 篇）</option>
-              {collections.length > 0 && (
-                <optgroup label="按研究专题">
-                  {collections.map(c => (
-                    <option key={c.id} value={'collection:' + c.id}>专题：{c.name}</option>
-                  ))}
-                </optgroup>
-              )}
-              {papers.length > 0 && (
-                <optgroup label="聚焦单篇文献">
-                  {papers.slice(0, 40).map(p => (
-                    <option key={p.id} value={'paper:' + p.id}>{(p.bibliographicTitle || p.title).slice(0, 40)}</option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          </div>
         </div>
 
         <div className="agent-scene-topbar-right">
-          <button
-            type="button"
-            className={'agent-model-pill' + (agentSettings?.configured ? ' is-ready' : ' is-unconfigured')}
-            title="点击配置科研 Agent 模型、接口与参数"
-            onClick={() => setShowSettings(true)}
-          >
-            <span className="agent-model-dot" aria-hidden="true" />
-            <span className="agent-model-pill-text">
-              {agentSettings?.configured ? agentSettings.model : '未配置模型'}
-            </span>
-          </button>
+          {!agentSettings?.configured && (
+            <button
+              type="button"
+              className="agent-model-pill is-unconfigured"
+              title="点击配置科研 Agent 模型与中转接口"
+              onClick={() => setShowSettings(true)}
+            >
+              <span className="agent-model-dot" aria-hidden="true" />
+              <span className="agent-model-pill-text">配置模型</span>
+            </button>
+          )}
           <button
             type="button"
             className="agent-settings-trigger"
@@ -198,15 +186,20 @@ export function ResearchAgentScene({
       </header>
 
       <div className="agent-scene-body">
-        {sessionsOpen && (
-          <aside className="agent-sessions-rail" aria-label="智能体会话历史">
+        <aside
+          className={'agent-sessions-rail' + (sessionsOpen ? ' is-open' : '')}
+          aria-label="智能体会话历史"
+          aria-hidden={!sessionsOpen}
+          inert={!sessionsOpen}
+        >
+          <div className="agent-sessions-rail-inner">
             <div className="agent-sessions-head">
-              <span>历史研究会话</span>
+              <span>历史会话</span>
               <button type="button" className="agent-rail-close" aria-label="收起历史会话" onClick={() => toggleSessions(false)}>‹</button>
             </div>
             <div className="agent-sessions-list">
               {sessions.length === 0 ? (
-                <p className="agent-sessions-empty">暂无历史会话，直接发起提问后会自动保存于本地。</p>
+                <p className="agent-sessions-empty">暂无历史会话，提问后会自动保存在本地。</p>
               ) : sessions.map(item => (
                 <div key={item.id} className={'agent-session-item' + (activeSessionId === item.id ? ' is-active' : '')}>
                   <button
@@ -230,17 +223,25 @@ export function ResearchAgentScene({
                 </div>
               ))}
             </div>
-          </aside>
-        )}
+          </div>
+        </aside>
 
         <AgentChatView
           api={api}
           scope={scope}
           sessionId={activeSessionId}
+          resetNonce={sessionResetNonce}
+          refreshNonce={refreshNonce}
           disabled={disabled}
           scopeLabel={scopeLabel}
-          libraryStats={{ papers: papers.length, collections: collections.length }}
+          papers={papers}
+          collections={collections}
           currentModel={agentSettings?.configured ? agentSettings.model : undefined}
+          availableModels={availableModels}
+          reasoningEffort={agentSettings?.reasoningEffort ?? 'auto'}
+          onSelectModel={handleSelectModel}
+          onSelectReasoning={handleSelectReasoning}
+          onScopeChange={setScope}
           onSessionResolved={id => {
             setActiveSessionId(id);
             void loadSessions();

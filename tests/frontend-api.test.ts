@@ -47,10 +47,10 @@ const agentSendReq: import('../src/shared/contracts').AgentSendRequest = { scope
 const agentSendRes = { runId: 'run-1', sessionId: 'session-1' };
 const agentDecision: import('../src/shared/contracts').AgentApprovalDecision = { runId: 'run-1', approvalId: 'app-1', approved: true };
 const agentSettingsObj: import('../src/shared/contracts').AgentSettings = {
-  baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', configured: true, apiKeySet: true,
+  baseUrl: 'https://api.deepseek.com/v1', protocol: 'openai-chat', model: 'deepseek-chat', availableModels: ['deepseek-chat', 'deepseek-reasoner'], reasoningEffort: 'auto', configured: true, apiKeySet: true,
   inheritedFromTranslation: false, temperature: 0.2, maxToolRounds: 8, writePolicy: 'ask', researchProfile: '', secureStorageAvailable: true,
 };
-const agentSettingsPatch: import('../src/shared/contracts').AgentSettingsPatch = { model: 'deepseek-reasoner', temperature: 0.1 };
+const agentSettingsPatch: import('../src/shared/contracts').AgentSettingsPatch = { protocol: 'openai-responses', model: 'deepseek-reasoner', availableModels: ['deepseek-chat', 'deepseek-reasoner'], reasoningEffort: 'high', temperature: 0.1 };
 const agentFetchInput: import('../src/shared/contracts').AgentFetchModelsInput = { baseUrl: 'https://api.deepseek.com/v1' };
 const agentModels: import('../src/shared/contracts').AgentModelOption[] = [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }];
 const agentTestRes: import('../src/shared/contracts').AgentConnectionTestResult = { ok: true, model: 'deepseek-chat', durationMs: 180, message: 'ok' };

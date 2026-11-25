@@ -5,11 +5,13 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   AGENT_SKILLS,
   extractAgentCitations,
+  type AgentApiProtocol,
   type AgentApprovalDecision,
   type AgentChatMessage,
   type AgentConnectionTestResult,
   type AgentFetchModelsInput,
   type AgentModelOption,
+  type AgentReasoningEffort,
   type AgentScope,
   type AgentSendRequest,
   type AgentSessionDetail,
@@ -25,6 +27,17 @@ import type { TranslationVault } from '../translation';
 import { validateAiBaseUrl, type ProviderCredentials } from '../translation-providers';
 import { AGENT_TOOL_DEFINITIONS, prepareAgentToolCall, type AgentLibraryPort } from './tools';
 import type { extractPdfPagesRange } from './pdf-pages';
+import {
+  buildConnectionTestRequest,
+  buildStreamingRequest,
+  normalizeAgentProtocol,
+  normalizeReasoningEffort,
+  readProtocolResponse,
+  resolveModelsEndpoint,
+  type LlmMessage,
+  type LlmToolCall,
+  type LlmToolDefinition,
+} from './protocols';
 
 const LOCAL_HTTP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const WRITE_TOOL_NAMES = new Set(['save_paper_note', 'save_topic_note', 'update_paper_organization']);
@@ -36,13 +49,6 @@ const MAX_REJECTIONS_PER_RUN = 2;
 const REQUEST_TIMEOUT_MS = 60000;
 const MODELS_TIMEOUT_MS = 15000;
 const HISTORY_WINDOW = 16;
-
-interface LlmMessage {
-  role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
-  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
-  tool_call_id?: string;
-}
 
 interface ActiveRun {
   controller: AbortController;
@@ -82,6 +88,29 @@ function safeJsonParse(raw: string): unknown {
   } catch {
     return {};
   }
+}
+
+function sanitizeModelList(raw: unknown, activeModel: string): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const push = (value: unknown) => {
+    if (typeof value !== 'string') return;
+    const clean = value.trim().slice(0, 160);
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    result.push(clean);
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      push(item);
+      if (result.length >= 60) break;
+    }
+  }
+  const active = activeModel.trim().slice(0, 160);
+  if (active && !seen.has(active)) {
+    result.unshift(active);
+  }
+  return result.slice(0, 60);
 }
 
 export class ResearchAgentService {
@@ -153,7 +182,9 @@ export class ResearchAgentService {
 
   private async resolveRuntimeConfig(): Promise<{
     baseUrl: string;
+    protocol: AgentApiProtocol;
     model: string;
+    reasoningEffort: AgentReasoningEffort;
     apiKey: string;
     inheritedFromTranslation: boolean;
     temperature: number;
@@ -168,12 +199,14 @@ export class ResearchAgentService {
     const policyRaw = this.readSetting('writePolicy');
     const writePolicy: AgentWritePolicy = policyRaw === 'readonly' ? 'readonly' : 'ask';
     const researchProfile = this.readSetting('researchProfile') ?? '';
+    const protocol = normalizeAgentProtocol(this.readSetting('protocol'));
+    const reasoningEffort = normalizeReasoningEffort(this.readSetting('reasoningEffort'));
 
     if (this.hasDedicatedAgentConfig()) {
       const baseUrl = validateAiBaseUrl(this.readSetting('baseUrl') || DEFAULT_BASE_URL);
       const model = this.readSetting('model') || DEFAULT_MODEL;
       const apiKey = await this.readSecretKey();
-      return { baseUrl, model, apiKey, inheritedFromTranslation: false, temperature, maxToolRounds, writePolicy, researchProfile };
+      return { baseUrl, protocol, model, reasoningEffort, apiKey, inheritedFromTranslation: false, temperature, maxToolRounds, writePolicy, researchProfile };
     }
 
     const fallback = await this.deps.getAiCredentials();
@@ -182,16 +215,27 @@ export class ResearchAgentService {
     const apiKey = fallback.apiKey?.trim() ?? '';
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     const inherited = Boolean(apiKey || (fallback.baseUrl && isLocal));
-    return { baseUrl, model, apiKey, inheritedFromTranslation: inherited, temperature, maxToolRounds, writePolicy, researchProfile };
+    return { baseUrl, protocol, model, reasoningEffort, apiKey, inheritedFromTranslation: inherited, temperature, maxToolRounds, writePolicy, researchProfile };
+  }
+
+  private readAvailableModels(activeModel: string): string[] {
+    const raw = this.readSetting('availableModels');
+    const parsed = raw ? safeJsonParse(raw) : null;
+    const list = sanitizeModelList(parsed, activeModel);
+    return list;
   }
 
   async getSettings(): Promise<AgentSettings> {
     const resolved = await this.resolveRuntimeConfig();
     const secureStorageAvailable = this.deps.vault ? await this.deps.vault.available().catch(() => false) : false;
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(resolved.baseUrl).hostname.toLowerCase());
+    const availableModels = this.readAvailableModels(resolved.model);
     return {
       baseUrl: resolved.baseUrl,
+      protocol: resolved.protocol,
       model: resolved.model,
+      availableModels,
+      reasoningEffort: resolved.reasoningEffort,
       configured: Boolean(resolved.apiKey || isLocal),
       apiKeySet: Boolean(resolved.apiKey),
       inheritedFromTranslation: resolved.inheritedFromTranslation,
@@ -212,11 +256,38 @@ export class ResearchAgentService {
       this.writeSetting('baseUrl', normalized);
       this.writeSetting('dedicated', '1');
     }
+    if (rawPatch.protocol !== undefined) {
+      if (rawPatch.protocol !== 'openai-chat' && rawPatch.protocol !== 'openai-responses' && rawPatch.protocol !== 'anthropic-messages') {
+        throw new Error('不支持的 API 协议类型');
+      }
+      this.writeSetting('protocol', rawPatch.protocol);
+      this.writeSetting('dedicated', '1');
+    }
+    if (rawPatch.reasoningEffort !== undefined) {
+      if (rawPatch.reasoningEffort !== 'auto' && rawPatch.reasoningEffort !== 'low' && rawPatch.reasoningEffort !== 'medium' && rawPatch.reasoningEffort !== 'high') {
+        throw new Error('不支持的思考强度等级');
+      }
+      this.writeSetting('reasoningEffort', rawPatch.reasoningEffort);
+    }
+    let nextActiveModel: string | null = null;
     if (typeof rawPatch.model === 'string') {
       const model = rawPatch.model.trim().slice(0, 160);
       if (!model) throw new Error('模型名称不能为空');
+      nextActiveModel = model;
       this.writeSetting('model', model);
       this.writeSetting('dedicated', '1');
+    }
+    if (Array.isArray(rawPatch.availableModels)) {
+      const currentActive = nextActiveModel ?? this.readSetting('model') ?? DEFAULT_MODEL;
+      const cleaned = sanitizeModelList(rawPatch.availableModels, currentActive);
+      this.writeSetting('availableModels', JSON.stringify(cleaned));
+      this.writeSetting('dedicated', '1');
+    } else if (nextActiveModel) {
+      const existingRaw = this.readSetting('availableModels');
+      if (existingRaw) {
+        const merged = sanitizeModelList(safeJsonParse(existingRaw), nextActiveModel);
+        this.writeSetting('availableModels', JSON.stringify(merged));
+      }
     }
     if (rawPatch.clearApiKey === true) {
       this.db.prepare('DELETE FROM agent_secrets WHERE key = ?').run('apiKey');
@@ -252,15 +323,24 @@ export class ResearchAgentService {
   async fetchModels(input?: AgentFetchModelsInput): Promise<AgentModelOption[]> {
     const resolved = await this.resolveRuntimeConfig();
     const baseUrl = input?.baseUrl?.trim() ? validateAiBaseUrl(input.baseUrl) : resolved.baseUrl;
+    const protocol = input?.protocol ? normalizeAgentProtocol(input.protocol) : resolved.protocol;
     const apiKey = input?.apiKey?.trim() || resolved.apiKey;
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     if (!apiKey && !isLocal) {
       throw new Error('请先填写 API Key（或切换至本机 Ollama）后再获取模型列表');
     }
 
-    const endpoint = baseUrl.replace(/\/chat\/completions\/?$/i, '').replace(/\/+$/, '') + '/models';
+    const endpoint = resolveModelsEndpoint(baseUrl);
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (apiKey) headers['Authorization'] = 'Bearer ' + apiKey;
+    if (protocol === 'anthropic-messages') {
+      headers['anthropic-version'] = '2023-06-01';
+      if (apiKey) {
+        headers['x-api-key'] = apiKey;
+        headers['Authorization'] = 'Bearer ' + apiKey;
+      }
+    } else if (apiKey) {
+      headers['Authorization'] = 'Bearer ' + apiKey;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MODELS_TIMEOUT_MS);
@@ -312,30 +392,24 @@ export class ResearchAgentService {
   async testConnection(input?: AgentFetchModelsInput): Promise<AgentConnectionTestResult> {
     const resolved = await this.resolveRuntimeConfig();
     const baseUrl = input?.baseUrl?.trim() ? validateAiBaseUrl(input.baseUrl) : resolved.baseUrl;
+    const protocol = input?.protocol ? normalizeAgentProtocol(input.protocol) : resolved.protocol;
     const model = input?.model?.trim() || resolved.model;
     const apiKey = input?.apiKey?.trim() || resolved.apiKey;
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     if (!apiKey && !isLocal) {
       throw new Error('请先填写 API Key 再测试连接');
     }
-    const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : baseUrl + '/chat/completions';
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers['Authorization'] = 'Bearer ' + apiKey;
+    const req = buildConnectionTestRequest(baseUrl, protocol, model, apiKey);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MODELS_TIMEOUT_MS);
     const fetchFn = this.deps.fetchImpl ?? fetch;
     const started = Date.now();
     try {
-      const response = await fetchFn(endpoint, {
+      const response = await fetchFn(req.endpoint, {
         method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model,
-          max_tokens: 12,
-          temperature: 0,
-          messages: [{ role: 'user', content: 'Reply OK.' }],
-        }),
+        headers: req.headers,
+        body: req.body,
         signal: controller.signal,
       });
       const durationMs = Date.now() - started;
@@ -446,10 +520,10 @@ export class ResearchAgentService {
     const skillId = validateSkillId(rawRequest.skillId);
 
     const runtime = await this.resolveRuntimeConfig();
-    const { baseUrl, model, apiKey, temperature, maxToolRounds, writePolicy, researchProfile } = runtime;
+    const { baseUrl, protocol, model, reasoningEffort, apiKey, temperature, maxToolRounds, writePolicy, researchProfile } = runtime;
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     if (!apiKey && !isLocal) {
-      throw new Error('尚未配置科研 Agent 模型密钥，请点击右上角「Agent 设置」配置 DeepSeek / OpenAI / 硅基流动或本机 Ollama');
+      throw new Error('尚未配置科研 Agent 模型密钥，请点击右上角「Agent 设置」配置接口与密钥');
     }
 
     const now = new Date().toISOString();
@@ -484,7 +558,7 @@ export class ResearchAgentService {
     this.deps.emit({ type: 'run_started', runId, sessionId, model, userMessage });
 
     // Execute loop asynchronously so invoke returns { runId, sessionId } immediately while events stream.
-    void this.executeLoop(runId, sessionId, scope, skillId, { baseUrl, model, apiKey, temperature, maxToolRounds, writePolicy, researchProfile }, runState);
+    void this.executeLoop(runId, sessionId, scope, skillId, { baseUrl, protocol, model, reasoningEffort, apiKey, temperature, maxToolRounds, writePolicy, researchProfile }, runState);
     return { runId, sessionId };
   }
 
@@ -542,7 +616,9 @@ export class ResearchAgentService {
     skillId: AgentSkillId | undefined,
     cfg: {
       baseUrl: string;
+      protocol: AgentApiProtocol;
       model: string;
+      reasoningEffort: AgentReasoningEffort;
       apiKey: string;
       temperature: number;
       maxToolRounds: number;
@@ -551,9 +627,10 @@ export class ResearchAgentService {
     },
     runState: ActiveRun,
   ): Promise<void> {
-    const { baseUrl, model, apiKey, temperature, maxToolRounds, writePolicy, researchProfile } = cfg;
+    const { baseUrl, protocol, model, reasoningEffort, apiKey, temperature, maxToolRounds, writePolicy, researchProfile } = cfg;
     const toolSteps: AgentToolStep[] = [];
     let accumulatedText = '';
+    let accumulatedReasoning = '';
     let mutatedLibrary = false;
     let rejectionCount = 0;
 
@@ -562,23 +639,26 @@ export class ResearchAgentService {
       const historyMessages = (session?.messages ?? []).slice(-HISTORY_WINDOW);
       const llmMessages: LlmMessage[] = [
         { role: 'system', content: this.buildSystemPrompt(scope, skillId, researchProfile, writePolicy) },
-        ...historyMessages.map<LlmMessage>(m => ({
-          role: m.role,
-          content: m.content.slice(0, 12000),
-        })),
+        ...historyMessages.map<LlmMessage>(m => (
+          m.role === 'user'
+            ? { role: 'user', content: m.content.slice(0, 12000) }
+            : { role: 'assistant', content: m.content.slice(0, 12000) }
+        )),
       ];
 
-      const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : baseUrl + '/chat/completions';
-      const activeTools = writePolicy === 'readonly'
+      const activeTools = (writePolicy === 'readonly'
         ? AGENT_TOOL_DEFINITIONS.filter(t => !WRITE_TOOL_NAMES.has(t.function.name))
-        : AGENT_TOOL_DEFINITIONS;
+        : AGENT_TOOL_DEFINITIONS) as unknown as readonly LlmToolDefinition[];
 
       for (let round = 0; round < maxToolRounds; round++) {
         if (runState.aborted) break;
 
-        const turn = await this.callModelStreaming(endpoint, model, apiKey, temperature, llmMessages, runState, delta => {
+        const turn = await this.callModelStreaming(baseUrl, protocol, model, reasoningEffort, apiKey, temperature, llmMessages, runState, delta => {
           accumulatedText += delta;
           this.deps.emit({ type: 'text_delta', runId, sessionId, delta });
+        }, rDelta => {
+          accumulatedReasoning += rDelta;
+          this.deps.emit({ type: 'reasoning_delta', runId, sessionId, delta: rDelta });
         }, activeTools);
 
         if (runState.aborted) break;
@@ -699,9 +779,12 @@ export class ResearchAgentService {
             role: 'user',
             content: '已达到本轮最大工具调用步数上限，请直接基于目前收集到的原文证据给出最终回答，不要再调用工具。',
           });
-          await this.callModelStreaming(endpoint, model, apiKey, temperature, llmMessages, runState, delta => {
+          await this.callModelStreaming(baseUrl, protocol, model, reasoningEffort, apiKey, temperature, llmMessages, runState, delta => {
             accumulatedText += delta;
             this.deps.emit({ type: 'text_delta', runId, sessionId, delta });
+          }, rDelta => {
+            accumulatedReasoning += rDelta;
+            this.deps.emit({ type: 'reasoning_delta', runId, sessionId, delta: rDelta });
           }, null);
         }
       }
@@ -712,6 +795,7 @@ export class ResearchAgentService {
       }
 
       const finalText = accumulatedText.trim() || '（智能体已完成工具步骤，未输出额外文字）';
+      const finalReasoning = accumulatedReasoning.trim();
       const snap = this.deps.library.snapshot();
       const papersById = new Map(
         snap.papers.map(p => [p.id, { id: p.id, title: p.bibliographicTitle?.trim() || p.title, pageCount: p.pageCount }]),
@@ -722,6 +806,7 @@ export class ResearchAgentService {
         id: randomUUID(),
         role: 'assistant',
         content: finalText,
+        ...(finalReasoning ? { reasoning: finalReasoning } : {}),
         createdAt: new Date().toISOString(),
         model,
         ...(toolSteps.length ? { toolCalls: toolSteps } : {}),
@@ -742,18 +827,20 @@ export class ResearchAgentService {
   }
 
   private async callModelStreaming(
-    endpoint: string,
+    baseUrl: string,
+    protocol: AgentApiProtocol,
     model: string,
+    reasoningEffort: AgentReasoningEffort,
     apiKey: string,
     temperature: number,
     messages: LlmMessage[],
     runState: ActiveRun,
     onDelta: (delta: string) => void,
-    tools: readonly unknown[] | null = AGENT_TOOL_DEFINITIONS,
-  ): Promise<{ text: string; toolCalls: Array<{ id: string; name: string; arguments: string }> }> {
+    onReasoningDelta: (delta: string) => void,
+    tools: readonly LlmToolDefinition[] | null = AGENT_TOOL_DEFINITIONS as unknown as readonly LlmToolDefinition[],
+  ): Promise<{ text: string; reasoning: string; toolCalls: LlmToolCall[] }> {
     const fetchFn = this.deps.fetchImpl ?? fetch;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers['Authorization'] = 'Bearer ' + apiKey;
+    const req = buildStreamingRequest(baseUrl, protocol, model, apiKey, temperature, messages, tools, reasoningEffort);
 
     const perCallController = new AbortController();
     const onParentAbort = () => perCallController.abort();
@@ -761,16 +848,10 @@ export class ResearchAgentService {
     const timer = setTimeout(() => perCallController.abort(), REQUEST_TIMEOUT_MS);
 
     try {
-      const response = await fetchFn(endpoint, {
+      const response = await fetchFn(req.endpoint, {
         method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model,
-          temperature,
-          stream: true,
-          messages,
-          ...(tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
-        }),
+        headers: req.headers,
+        body: req.body,
         signal: perCallController.signal,
       });
 
@@ -784,86 +865,7 @@ export class ResearchAgentService {
         throw new Error(`AI 模型请求失败（HTTP ${response.status}）`);
       }
 
-      const contentType = response.headers.get('content-type') ?? '';
-      // Fallback: non-streaming JSON response (some proxies or unit tests return plain JSON)
-      if (contentType.includes('application/json') || !response.body) {
-        const raw = await response.text();
-        const parsed = safeJsonParse(raw) as {
-          choices?: Array<{
-            message?: {
-              content?: string | null;
-              tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
-            };
-          }>;
-        };
-        const msg = parsed.choices?.[0]?.message;
-        const text = typeof msg?.content === 'string' ? msg.content : '';
-        if (text) onDelta(text);
-        const toolCalls = (msg?.tool_calls ?? [])
-          .filter(tc => tc.function?.name)
-          .map((tc, idx) => ({
-            id: tc.id || `call_${idx}_${randomUUID().slice(0, 8)}`,
-            name: tc.function!.name!,
-            arguments: tc.function?.arguments ?? '{}',
-          }));
-        return { text, toolCalls };
-      }
-
-      // SSE streaming parser
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let text = '';
-      const toolMap = new Map<number, { id: string; name: string; arguments: string }>();
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? '';
-
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-          const chunk = safeJsonParse(payload) as {
-            choices?: Array<{
-              delta?: {
-                content?: string | null;
-                tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
-              };
-            }>;
-          };
-          const delta = chunk.choices?.[0]?.delta;
-          if (!delta) continue;
-          if (typeof delta.content === 'string' && delta.content.length > 0) {
-            text += delta.content;
-            onDelta(delta.content);
-          }
-          if (Array.isArray(delta.tool_calls)) {
-            for (const tc of delta.tool_calls) {
-              const index = typeof tc.index === 'number' ? tc.index : 0;
-              const entry = toolMap.get(index) ?? {
-                id: tc.id || `call_${index}_${randomUUID().slice(0, 8)}`,
-                name: '',
-                arguments: '',
-              };
-              if (tc.id) entry.id = tc.id;
-              if (tc.function?.name) entry.name += tc.function.name;
-              if (tc.function?.arguments) entry.arguments += tc.function.arguments;
-              toolMap.set(index, entry);
-            }
-          }
-        }
-      }
-
-      const toolCalls = [...toolMap.entries()]
-        .sort((a, b) => a[0] - b[0])
-        .map(([, v]) => v)
-        .filter(v => v.name.length > 0);
-      return { text, toolCalls };
+      return await readProtocolResponse(response, protocol, onDelta, onReasoningDelta);
     } catch (cause) {
       if (perCallController.signal.aborted && !runState.aborted) {
         throw new Error(`AI 模型响应超时（>${Math.round(REQUEST_TIMEOUT_MS / 1000)}s），请重试或更换更快的模型`);

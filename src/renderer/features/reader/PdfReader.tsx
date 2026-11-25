@@ -75,12 +75,14 @@ export interface RetainedPdfReaderProps extends PdfReaderProps {
   sessionAvailable?: boolean;
   workspaceBlocked?: boolean;
   searchNonce?: number;
+  handoffAgentSession?: { sessionId: string; nonce: number };
   retainOnReturn?: boolean;
   idPrefix?: string;
   sessionRef?: Ref<ReaderSessionHandle>;
   onSessionStateChange?(state: ReaderSessionState): void;
   onSearchAcademic?(query: string): void;
   onOpenSettings?(): void;
+  onOpenOtherPaper?(paperId: string, page: number, sessionId: string | null): void;
 }
 
 /** A keyed session ensures every async completion remains bound to the original paper/hash. */
@@ -88,7 +90,7 @@ export default function PdfReader(props: RetainedPdfReaderProps) {
   return <ReaderSession key={props.paper.id + ':' + props.paper.sha256} {...props} />;
 }
 
-function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onSearchAcademic, onOpenSettings, jumpToPage, initialSearch, active = true, sessionAvailable = true, workspaceBlocked = false, searchNonce, retainOnReturn = false, idPrefix, sessionRef, onSessionStateChange }: RetainedPdfReaderProps) {
+function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onSearchAcademic, onOpenSettings, onOpenOtherPaper, jumpToPage, initialSearch, active = true, sessionAvailable = true, workspaceBlocked = false, searchNonce, handoffAgentSession, retainOnReturn = false, idPrefix, sessionRef, onSessionStateChange }: RetainedPdfReaderProps) {
   const confirmAction = useConfirm();
   const activeRef = useRef(active); activeRef.current = active;
   const availableRef = useRef(sessionAvailable); availableRef.current = sessionAvailable && !workspaceBlocked;
@@ -297,6 +299,12 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     if (initialSearch?.trim()) setShowSearch(true);
     if (searchNonce !== undefined && initialSearch !== undefined) search.setQuery(initialSearch);
   }, [initialSearch, searchNonce]);
+  const lastHandoffNonce = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!handoffAgentSession || handoffAgentSession.nonce === lastHandoffNonce.current) return;
+    lastHandoffNonce.current = handoffAgentSession.nonce;
+    setRightPanel('ai');
+  }, [handoffAgentSession]);
   useEffect(() => {
     if (activeRef.current && showSearch && pdf) { searchInputRef.current?.focus(); searchInputRef.current?.select(); }
   }, [showSearch, pdf]);
@@ -1427,8 +1435,10 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
               api={api}
               paper={paper}
               busy={mutationBusy}
+              handoffSession={handoffAgentSession}
               onRunAssistant={runPaperAiAssistant}
               onJumpToPage={targetPage => void goToPage(targetPage)}
+              onOpenOtherPaper={onOpenOtherPaper}
               onCopyText={value => { copyTextToClipboard(value); showToast('已复制 AI 内容'); }}
               onSaveToNote={saveAiContentToNote}
               onLibraryMutated={() => { void changedRef.current(); }}

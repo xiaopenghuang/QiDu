@@ -8,7 +8,7 @@ import type { AiAssistantRequest, AiAssistantResult } from './ai-assistant';
 import type { AgentApprovalDecision, AgentConnectionTestResult, AgentFetchModelsInput, AgentModelOption, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentStreamEvent } from './agent';
 export type { TranslationAiMode, TranslationProviderConfigInput, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationSettingsPatch, TranslationTargetLang } from './translation';
 export type { AiAssistantKind, AiAssistantPageInput, AiAssistantRequest, AiAssistantResult } from './ai-assistant';
-export type { AgentApprovalDecision, AgentChatMessage, AgentCitation, AgentConnectionTestResult, AgentFetchModelsInput, AgentModelOption, AgentPendingApproval, AgentProviderPreset, AgentScope, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentSkillId, AgentSkillMeta, AgentStreamEvent, AgentToolPermission, AgentToolStatus, AgentToolStep, AgentWritePolicy } from './agent';
+export type { AgentApiProtocol, AgentApprovalDecision, AgentChatMessage, AgentCitation, AgentConnectionTestResult, AgentFetchModelsInput, AgentModelOption, AgentPendingApproval, AgentProtocolMeta, AgentProviderPreset, AgentReasoningEffort, AgentScope, AgentSendRequest, AgentSessionDetail, AgentSessionSummary, AgentSettings, AgentSettingsPatch, AgentSkillId, AgentSkillMeta, AgentStreamEvent, AgentToolPermission, AgentToolStatus, AgentToolStep, AgentWritePolicy } from './agent';
 
 /** Renderer-facing data contract. Never expose disk paths or arbitrary IPC. */
 export type ReadingStatus = 'unread' | 'reading' | 'read';

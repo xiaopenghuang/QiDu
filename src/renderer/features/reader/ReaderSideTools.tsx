@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AiAssistantKind, AiAssistantResult, Paper, QiduAPI, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
+import type { AgentSessionSummary, AgentSettings, AiAssistantKind, AiAssistantResult, Paper, QiduAPI, TranslationAiMode, TranslationProviderId, TranslationRequest, TranslationResult, TranslationSettings, TranslationTargetLang } from '../../../shared/contracts';
 import { TRANSLATION_PROVIDERS } from '../../../shared/translation';
 import { AgentChatView } from '../agent/AgentChatView';
 import { AgentSettingsDialog } from '../agent/AgentSettingsDialog';
@@ -183,8 +183,10 @@ interface ReaderAiPanelProps {
   api: QiduAPI;
   paper: Paper;
   busy: boolean;
+  handoffSession?: { sessionId: string; nonce: number };
   onRunAssistant(kind: AiAssistantKind, question?: string, forceRefresh?: boolean): Promise<AiAssistantResult>;
   onJumpToPage(page: number): void;
+  onOpenOtherPaper?(paperId: string, page: number, sessionId: string | null): void;
   onCopyText(text: string): void;
   onSaveToNote(heading: string, content: string): void;
   onLibraryMutated?(): void;
@@ -197,17 +199,56 @@ const QUICK_QUESTIONS = [
   '论文提到了哪些局限性或未来研究方向？',
 ];
 
-export function ReaderAiPanel({ api, paper, busy, onRunAssistant, onJumpToPage, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
+export function ReaderAiPanel({ api, paper, busy, handoffSession, onRunAssistant, onJumpToPage, onOpenOtherPaper, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
   const [mode, setMode] = useState<'agent' | 'quick'>('agent');
-  const [agentSessionId, setAgentSessionId] = useState<string | null>(null);
+  const [agentSessionId, setAgentSessionId] = useState<string | null>(() => handoffSession?.sessionId ?? null);
+  const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
   const [showAgentSettings, setShowAgentSettings] = useState(false);
+  const [agentSettings, setAgentSettings] = useState<AgentSettings | null>(null);
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState<AiAssistantKind | null>(null);
   const [overview, setOverview] = useState<AiAssistantResult | null>(null);
   const [qaHistory, setQaHistory] = useState<Array<{ question: string; result: AiAssistantResult }>>([]);
   const [error, setError] = useState('');
+  const appliedHandoffNonce = useRef<number | undefined>(handoffSession?.nonce);
 
-  useEffect(() => { setAgentSessionId(null); }, [paper.id]);
+  const loadAgentSessions = useCallback(async () => {
+    try {
+      const list = await api.agentListSessions();
+      setAgentSessions(list);
+      return list;
+    } catch {
+      return [] as AgentSessionSummary[];
+    }
+  }, [api]);
+
+  // Apply explicit citation-jump handoff immediately (keeps exact ongoing Agent conversation!)
+  useEffect(() => {
+    if (!handoffSession || handoffSession.nonce === appliedHandoffNonce.current) return;
+    appliedHandoffNonce.current = handoffSession.nonce;
+    setMode('agent');
+    setAgentSessionId(handoffSession.sessionId);
+    void loadAgentSessions();
+  }, [handoffSession, loadAgentSessions]);
+
+  // Load settings & auto-resume latest paper-scoped session if no handoff was provided
+  useEffect(() => {
+    let cancelled = false;
+    void api.agentSettings().then(data => { if (!cancelled) setAgentSettings(data); }).catch(() => undefined);
+    void loadAgentSessions().then(list => {
+      if (cancelled) return;
+      if (handoffSession?.sessionId) {
+        setAgentSessionId(handoffSession.sessionId);
+        return;
+      }
+      const paperSession = list.find(item => item.scope.kind === 'paper' && item.scope.paperId === paper.id);
+      setAgentSessionId(current => {
+        if (current && list.some(item => item.id === current)) return current;
+        return paperSession?.id ?? null;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [api, handoffSession?.sessionId, loadAgentSessions, paper.id]);
 
   const runOverview = async (forceRefresh = false) => {
     if (loading) return;
@@ -248,22 +289,63 @@ export function ReaderAiPanel({ api, paper, busy, onRunAssistant, onJumpToPage, 
       </div>
 
       {mode === 'agent' ? (
-        <AgentChatView
-          api={api}
-          scope={{ kind: 'paper', paperId: paper.id }}
-          sessionId={agentSessionId}
-          compact
-          disabled={busy}
-          scopeLabel={(paper.bibliographicTitle || paper.title).slice(0, 22)}
-          onSessionResolved={setAgentSessionId}
-          onLibraryMutated={onLibraryMutated}
-          onOpenCitation={cite => {
-            if (cite.paperId === paper.id) onJumpToPage(cite.page);
-          }}
-          onCopyText={onCopyText}
-          onSaveToNote={onSaveToNote}
-          onOpenSettings={() => setShowAgentSettings(true)}
-        />
+        <>
+          <div className="reader-ai-session-bar">
+            <select
+              aria-label="切换科研 Agent 对话"
+              value={agentSessionId ?? ''}
+              disabled={busy}
+              onChange={event => setAgentSessionId(event.target.value || null)}
+            >
+              <option value="">新对话 · 当前论文</option>
+              {agentSessions.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.title.slice(0, 26)}{item.title.length > 26 ? '…' : ''} ({item.messageCount})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="reader-ai-new-session-btn"
+              title="开启新的单篇论文对话"
+              disabled={busy}
+              onClick={() => setAgentSessionId(null)}
+            >
+              + 新对话
+            </button>
+          </div>
+          <AgentChatView
+            api={api}
+            scope={{ kind: 'paper', paperId: paper.id }}
+            sessionId={agentSessionId}
+            compact
+            disabled={busy}
+            scopeLabel={(paper.bibliographicTitle || paper.title).slice(0, 22)}
+            currentModel={agentSettings?.configured ? agentSettings.model : undefined}
+            availableModels={agentSettings?.availableModels}
+            reasoningEffort={agentSettings?.reasoningEffort ?? 'auto'}
+            onSelectModel={async modelId => {
+              const updated = await api.updateAgentSettings({ model: modelId });
+              setAgentSettings(updated);
+            }}
+            onSelectReasoning={async effort => {
+              const updated = await api.updateAgentSettings({ reasoningEffort: effort });
+              setAgentSettings(updated);
+            }}
+            onSessionResolved={id => {
+              setAgentSessionId(id);
+              void loadAgentSessions();
+            }}
+            onLibraryMutated={onLibraryMutated}
+            onOpenCitation={cite => {
+              if (cite.paperId === paper.id) onJumpToPage(cite.page);
+              else onOpenOtherPaper?.(cite.paperId, cite.page, agentSessionId);
+            }}
+            onCopyText={onCopyText}
+            onSaveToNote={onSaveToNote}
+            onOpenSettings={() => setShowAgentSettings(true)}
+          />
+        </>
       ) : (
         <>
           <h3>快速结构化速览</h3>
@@ -363,7 +445,7 @@ export function ReaderAiPanel({ api, paper, busy, onRunAssistant, onJumpToPage, 
           )}
         </>
       )}
-      <AgentSettingsDialog api={api} open={showAgentSettings} onClose={() => setShowAgentSettings(false)} />
+      <AgentSettingsDialog api={api} open={showAgentSettings} onClose={() => setShowAgentSettings(false)} onSaved={setAgentSettings} />
     </div>
   );
 }
