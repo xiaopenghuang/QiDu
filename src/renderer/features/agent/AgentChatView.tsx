@@ -21,6 +21,7 @@ import type {
   QiduAPI,
 } from '../../../shared/contracts';
 import { AgentLogoMark } from './AgentLogoMark';
+import { AgentArtifactLightbox, AgentArtifactShelf } from './components/AgentArtifactShelf';
 import {
   buildAgentSuggestions,
   buildCyclingPlaceholders,
@@ -239,55 +240,13 @@ export function AgentChatView({
     }
   };
 
-  const renderStepArtifacts = (artifacts: readonly AgentToolArtifact[] | undefined) => {
-    if (!artifacts || artifacts.length === 0) return null;
-    const images = artifacts.filter(a => a.kind === 'image' && a.previewDataUrl);
-    const others = artifacts.filter(a => !(a.kind === 'image' && a.previewDataUrl));
-    const fmtSize = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
-    return (
-      <div className="agent-artifact-shelf" aria-label="生成产物预览">
-        {images.length > 0 && (
-          <div className="agent-artifact-images">
-            {images.map(art => (
-              <figure key={art.relPath} className="agent-artifact-img-card">
-                <button
-                  type="button"
-                  className="agent-artifact-img-trigger"
-                  title={`放大查看 ${art.relPath}`}
-                  onClick={() => setLightboxArtifact(art)}
-                >
-                  <img src={art.previewDataUrl} alt={art.name} />
-                </button>
-                <figcaption className="agent-artifact-img-foot">
-                  <span className="agent-artifact-name" title={art.relPath}>{art.name}</span>
-                  <div className="agent-artifact-mini-btns">
-                    <button type="button" onClick={() => void openWorkspaceArtifact(art.relPath, 'open')}>打开</button>
-                    <button type="button" onClick={() => void openWorkspaceArtifact(art.relPath, 'reveal')}>目录</button>
-                  </div>
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        )}
-        {others.length > 0 && (
-          <div className="agent-artifact-files">
-            {others.map(art => (
-              <div key={art.relPath} className={'agent-artifact-file-chip is-' + art.kind}>
-                <span className="agent-artifact-file-badge">{art.kind === 'pdf' ? 'PDF' : 'FILE'}</span>
-                <span className="agent-artifact-file-name" title={art.relPath}>
-                  {art.name} <small>({fmtSize(art.sizeBytes)})</small>
-                </span>
-                <button type="button" className="agent-artifact-open-btn" onClick={() => void openWorkspaceArtifact(art.relPath, 'open')}>
-                  {art.kind === 'pdf' ? '打开 PDF' : '打开'}
-                </button>
-                <button type="button" onClick={() => void openWorkspaceArtifact(art.relPath, 'reveal')}>目录</button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  };
+  const renderStepArtifacts = (artifacts: readonly AgentToolArtifact[] | undefined) => (
+    <AgentArtifactShelf
+      artifacts={artifacts}
+      onOpenArtifact={(relPath, mode) => void openWorkspaceArtifact(relPath, mode)}
+      onPreviewImage={art => setLightboxArtifact(art)}
+    />
+  );
 
   const handleUndoWrite = async (undoId: string) => {
     if (undoingIds.has(undoId) || undoneIds.has(undoId)) return;
@@ -1958,26 +1917,11 @@ export function AgentChatView({
       {/* Bottom-docked composer when conversing or in compact reader sidebar */}
       {(compact || !isEmpty) && renderComposer(false)}
 
-      {lightboxArtifact && lightboxArtifact.previewDataUrl && (
-        <div
-          className="agent-artifact-lightbox"
-          role="dialog"
-          aria-label={`预览图片 ${lightboxArtifact.name}`}
-          onClick={() => setLightboxArtifact(null)}
-        >
-          <div className="agent-artifact-lightbox-inner" onClick={e => e.stopPropagation()}>
-            <div className="agent-artifact-lightbox-head">
-              <strong>{lightboxArtifact.relPath}</strong>
-              <div className="agent-artifact-mini-btns">
-                <button type="button" onClick={() => void openWorkspaceArtifact(lightboxArtifact.relPath, 'open')}>用系统查看</button>
-                <button type="button" onClick={() => void openWorkspaceArtifact(lightboxArtifact.relPath, 'reveal')}>打开所在目录</button>
-                <button type="button" className="primary" onClick={() => setLightboxArtifact(null)}>关闭</button>
-              </div>
-            </div>
-            <img src={lightboxArtifact.previewDataUrl} alt={lightboxArtifact.name} />
-          </div>
-        </div>
-      )}
+      <AgentArtifactLightbox
+        artifact={lightboxArtifact}
+        onOpenArtifact={(relPath, mode) => void openWorkspaceArtifact(relPath, mode)}
+        onClose={() => setLightboxArtifact(null)}
+      />
     </div>
   );
 }
