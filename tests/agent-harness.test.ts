@@ -1209,3 +1209,162 @@ test('ResearchAgentService: translate_paper_layout tool & translateDocPage reuse
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ResearchAgentService exposes live activeRun snapshot in getSession mid-stream', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-active-run-'));
+  const fake = makeFakeLibrary();
+  const streamGate: { release?: () => void } = {};
+  let onFirstDelta: (() => void) | null = null;
+  let onDone: ((event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void) | null = null;
+
+  const service = new ResearchAgentService(dir, {
+    library: fake.port,
+    getAiCredentials: async () => ({ baseUrl: 'https://relay.example.com/v1', model: 'gpt-5', apiKey: 'sk-live' }),
+    vault: {
+      available: async () => true,
+      encrypt: async v => Buffer.from('enc:' + v, 'utf8'),
+      decrypt: async b => Buffer.from(b).toString('utf8').replace(/^enc:/, ''),
+    },
+    emit: event => {
+      if (event.type === 'text_delta') onFirstDelta?.();
+      if (event.type === 'run_finished') onDone?.(event);
+    },
+    fetchImpl: async () => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: '正在实时流式输出核心结论' } }] })}\n\n`));
+          await new Promise<void>(resolve => { streamGate.release = resolve; });
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: ' [p.2]。' } }] })}\n\n`));
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    },
+  });
+
+  try {
+    const firstDeltaP = new Promise<void>(resolve => { onFirstDelta = resolve; });
+    const doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    const started = await service.startRun({ scope: { kind: 'paper', paperId: 'paper-1' }, message: '看看这篇论文讲什么' });
+    await firstDeltaP;
+
+    const midDetail = service.getSession(started.sessionId);
+    assert.ok(midDetail);
+    assert.ok(midDetail?.activeRun);
+    assert.equal(midDetail?.activeRun?.runId, started.runId);
+    assert.equal(midDetail?.activeRun?.model, 'gpt-5');
+    assert.match(midDetail?.activeRun?.streamingText ?? '', /正在实时流式输出核心结论/);
+
+    streamGate.release?.();
+    await doneP;
+
+    const afterDetail = service.getSession(started.sessionId);
+    assert.equal(afterDetail?.activeRun, null);
+    assert.equal(afterDetail?.messages.length, 2);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ResearchAgentService annotate_paper locates PDF rects, creates annotation, and supports undoWrite', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qidu-agent-annotate-'));
+  const fake = makeFakeLibrary();
+  const createdAnnotations: Array<{ id: string; paperId: string; page: number; quote: string; color: string; comment?: string; rects: Array<{ x: number; y: number; width: number; height: number }> }> = [];
+  const deletedAnnotationIds: string[] = [];
+
+  fake.port.addAnnotation = input => {
+    const rec = {
+      id: 'ann-agent-1',
+      paperId: input.paperId,
+      sha256: 'a'.repeat(64),
+      page: input.page,
+      kind: input.kind,
+      style: input.style,
+      quote: input.quote,
+      comment: input.comment,
+      color: input.color,
+      rects: [...input.rects],
+      createdAt: '2026-11-26T00:00:00.000Z',
+    };
+    createdAnnotations.push(rec);
+    return rec;
+  };
+  fake.port.deleteAnnotation = id => {
+    deletedAnnotationIds.push(id);
+  };
+
+  let callCount = 0;
+  let onDone: ((event: Extract<AgentStreamEvent, { type: 'run_finished' }>) => void) | null = null;
+  const service = new ResearchAgentService(dir, {
+    library: fake.port,
+    locatePdfQuoteRects: async (_bytes, _pageNo, quote) => ({
+      rects: [{ x: 0.12, y: 0.34, width: 0.56, height: 0.035 }],
+      matchedQuote: quote,
+    }),
+    getAiCredentials: async () => ({ baseUrl: 'https://relay.example.com/v1', model: 'gpt-5', apiKey: 'sk-ann' }),
+    vault: {
+      available: async () => true,
+      encrypt: async v => Buffer.from('enc:' + v, 'utf8'),
+      decrypt: async b => Buffer.from(b).toString('utf8').replace(/^enc:/, ''),
+    },
+    emit: event => {
+      if (event.type === 'run_finished') onDone?.(event);
+    },
+    fetchImpl: async () => {
+      callCount++;
+      if (callCount === 1) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{
+                id: 'tc-ann',
+                type: 'function',
+                function: {
+                  name: 'annotate_paper',
+                  arguments: JSON.stringify({
+                    paperId: 'paper-1',
+                    page: 2,
+                    quote: 'RMSE drops by 18%',
+                    color: 'green',
+                    comment: '核心量化提升指标',
+                  }),
+                },
+              }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '已在第 2 页用绿色高亮标注核心量化指标 [p.2]。' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  try {
+    // workspace_auto auto-approves annotate_paper without manual popup
+    await service.updateSettings({ writePolicy: 'workspace_auto' });
+    const doneP = new Promise<Extract<AgentStreamEvent, { type: 'run_finished' }>>(resolve => { onDone = resolve; });
+    await service.startRun({ scope: { kind: 'paper', paperId: 'paper-1' }, message: '帮我把第 2 页核心指标标绿加批注' });
+    const finished = await doneP;
+
+    assert.equal(finished.mutatedLibrary, true);
+    assert.equal(createdAnnotations.length, 1);
+    assert.equal(createdAnnotations[0].page, 2);
+    assert.equal(createdAnnotations[0].color, 'green');
+    assert.equal(createdAnnotations[0].comment, '核心量化提升指标');
+    assert.equal(createdAnnotations[0].rects[0].x, 0.12);
+
+    const step = finished.message.toolCalls?.[0];
+    assert.ok(step?.undoId);
+    const undone = service.undoWrite(step!.undoId!);
+    assert.equal(undone.mutatedLibrary, true);
+    assert.deepEqual(deletedAnnotationIds, ['ann-agent-1']);
+  } finally {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

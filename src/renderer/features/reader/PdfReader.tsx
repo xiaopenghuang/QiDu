@@ -660,6 +660,14 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
   }, [clearLinkHoverTimers]);
 
   const [pendingAgentVisual, setPendingAgentVisual] = useState<{ prompt: string; image: AgentImageAttachment; nonce: number } | undefined>(undefined);
+  const [pendingAgentQuote, setPendingAgentQuote] = useState<{ quote: string; page: number; nonce: number } | undefined>(undefined);
+  const [aiPanelRefreshNonce, setAiPanelRefreshNonce] = useState(0);
+
+  useEffect(() => {
+    if (active && rightPanel === 'ai') {
+      setAiPanelRefreshNonce(n => n + 1);
+    }
+  }, [active, rightPanel]);
 
   async function renderAreaAnnotationCrop(annotation: Annotation, maxDim = 1600): Promise<{ blob: Blob; dataUrl: string }> {
     const rect = annotation.rects[0];
@@ -2014,6 +2022,8 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
               busy={mutationBusy}
               handoffSession={handoffAgentSession}
               pendingVisual={pendingAgentVisual}
+              pendingQuote={pendingAgentQuote}
+              refreshNonce={aiPanelRefreshNonce}
               onRunAssistant={runPaperAiAssistant}
               onJumpToPage={targetPage => void goToPage(targetPage)}
               onOpenOtherPaper={onOpenOtherPaper}
@@ -2048,6 +2058,14 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
         onExcerptBilingualToNote={(source, translated, providerLabel) => { appendBilingualExcerptToNote(selection.page, source, translated, providerLabel); dismissPopover(false); window.getSelection()?.removeAllRanges(); }}
         onSearchInPdf={() => { searchTermInPdf(selectionCombinedQuote); dismissPopover(false); window.getSelection()?.removeAllRanges(); }}
         onSearchAcademic={onSearchAcademic ? () => { onSearchAcademic(selectionCombinedQuote.slice(0, 200)); dismissPopover(false); window.getSelection()?.removeAllRanges(); } : undefined}
+        onAskAgent={() => {
+          const quoteText = selectionCombinedQuote.trim();
+          if (!quoteText) return;
+          setPendingAgentQuote({ quote: quoteText, page: selection.page, nonce: Date.now() });
+          setRightPanel('ai');
+          dismissPopover(false);
+          window.getSelection()?.removeAllRanges();
+        }}
         onOpenPanelComment={() => { dismissPopover(true); setRightPanel('annotations'); requestAnimationFrame(() => document.getElementById(domId('reader-comment'))?.focus()); }}
         onTranslate={req => apiRef.current.translateText(req)}
         onGetTranslationSettings={() => apiRef.current.translationSettings()}

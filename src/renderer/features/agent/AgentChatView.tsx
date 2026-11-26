@@ -50,6 +50,7 @@ const SKILL_ICONS: Record<AgentSkillId, ReactNode> = {
   critique: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5M11 8v3M11 14h.01" /></>,
   'literature-review': <><path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z" /><path d="M15 3.5V8h4M8.5 12h7M8.5 16h5" /></>,
   'storm-review': <><circle cx="12" cy="12" r="9" /><path d="m16.2 7.8-2.1 6.3-6.3 2.1 2.1-6.3 6.3-2.1z" /></>,
+  'sci-polish': <><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" /><path d="m15 5 4 4" /></>,
 };
 
 const CUSTOM_SKILL_ICON: ReactNode = (
@@ -174,6 +175,7 @@ export interface AgentChatViewProps {
   scope: AgentScope;
   sessionId: string | null;
   pendingVisual?: { prompt: string; image: AgentImageAttachment; nonce: number };
+  pendingQuote?: { quote: string; page: number; nonce: number };
   resetNonce?: number;
   refreshNonce?: number;
   compact?: boolean;
@@ -198,7 +200,7 @@ export interface AgentChatViewProps {
 }
 
 export function AgentChatView({
-  api, scope, sessionId, pendingVisual, resetNonce = 0, refreshNonce = 0, compact = false, disabled = false, scopeLabel,
+  api, scope, sessionId, pendingVisual, pendingQuote, resetNonce = 0, refreshNonce = 0, compact = false, disabled = false, scopeLabel,
   papers = [], collections = [], customSkills = [], currentModel, availableModels = [], reasoningEffort = 'auto',
   onSelectModel, onSelectReasoning, onScopeChange, onSessionResolved, onLibraryMutated,
   onOpenCitation, onOpenTranslatedPaper, onCopyText, onSaveToNote, onOpenSettings,
@@ -212,8 +214,10 @@ export function AgentChatView({
   const [activeSkill, setActiveSkill] = useState<string | undefined>(undefined);
   const [mentions, setMentions] = useState<AgentMentionRef[]>([]);
   const [attachedImages, setAttachedImages] = useState<AgentImageAttachment[]>([]);
+  const [attachedQuote, setAttachedQuote] = useState<{ quote: string; page: number } | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const handledVisualNonceRef = useRef<number | undefined>(undefined);
+  const handledQuoteNonceRef = useRef<number | undefined>(undefined);
   const [streamingText, setStreamingText] = useState('');
   const [streamingReasoning, setStreamingReasoning] = useState('');
   const [streamingModel, setStreamingModel] = useState('');
@@ -511,6 +515,12 @@ export function AgentChatView({
       setMessages([]);
       setCompaction(null);
       setContextUsage(null);
+      setActiveRunId(null);
+      setStreamingText('');
+      setStreamingReasoning('');
+      setStreamingModel('');
+      setLiveTools([]);
+      setPendingApproval(null);
       return;
     }
     void api.agentGetSession(sessionId).then(detail => {
@@ -518,11 +528,32 @@ export function AgentChatView({
       setMessages(detail?.messages ?? []);
       setCompaction(detail?.compaction ?? null);
       setContextUsage(detail?.contextUsage ?? null);
+      if (detail?.activeRun) {
+        setActiveRunId(detail.activeRun.runId);
+        setStreamingModel(detail.activeRun.model);
+        setStreamingText(detail.activeRun.streamingText);
+        setStreamingReasoning(detail.activeRun.streamingReasoning);
+        setLiveTools(detail.activeRun.toolCalls);
+        setPendingApproval(detail.activeRun.pendingApproval);
+      } else {
+        setActiveRunId(null);
+        setStreamingText('');
+        setStreamingReasoning('');
+        setStreamingModel('');
+        setLiveTools([]);
+        setPendingApproval(null);
+      }
     }).catch(() => {
       if (!cancelled) {
         setMessages([]);
         setCompaction(null);
         setContextUsage(null);
+        setActiveRunId(null);
+        setStreamingText('');
+        setStreamingReasoning('');
+        setStreamingModel('');
+        setLiveTools([]);
+        setPendingApproval(null);
       }
     });
     return () => { cancelled = true; };
@@ -540,6 +571,12 @@ export function AgentChatView({
       const currentSession = sessionIdRef.current;
       if (currentRun && event.runId !== currentRun) return;
       if (!currentRun && currentSession && event.sessionId !== currentSession) return;
+
+      const ensureAttachedRun = () => {
+        if (!activeRunIdRef.current && event.sessionId === sessionIdRef.current) {
+          setActiveRunId(event.runId);
+        }
+      };
 
       switch (event.type) {
         case 'run_started':
@@ -559,23 +596,34 @@ export function AgentChatView({
           setCompactNotice(`已自动压缩早期上下文（累计折叠 ${event.compaction.compactedMessageCount} 条消息）`);
           break;
         case 'reasoning_delta':
+          ensureAttachedRun();
           setStreamingReasoning(prev => prev + event.delta);
           break;
         case 'text_delta':
+          ensureAttachedRun();
           setStreamingText(prev => prev + event.delta);
           break;
         case 'tool_start':
+          ensureAttachedRun();
           setLiveTools(prev => {
             const exists = prev.some(t => t.id === event.step.id);
             return exists ? prev.map(t => (t.id === event.step.id ? event.step : t)) : [...prev, event.step];
           });
           break;
         case 'tool_approval_required':
+          ensureAttachedRun();
           setPendingApproval(event.approval);
           break;
         case 'tool_result':
+          ensureAttachedRun();
           setPendingApproval(prev => (prev?.toolCallId === event.step.id ? null : prev));
-          setLiveTools(prev => prev.map(t => (t.id === event.step.id ? event.step : t)));
+          setLiveTools(prev => {
+            const exists = prev.some(t => t.id === event.step.id);
+            return exists ? prev.map(t => (t.id === event.step.id ? event.step : t)) : [...prev, event.step];
+          });
+          if (event.step.status === 'done' && event.step.name === 'annotate_paper') {
+            onLibraryMutated?.();
+          }
           break;
         case 'run_finished':
           setActiveRunId(null);
@@ -631,8 +679,9 @@ export function AgentChatView({
   ) => {
     const text = (overrideText ?? input).trim();
     const imagesToSend = (overrideImages ?? attachedImages).slice(0, 3);
-    if ((!text && imagesToSend.length === 0) || activeRunIdRef.current || disabled || compacting) return;
-    if (!imagesToSend.length && /^\/(?:compact|压缩|压缩上下文)$/i.test(text)) {
+    const quoteToSend = overrideText !== undefined ? null : attachedQuote;
+    if ((!text && imagesToSend.length === 0 && !quoteToSend) || activeRunIdRef.current || disabled || compacting) return;
+    if (!imagesToSend.length && !quoteToSend && /^\/(?:compact|压缩|压缩上下文)$/i.test(text)) {
       setInput('');
       if (!sessionIdRef.current) {
         setCompactNotice('当前为全新对话，无需压缩上下文');
@@ -643,11 +692,21 @@ export function AgentChatView({
     }
     const skillToUse = overrideSkill ?? activeSkill;
     const mentionsToSend = mentions.slice(0, 12);
+    const quotePrefix = quoteToSend
+      ? `> [p.${quoteToSend.page}] "${quoteToSend.quote.replace(/\s+/g, ' ').trim()}"\n\n`
+      : '';
+    const messageBody = text || (
+      quoteToSend
+        ? '请结合论文上下文解读这段内容，并指出关键方法或结论要点。'
+        : '请结合附带的图片进行专业科研解读并指出关键信息。'
+    );
+    const finalMessage = `${quotePrefix}${messageBody}`;
     setError('');
     setCompactNotice('');
     setInput('');
     setMentions([]);
     setAttachedImages([]);
+    setAttachedQuote(null);
     setScopePickerOpen(false);
     setModelPickerOpen(false);
     setReasoningPickerOpen(false);
@@ -660,7 +719,7 @@ export function AgentChatView({
       const started = await api.agentSendMessage({
         sessionId: sessionIdRef.current ?? undefined,
         scope,
-        message: text || '请结合附带的图片进行专业科研解读并指出关键信息。',
+        message: finalMessage,
         ...(skillToUse ? { skillId: skillToUse } : {}),
         ...(mentionsToSend.length > 0 ? { mentions: mentionsToSend } : {}),
         ...(imagesToSend.length > 0 ? { images: imagesToSend } : {}),
@@ -672,9 +731,10 @@ export function AgentChatView({
       setInput(text);
       setMentions(mentionsToSend);
       setAttachedImages(imagesToSend);
-      setError(cleanError(cause, '启动科研智能体失败，请检查 Agent 模型配置'));
+      if (quoteToSend) setAttachedQuote(quoteToSend);
+      setError(cleanError(cause, '启动栖研失败，请检查模型配置'));
     }
-  }, [activeSkill, api, attachedImages, compacting, disabled, input, mentions, onSessionResolved, runCompactSession, scope]);
+  }, [activeSkill, api, attachedImages, attachedQuote, compacting, disabled, input, mentions, onSessionResolved, runCompactSession, scope]);
 
   useEffect(() => {
     if (!pendingVisual || pendingVisual.nonce === handledVisualNonceRef.current) return;
@@ -688,6 +748,13 @@ export function AgentChatView({
     handledVisualNonceRef.current = pendingVisual.nonce;
     void send(pendingVisual.prompt, undefined, [pendingVisual.image]);
   }, [compacting, disabled, pendingVisual, send]);
+
+  useEffect(() => {
+    if (!pendingQuote || pendingQuote.nonce === handledQuoteNonceRef.current) return;
+    handledQuoteNonceRef.current = pendingQuote.nonce;
+    setAttachedQuote({ quote: pendingQuote.quote, page: pendingQuote.page });
+    pulseAndFocusComposer();
+  }, [pendingQuote, pulseAndFocusComposer]);
 
   const handleComposerPaste = useCallback((event: ReactClipboardEvent<HTMLTextAreaElement>) => {
     const items = event.clipboardData?.items;
@@ -1165,62 +1232,62 @@ export function AgentChatView({
         )}
 
         {/* Armed Skill Tag & Attached @ Mentions */}
-        {(compact || activeSkillMeta || mentions.length > 0) && (
+        {(activeSkillMeta || mentions.length > 0) && (
           <div className="agent-skill-bar" role="group" aria-label="已选文献与技能">
-            {compact ? (
-              unifiedSkills.map(skill => (
+            {activeSkillMeta && (
+              <span className="agent-armed-skill-tag">
+                <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {getSkillIcon(activeSkillMeta.id)}
+                </svg>
+                <span>/{activeSkillMeta.label}</span>
                 <button
-                  key={skill.id}
                   type="button"
-                  className={'agent-skill-pill' + (activeSkill === skill.id ? ' is-active' : '')}
-                  aria-pressed={activeSkill === skill.id}
-                  title={skill.description}
-                  disabled={busy}
-                  onClick={() => setActiveSkill(current => (current === skill.id ? undefined : skill.id))}
+                  className="agent-armed-skill-clear"
+                  aria-label={'取消技能 ' + activeSkillMeta.label}
+                  onClick={() => setActiveSkill(undefined)}
                 >
-                  /{skill.label}
+                  ×
                 </button>
-              ))
-            ) : (
-              <>
-                {activeSkillMeta && (
-                  <span className="agent-armed-skill-tag">
-                    <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      {getSkillIcon(activeSkillMeta.id)}
-                    </svg>
-                    <span>/{activeSkillMeta.label}</span>
-                    <button
-                      type="button"
-                      className="agent-armed-skill-clear"
-                      aria-label={'取消技能 ' + activeSkillMeta.label}
-                      onClick={() => setActiveSkill(undefined)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                )}
-                {mentions.map(item => (
-                  <span
-                    key={`${item.kind}:${item.id}`}
-                    className={'agent-mention-chip is-' + item.kind}
-                    title={item.kind === 'collection' ? `专题：${item.label}` : `论文：《${item.label}》`}
-                  >
-                    <span className="agent-mention-at" aria-hidden="true">@</span>
-                    <span className="agent-mention-chip-label">
-                      {item.kind === 'collection' ? `专题:${item.label}` : item.label}
-                    </span>
-                    <button
-                      type="button"
-                      className="agent-armed-skill-clear"
-                      aria-label={`移除提及 ${item.label}`}
-                      onClick={() => removeMention(item.kind, item.id)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </>
+              </span>
             )}
+            {mentions.map(item => (
+              <span
+                key={`${item.kind}:${item.id}`}
+                className={'agent-mention-chip is-' + item.kind}
+                title={item.kind === 'collection' ? `专题：${item.label}` : `论文：《${item.label}》`}
+              >
+                <span className="agent-mention-at" aria-hidden="true">@</span>
+                <span className="agent-mention-chip-label">
+                  {item.kind === 'collection' ? `专题:${item.label}` : item.label}
+                </span>
+                <button
+                  type="button"
+                  className="agent-armed-skill-clear"
+                  aria-label={`移除提及 ${item.label}`}
+                  onClick={() => removeMention(item.kind, item.id)}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Attached PDF Selection Quote (from 划词问栖研) */}
+        {attachedQuote && (
+          <div className="agent-attached-quote" role="group" aria-label="已引用原文选段">
+            <span className="agent-attached-quote-badge">p.{attachedQuote.page}</span>
+            <span className="agent-attached-quote-text" title={attachedQuote.quote}>
+              “{attachedQuote.quote.replace(/\s+/g, ' ').trim()}”
+            </span>
+            <button
+              type="button"
+              className="agent-attached-quote-remove"
+              aria-label="移除引用选段"
+              onClick={() => setAttachedQuote(null)}
+            >
+              ×
+            </button>
           </div>
         )}
 
@@ -1253,7 +1320,7 @@ export function AgentChatView({
           aria-label="向栖研提问或下达研究任务"
           placeholder={
             compact
-              ? '追问本篇方法、粘贴图表/公式截图（Ctrl+V），或整理笔记（Enter 发送）'
+              ? (attachedQuote ? '针对所选段落提问，或直接回车解读…' : '提问本篇、输入 / 选技能，或让栖研帮你标重点…')
               : (placeholders[placeholderIndex % placeholders.length] ?? '键入 @ 指定多篇论文对比，粘贴截图（Ctrl+V）解读图表，或 / 唤出技能…')
           }
           onFocus={() => setInputFocused(true)}
@@ -1316,7 +1383,7 @@ export function AgentChatView({
             }
             if (((event.ctrlKey || event.metaKey) && event.key === 'Enter')
               || (!event.shiftKey && !event.altKey && event.key === 'Enter')) {
-              if ((input.trim() || attachedImages.length > 0) && !busy) {
+              if ((input.trim() || attachedImages.length > 0 || attachedQuote) && !busy) {
                 event.preventDefault();
                 void send();
               }
@@ -1326,6 +1393,25 @@ export function AgentChatView({
 
         <div className="agent-composer-footer">
           <div className="agent-composer-tools">
+            {compact && (
+              <button
+                type="button"
+                className={'agent-composer-chip agent-slash-trigger-chip' + (slashOpen ? ' is-open' : '')}
+                title="选择科研技能（或输入 /）"
+                aria-label="选择科研技能"
+                disabled={busy}
+                onClick={() => {
+                  if (slashOpen) {
+                    setInput('');
+                  } else {
+                    setInput('/');
+                    pulseAndFocusComposer();
+                  }
+                }}
+              >
+                <span>/</span>
+              </button>
+            )}
             {!compact && onScopeChange && (
               <button
                 type="button"
@@ -1440,7 +1526,7 @@ export function AgentChatView({
                 className="primary agent-send-circle"
                 aria-label="发送给栖研"
                 title="发送 (Enter)"
-                disabled={busy || (!input.trim() && attachedImages.length === 0)}
+                disabled={busy || (!input.trim() && attachedImages.length === 0 && !attachedQuote)}
               >
                 <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 19V5M6 11l6-6 6 6" />

@@ -8,6 +8,7 @@ import {
   estimateAgentTokens,
   extractAgentCitations,
   formatTokenCount,
+  type AgentActiveRunSnapshot,
   type AgentApiProtocol,
   type AgentApprovalDecision,
   type AgentChatMessage,
@@ -27,6 +28,7 @@ import {
   type AgentMemoryInput,
   type AgentMentionRef,
   type AgentModelOption,
+  type AgentPendingApproval,
   type AgentReasoningEffort,
   type AgentScope,
   type AgentSendRequest,
@@ -50,7 +52,7 @@ import {
   type AgentOnlineSearchPort,
   type AgentUndoPayload,
 } from './tools';
-import { extractPdfLayoutsRange, extractPdfPagesRange } from './pdf-pages';
+import { extractPdfLayoutsRange, extractPdfPagesRange, locatePdfQuoteRects } from './pdf-pages';
 import {
   buildConnectionTestRequest,
   buildStreamingRequest,
@@ -71,6 +73,7 @@ const WRITE_TOOL_NAMES = new Set([
   'save_research_memory',
   'save_online_reference',
   'translate_paper_layout',
+  'annotate_paper',
   'write_workspace_file',
   'edit_workspace_file',
   'run_command',
@@ -203,9 +206,15 @@ function foldOlderToolOutputs(messages: LlmMessage[], maxContextTokens: number):
 }
 
 interface ActiveRun {
+  runId: string;
+  sessionId: string;
+  model: string;
   controller: AbortController;
   aborted: boolean;
-  pendingApproval: { approvalId: string; resolve(approved: boolean): void } | null;
+  streamingText: string;
+  streamingReasoning: string;
+  toolSteps: AgentToolStep[];
+  pendingApproval: { approvalId: string; meta: AgentPendingApproval; resolve(approved: boolean): void } | null;
 }
 
 export interface ResearchAgentDeps {
@@ -223,6 +232,7 @@ export interface ResearchAgentDeps {
   fetchImpl?: typeof fetch;
   extractPdfRange?: typeof extractPdfPagesRange;
   extractPdfLayoutsRange?: typeof extractPdfLayoutsRange;
+  locatePdfQuoteRects?: typeof locatePdfQuoteRects;
 }
 
 function validateScope(raw: unknown): AgentScope {
@@ -719,8 +729,14 @@ export class ResearchAgentService {
     ];
 
     const runState: ActiveRun = {
+      runId: 'matrix-' + randomUUID().slice(0, 8),
+      sessionId: '',
+      model: resolved.model,
       controller: new AbortController(),
       aborted: false,
+      streamingText: '',
+      streamingReasoning: '',
+      toolSteps: [],
       pendingApproval: null,
     };
 
@@ -809,6 +825,10 @@ export class ResearchAgentService {
     } else if (parsed.kind === 'delete_memory' && typeof parsed.memoryId === 'string') {
       this.deleteMemory(parsed.memoryId);
       mutatedLibrary = false;
+    } else if (parsed.kind === 'delete_annotation' && typeof parsed.annotationId === 'string') {
+      if (!this.deps.library.deleteAnnotation) throw new Error('当前环境不支持撤销 PDF 批注');
+      this.deps.library.deleteAnnotation(parsed.annotationId);
+      mutatedLibrary = true;
     } else {
       throw new Error('不支持撤销该类型的写入记录');
     }
@@ -896,8 +916,14 @@ export class ResearchAgentService {
     if (currentBatch.length > 0) batches.push(currentBatch);
 
     const runState: ActiveRun = parentRunState ?? {
+      runId: 'translate-' + randomUUID().slice(0, 8),
+      sessionId: '',
+      model: resolved.model,
       controller: new AbortController(),
       aborted: false,
+      streamingText: '',
+      streamingReasoning: '',
+      toolSteps: [],
       pendingApproval: null,
     };
 
@@ -1454,6 +1480,21 @@ export class ResearchAgentService {
     const scope = validateScope(safeJsonParse(String(row.scope_json)));
     const compaction = this.readSessionCompaction(sessionId);
     const contextUsage = this.computeSessionContextUsage(scope, messages, compaction);
+    let activeRun: AgentActiveRunSnapshot | null = null;
+    for (const run of this.runs.values()) {
+      if (run.sessionId === sessionId && !run.aborted) {
+        activeRun = {
+          runId: run.runId,
+          sessionId: run.sessionId,
+          model: run.model,
+          streamingText: run.streamingText,
+          streamingReasoning: run.streamingReasoning,
+          toolCalls: run.toolSteps.map(s => ({ ...s })),
+          pendingApproval: run.pendingApproval?.meta ?? null,
+        };
+        break;
+      }
+    }
     return {
       id: String(row.id),
       title: String(row.title),
@@ -1464,6 +1505,7 @@ export class ResearchAgentService {
       messages,
       compaction,
       contextUsage,
+      activeRun,
     };
   }
 
@@ -1534,7 +1576,17 @@ export class ResearchAgentService {
       },
     ];
 
-    const runState: ActiveRun = opts?.runState ?? { controller: new AbortController(), aborted: false, pendingApproval: null };
+    const runState: ActiveRun = opts?.runState ?? {
+      runId: 'compact-' + randomUUID().slice(0, 8),
+      sessionId,
+      model: runtime.model,
+      controller: new AbortController(),
+      aborted: false,
+      streamingText: '',
+      streamingReasoning: '',
+      toolSteps: [],
+      pendingApproval: null,
+    };
     const turn = await this.callModelStreaming(
       runtime.baseUrl,
       runtime.protocol,
@@ -1657,7 +1709,17 @@ export class ResearchAgentService {
     this.appendMessage(sessionId, userMessage);
 
     const runId = randomUUID();
-    const runState: ActiveRun = { controller: new AbortController(), aborted: false, pendingApproval: null };
+    const runState: ActiveRun = {
+      runId,
+      sessionId,
+      model,
+      controller: new AbortController(),
+      aborted: false,
+      streamingText: '',
+      streamingReasoning: '',
+      toolSteps: [],
+      pendingApproval: null,
+    };
     this.runs.set(runId, runState);
 
     this.deps.emit({ type: 'run_started', runId, sessionId, model, userMessage });
@@ -1829,6 +1891,7 @@ export class ResearchAgentService {
       '4. 语言清晰严谨：默认用简体中文作答，保留关键英文学术术语与符号，善用分点与 Markdown 表格。',
       onlineRule,
       workspaceRule,
+      '7. 主动操作文献（PDF 高亮批注）：当用户希望你“替我先读文献 / 标出重点 / 加彩色批注”时，请先用 read_paper_pages 核对原文，再调用 annotate_paper(paperId, page, quote, color, comment) 在 PDF 真实页面坐标上添加高亮与精炼中文评注（推荐配色：yellow=核心结论/创新点，blue=方法/公式，green=数据集/实验基线，pink=局限/审稿质疑），所有批注均支持用户一键撤销。',
     ].join('\n') + profileBlock + memoryBlock + mentionsBlock + skillBlock;
   }
 
@@ -1862,7 +1925,7 @@ export class ResearchAgentService {
       contextWindowTokens, autoCompactThreshold, apiKey, temperature, maxToolRounds,
       writePolicy, workspaceDir, protectLibrary, commandTimeoutSec, researchProfile,
     } = cfg;
-    const toolSteps: AgentToolStep[] = [];
+    const toolSteps = runState.toolSteps;
     let accumulatedText = '';
     let accumulatedReasoning = '';
     let mutatedLibrary = false;
@@ -1964,9 +2027,11 @@ export class ResearchAgentService {
 
         const turn = await this.callModelStreaming(baseUrl, protocol, model, reasoningEffort, apiKey, temperature, llmMessages, runState, delta => {
           accumulatedText += delta;
+          runState.streamingText = accumulatedText;
           this.deps.emit({ type: 'text_delta', runId, sessionId, delta });
         }, rDelta => {
           accumulatedReasoning += rDelta;
+          runState.streamingReasoning = accumulatedReasoning;
           this.deps.emit({ type: 'reasoning_delta', runId, sessionId, delta: rDelta });
         }, activeTools);
 
@@ -1988,6 +2053,7 @@ export class ResearchAgentService {
 
         if (turn.text && accumulatedText && !accumulatedText.endsWith('\n')) {
           accumulatedText += '\n\n';
+          runState.streamingText = accumulatedText;
           this.deps.emit({ type: 'text_delta', runId, sessionId, delta: '\n\n' });
         }
 
@@ -2031,6 +2097,7 @@ export class ResearchAgentService {
             },
             allowOnlineSearch,
             extractPdfRange: this.deps.extractPdfRange,
+            locatePdfQuoteRects: this.deps.locatePdfQuoteRects,
           });
 
           const needsApproval =
@@ -2083,23 +2150,24 @@ export class ResearchAgentService {
               }
 
               const approvalId = randomUUID();
+              const approvalMeta: AgentPendingApproval = {
+                runId,
+                approvalId,
+                sessionId,
+                toolCallId: call.id,
+                toolName: prepared.name,
+                label: prepared.label,
+                summary: prepared.argsSummary,
+                preview: prepared.preview ?? prepared.argsSummary,
+              };
               const approvalPromise = new Promise<boolean>(resolve => {
-                runState.pendingApproval = { approvalId, resolve };
+                runState.pendingApproval = { approvalId, meta: approvalMeta, resolve };
               });
               this.deps.emit({
                 type: 'tool_approval_required',
                 runId,
                 sessionId,
-                approval: {
-                  runId,
-                  approvalId,
-                  sessionId,
-                  toolCallId: call.id,
-                  toolName: prepared.name,
-                  label: prepared.label,
-                  summary: prepared.argsSummary,
-                  preview: prepared.preview ?? prepared.argsSummary,
-                },
+                approval: approvalMeta,
               });
 
               const approved = await approvalPromise;
@@ -2153,9 +2221,11 @@ export class ResearchAgentService {
           });
           await this.callModelStreaming(baseUrl, protocol, model, reasoningEffort, apiKey, temperature, llmMessages, runState, delta => {
             accumulatedText += delta;
+            runState.streamingText = accumulatedText;
             this.deps.emit({ type: 'text_delta', runId, sessionId, delta });
           }, rDelta => {
             accumulatedReasoning += rDelta;
+            runState.streamingReasoning = accumulatedReasoning;
             this.deps.emit({ type: 'reasoning_delta', runId, sessionId, delta: rDelta });
           }, null);
         }

@@ -387,6 +387,8 @@ interface ReaderAiPanelProps {
   busy: boolean;
   handoffSession?: { sessionId: string; nonce: number };
   pendingVisual?: { prompt: string; image: AgentImageAttachment; nonce: number };
+  pendingQuote?: { quote: string; page: number; nonce: number };
+  refreshNonce?: number;
   onRunAssistant(kind: AiAssistantKind, question?: string, forceRefresh?: boolean): Promise<AiAssistantResult>;
   onJumpToPage(page: number): void;
   onOpenOtherPaper?(paperId: string, page: number, sessionId: string | null, openBilingual?: boolean): void;
@@ -403,7 +405,7 @@ const QUICK_QUESTIONS = [
   '论文提到了哪些局限性或未来研究方向？',
 ];
 
-export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual, onRunAssistant, onJumpToPage, onOpenOtherPaper, onOpenBilingualView, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
+export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual, pendingQuote, refreshNonce = 0, onRunAssistant, onJumpToPage, onOpenOtherPaper, onOpenBilingualView, onCopyText, onSaveToNote, onLibraryMutated, onOpenSettings }: ReaderAiPanelProps) {
   const [mode, setMode] = useState<'agent' | 'quick'>('agent');
   const [agentSessionId, setAgentSessionId] = useState<string | null>(() => handoffSession?.sessionId ?? null);
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
@@ -427,10 +429,23 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual,
     }
   }, [api]);
 
-  // Switch to agent mode automatically when user triggers area-box Vision analysis
+  // Switch to agent mode automatically when user triggers area-box Vision analysis or 划词问栖研
   useEffect(() => {
-    if (pendingVisual) setMode('agent');
-  }, [pendingVisual]);
+    if (pendingVisual || pendingQuote) setMode('agent');
+  }, [pendingVisual, pendingQuote]);
+
+  // Reload sessions when panel becomes active again so live Home sessions appear immediately
+  useEffect(() => {
+    if (refreshNonce > 0) {
+      void loadAgentSessions().then(list => {
+        setAgentSessionId(current => {
+          if (current && list.some(item => item.id === current)) return current;
+          const paperSession = list.find(item => item.scope.kind === 'paper' && item.scope.paperId === paper.id);
+          return paperSession?.id ?? current;
+        });
+      });
+    }
+  }, [refreshNonce, loadAgentSessions, paper.id]);
 
   // Apply explicit citation-jump handoff immediately (keeps exact ongoing Agent conversation!)
   useEffect(() => {
@@ -507,83 +522,102 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual,
 
   return (
     <div className="reader-side-ai" aria-label="AI 文献辅助">
-      <div className="reader-ai-top-row">
-        <div className="reader-ai-mode-switch" role="group" aria-label="AI 辅助模式">
+      <div className="reader-ai-unified-bar">
+        <div className="reader-ai-seg" role="group" aria-label="AI 辅助模式">
           <button type="button" className={mode === 'agent' ? 'is-active' : ''} aria-pressed={mode === 'agent'} onClick={() => setMode('agent')}>栖研</button>
-          <button type="button" className={mode === 'quick' ? 'is-active' : ''} aria-pressed={mode === 'quick'} onClick={() => setMode('quick')}>快速速览</button>
+          <button type="button" className={mode === 'quick' ? 'is-active' : ''} aria-pressed={mode === 'quick'} onClick={() => setMode('quick')}>速览</button>
         </div>
-        <button type="button" className="reader-ai-settings-btn" title="配置栖研模型与参数" onClick={() => setShowAgentSettings(true)}>设置</button>
-      </div>
-
-      {mode === 'agent' ? (
-        <>
-          <div className="reader-ai-session-bar">
+        {mode === 'agent' ? (
+          <>
             <select
+              className="reader-ai-session-select"
               aria-label="切换栖研对话"
               value={agentSessionId ?? ''}
               disabled={busy}
               onChange={event => setAgentSessionId(event.target.value || null)}
             >
-              <option value="">新对话 · 当前论文</option>
+              <option value="">新对话</option>
               {agentSessions.map(item => (
                 <option key={item.id} value={item.id}>
-                  {item.title.slice(0, 26)}{item.title.length > 26 ? '…' : ''} ({item.messageCount})
+                  {item.title.slice(0, 22)}{item.title.length > 22 ? '…' : ''} ({item.messageCount})
                 </option>
               ))}
             </select>
             <button
               type="button"
-              className="reader-ai-new-session-btn"
-              title="开启新的单篇论文对话"
+              className="reader-ai-icon-btn"
+              title="新建对话"
+              aria-label="新建对话"
               disabled={busy}
               onClick={() => setAgentSessionId(null)}
             >
-              + 新对话
+              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
             </button>
-          </div>
-          <AgentChatView
-            api={api}
-            scope={{ kind: 'paper', paperId: paper.id }}
-            sessionId={agentSessionId}
-            pendingVisual={pendingVisual}
-            compact
-            disabled={busy}
-            scopeLabel={(paper.bibliographicTitle || paper.title).slice(0, 22)}
-            customSkills={customSkills}
-            currentModel={agentSettings?.configured ? agentSettings.model : undefined}
-            availableModels={agentSettings?.availableModels}
-            reasoningEffort={agentSettings?.reasoningEffort ?? 'auto'}
-            onSelectModel={async modelId => {
-              const updated = await api.updateAgentSettings({ model: modelId });
-              setAgentSettings(updated);
-              window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
-            }}
-            onSelectReasoning={async effort => {
-              const updated = await api.updateAgentSettings({ reasoningEffort: effort });
-              setAgentSettings(updated);
-              window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
-            }}
-            onSessionResolved={id => {
-              setAgentSessionId(id);
-              void loadAgentSessions();
-            }}
-            onLibraryMutated={onLibraryMutated}
-            onOpenCitation={cite => {
-              if (cite.paperId === paper.id) onJumpToPage(cite.page);
-              else onOpenOtherPaper?.(cite.paperId, cite.page, agentSessionId);
-            }}
-            onOpenTranslatedPaper={(targetPaperId, targetPage) => {
-              if (targetPaperId === paper.id) {
-                onOpenBilingualView?.(targetPage);
-              } else {
-                onOpenOtherPaper?.(targetPaperId, targetPage, agentSessionId, true);
-              }
-            }}
-            onCopyText={onCopyText}
-            onSaveToNote={onSaveToNote}
-            onOpenSettings={() => setShowAgentSettings(true)}
-          />
-        </>
+          </>
+        ) : (
+          <div className="reader-ai-bar-spacer" />
+        )}
+        <button
+          type="button"
+          className="reader-ai-icon-btn"
+          title="栖研设置"
+          aria-label="栖研设置"
+          onClick={() => setShowAgentSettings(true)}
+        >
+          <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z" />
+          </svg>
+        </button>
+      </div>
+
+      {mode === 'agent' ? (
+        <AgentChatView
+          api={api}
+          scope={{ kind: 'paper', paperId: paper.id }}
+          sessionId={agentSessionId}
+          pendingVisual={pendingVisual}
+          pendingQuote={pendingQuote}
+          refreshNonce={refreshNonce}
+          compact
+          disabled={busy}
+          scopeLabel={(paper.bibliographicTitle || paper.title).slice(0, 22)}
+          customSkills={customSkills}
+          currentModel={agentSettings?.configured ? agentSettings.model : undefined}
+          availableModels={agentSettings?.availableModels}
+          reasoningEffort={agentSettings?.reasoningEffort ?? 'auto'}
+          onSelectModel={async modelId => {
+            const updated = await api.updateAgentSettings({ model: modelId });
+            setAgentSettings(updated);
+            window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
+          }}
+          onSelectReasoning={async effort => {
+            const updated = await api.updateAgentSettings({ reasoningEffort: effort });
+            setAgentSettings(updated);
+            window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
+          }}
+          onSessionResolved={id => {
+            setAgentSessionId(id);
+            void loadAgentSessions();
+          }}
+          onLibraryMutated={onLibraryMutated}
+          onOpenCitation={cite => {
+            if (cite.paperId === paper.id) onJumpToPage(cite.page);
+            else onOpenOtherPaper?.(cite.paperId, cite.page, agentSessionId);
+          }}
+          onOpenTranslatedPaper={(targetPaperId, targetPage) => {
+            if (targetPaperId === paper.id) {
+              onOpenBilingualView?.(targetPage);
+            } else {
+              onOpenOtherPaper?.(targetPaperId, targetPage, agentSessionId, true);
+            }
+          }}
+          onCopyText={onCopyText}
+          onSaveToNote={onSaveToNote}
+          onOpenSettings={() => setShowAgentSettings(true)}
+        />
       ) : (
         <>
           <h3>快速结构化速览</h3>

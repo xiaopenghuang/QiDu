@@ -28,6 +28,7 @@ interface SelectionPopoverProps {
   onExcerptBilingualToNote(source: string, translated: string, providerLabel: string): void;
   onSearchInPdf(): void;
   onSearchAcademic?(): void;
+  onAskAgent?(): void;
   onOpenPanelComment(): void;
   onTranslate(request: TranslationRequest): Promise<TranslationResult>;
   onGetTranslationSettings(): Promise<TranslationSettings>;
@@ -38,7 +39,7 @@ interface SelectionPopoverProps {
 export function ReaderSelectionPopover({
   anchor, activeColor, busy, selectedQuote, paperTitle, translateTriggerNonce = 0,
   onCopy, onCopyText, onCopyCitation, onQuickSave, onSaveComment,
-  onExcerptToNote, onExcerptBilingualToNote, onSearchInPdf, onSearchAcademic, onOpenPanelComment,
+  onExcerptToNote, onExcerptBilingualToNote, onSearchInPdf, onSearchAcademic, onAskAgent, onOpenPanelComment,
   onTranslate, onGetTranslationSettings, onOpenSettings, onDismiss,
 }: SelectionPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -210,6 +211,18 @@ export function ReaderSelectionPopover({
         >
           <ReaderIcon name="translate" size={14} /><span>翻译</span>
         </button>
+        {onAskAgent && (
+          <button
+            type="button"
+            className="reader-pop-btn reader-pop-text reader-pop-accent"
+            disabled={busy}
+            title="带当前选段向栖研提问"
+            aria-label="问栖研"
+            onClick={onAskAgent}
+          >
+            <ReaderIcon name="sparkles" size={14} /><span>问栖研</span>
+          </button>
+        )}
         <button type="button" className={'reader-pop-btn reader-pop-text' + (commentOpen ? ' is-active' : '')} disabled={busy} title="就地添加评论" aria-label="快捷评论" onClick={() => { setTranslateOpen(false); setCommentOpen(value => !value); }}>
           <ReaderIcon name="comment" size={14} /><span>评论</span>
         </button>

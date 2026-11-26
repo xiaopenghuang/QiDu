@@ -5,7 +5,7 @@ export type AgentScope =
   | { kind: 'collection'; collectionId: string }
   | { kind: 'paper'; paperId: string };
 
-export type AgentSkillId = 'deep-read' | 'compare-matrix' | 'critique' | 'literature-review' | 'storm-review';
+export type AgentSkillId = 'deep-read' | 'compare-matrix' | 'critique' | 'literature-review' | 'storm-review' | 'sci-polish';
 
 export interface AgentSkillMeta {
   id: AgentSkillId;
@@ -50,6 +50,13 @@ export const AGENT_SKILLS: readonly AgentSkillMeta[] = [
     shortPrompt: '请按 STORM 研究流程：先梳理本地文献（必要时联网补查）给出多视角综述大纲，再逐节核证原文页码与定量指标，撰写结构化深度综述报告。',
     description: 'STORM 三段式：多视角大纲规划 → 逐节原文核证 → 带对比表与出处的综述报告',
     instructions: '使用“Stanford STORM 风格多视角核证综述”工作流：\n1. 【盘点与大纲】先调用 list_library_papers 与 search_fulltext 盘点范围内本地文献；若允许联网且本地覆盖不足，可调用 search_online_literature 补充关键代表作，先列出清晰的多视角综述大纲（研究问题演进、核心方法流派、实验工况与基线对比、现存瓶颈与未来方向）；\n2. 【逐节原文核证】针对大纲核心章节调用 read_paper_pages 核实具体公式、数据集与定量指标，禁止凭记忆编造任何数字；\n3. 【成稿与沉淀】输出结构化 Markdown 报告（含方法-数据集-指标对比表与精确 [paper:<id>|p.X] 或 [p.X] 出处），文末可提议是否批准保存为专题笔记或提炼核心发现写入长期科研记忆。',
+  },
+  {
+    id: 'sci-polish',
+    label: 'SCI 润色',
+    shortPrompt: '请按 SCI 顶刊学术英文规范润色我提供的段落，结合本地术语记忆保持符号与表达一致，并说明关键修改理由。',
+    description: '按顶刊 SCI 语域润色学术英文，核对句式规范、术语一致与逻辑衔接',
+    instructions: '使用“SCI 顶刊学术写作与润色（Manchester Academic Phrasebank 风格）”工作流：\n1. 严格遵循研究者长期记忆中的专业术语表（terminology）与写作偏好（preference），绝不篡改原实验数据、变量符号或科学结论；\n2. 从学术客观性、逻辑衔接（cohesion）、动词精准度、句式简洁度与时态规范（方法用过去时、普适结论用现在时）逐句精修；\n3. 输出【1. 顶刊润色版（Clean）】【2. 关键润色对照与理由（原句 → 改写 → 学术写作要点）】【3. 审稿人视角潜在表达风险提示】；若涉及文献引述，可先检索本地文献库并用 [paper:<id>|p.X] 标出真实出处。',
   },
 ];
 
@@ -279,10 +286,21 @@ export interface AgentSessionSummary {
   messageCount: number;
 }
 
+export interface AgentActiveRunSnapshot {
+  runId: string;
+  sessionId: string;
+  model: string;
+  streamingText: string;
+  streamingReasoning: string;
+  toolCalls: AgentToolStep[];
+  pendingApproval: AgentPendingApproval | null;
+}
+
 export interface AgentSessionDetail extends AgentSessionSummary {
   messages: AgentChatMessage[];
   compaction?: AgentSessionCompaction | null;
   contextUsage?: AgentContextUsage;
+  activeRun?: AgentActiveRunSnapshot | null;
 }
 
 export interface AgentSendRequest {

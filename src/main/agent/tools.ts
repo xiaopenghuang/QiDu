@@ -6,6 +6,9 @@ import type {
   AgentToolArtifact,
   AgentToolPermission,
   AgentTranslatePageInput,
+  Annotation,
+  AnnotationInput,
+  AnnotationStyle,
   DocTranslatedBlock,
   DocTranslationRecord,
   LibrarySnapshot,
@@ -15,7 +18,7 @@ import type {
   TextSearchHit,
 } from '../../shared/contracts';
 import type { LibraryService } from '../library';
-import { extractPdfLayoutsRange, extractPdfPagesRange } from './pdf-pages';
+import { extractPdfLayoutsRange, extractPdfPagesRange, locatePdfQuoteRects } from './pdf-pages';
 import {
   classifyCommandRisk,
   editWorkspaceTextFile,
@@ -37,6 +40,8 @@ export interface AgentLibraryPort {
   deleteNote?(noteId: string): void;
   saveTopicNote(collectionId: string, title: string, text: string, noteId?: string): { id: string; collectionId: string };
   deleteTopicNote?(noteId: string): void;
+  addAnnotation?(input: AnnotationInput): Annotation;
+  deleteAnnotation?(annotationId: string): void;
   updatePaper(paperId: string, patch: { tags?: string[]; collectionId?: string | null; status?: Paper['status'] }): void;
 }
 
@@ -44,7 +49,8 @@ export type AgentUndoPayload =
   | { kind: 'delete_paper_note'; noteId: string; summary: string }
   | { kind: 'delete_topic_note'; topicNoteId: string; summary: string }
   | { kind: 'restore_paper_org'; paperId: string; prev: { tags: string[]; collectionId: string | null; status: Paper['status'] }; summary: string }
-  | { kind: 'delete_memory'; memoryId: string; summary: string };
+  | { kind: 'delete_memory'; memoryId: string; summary: string }
+  | { kind: 'delete_annotation'; annotationId: string; summary: string };
 
 export interface AgentMemoryPort {
   list(): AgentMemoryEntry[];
@@ -73,6 +79,7 @@ export interface AgentToolContext {
   workspace?: WorkspaceRuntimeOptions;
   allowOnlineSearch?: boolean;
   extractPdfRange?: typeof extractPdfPagesRange;
+  locatePdfQuoteRects?: typeof locatePdfQuoteRects;
 }
 
 export interface OpenAiToolDefinition {
@@ -420,6 +427,25 @@ export const AGENT_TOOL_DEFINITIONS: readonly OpenAiToolDefinition[] = [
           timeoutSec: { type: 'integer', description: '超时秒数（10-600，默认按设置）' },
         },
         required: ['command'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'annotate_paper',
+      description: '【写入·直接操作 PDF 批注】在指定本地 PDF 论文的指定页码上，精确定位原文句子的真实页面坐标并添加彩色高亮/下划线/波浪线批注（绑定 sha256+页码+坐标，不修改原始 PDF，支持一键撤销）。推荐配色语义：yellow=核心结论/创新点，blue=方法架构/公式，green=数据集/实验基线，pink=局限性/审稿质疑。',
+      parameters: {
+        type: 'object',
+        properties: {
+          paperId: { type: 'string', description: '目标论文 paperId' },
+          page: { type: 'integer', description: '1-based 页码（必须与原文所在页完全一致）' },
+          quote: { type: 'string', description: '必须从该页原文精确摘取的连续词句（建议 20–240 字符，便于精准定位页面坐标）' },
+          color: { type: 'string', enum: ['yellow', 'green', 'blue', 'pink'], description: '高亮颜色：yellow（核心/创新）、blue（方法/公式）、green（数据/基线）、pink（局限/质疑）' },
+          style: { type: 'string', enum: ['highlight', 'underline', 'squiggly'], description: '标注样式（默认 highlight 高亮）' },
+          comment: { type: 'string', description: '可选精炼批注评论（中文，说明为何划出此句）' },
+        },
+        required: ['paperId', 'page', 'quote'],
       },
     },
   },
@@ -1191,6 +1217,88 @@ export function prepareAgentToolCall(
       };
     }
 
+    case 'annotate_paper': {
+      const paperId = asString(args.paperId, 100);
+      const page = asInt(args.page, 1, 1, 10000);
+      const quote = typeof args.quote === 'string' ? args.quote.trim().slice(0, 1200) : '';
+      const colorRaw = asString(args.color, 20);
+      const color: Annotation['color'] =
+        colorRaw === 'green' || colorRaw === 'blue' || colorRaw === 'pink' ? colorRaw : 'yellow';
+      const styleRaw = asString(args.style, 20);
+      const style: AnnotationStyle =
+        styleRaw === 'underline' || styleRaw === 'squiggly' ? styleRaw : 'highlight';
+      const comment = typeof args.comment === 'string' ? args.comment.trim().slice(0, 4000) : '';
+      const colorLabels: Record<Annotation['color'], string> = {
+        yellow: '黄色',
+        blue: '蓝色',
+        green: '绿色',
+        pink: '粉色',
+      };
+      const snap = ctx.library.snapshot();
+      const paper = snap.papers.find(p => p.id === paperId);
+      const targetTitle = paper ? paperDisplayTitle(paper) : paperId || '未知论文';
+      return {
+        name: toolName,
+        label: '在 PDF 添加高亮批注',
+        permission: 'write',
+        autoApproveInWorkspace: true,
+        argsSummary: `《${targetTitle.slice(0, 20)}》p.${page} · ${colorLabels[color]}${comment ? '批注' : '高亮'}`,
+        preview: [
+          `目标论文：${targetTitle}（第 ${page} 页）`,
+          `样式配色：${colorLabels[color]} · ${style === 'underline' ? '下划线' : style === 'squiggly' ? '波浪线' : '荧光高亮'}`,
+          `原文摘句：“${quote.slice(0, 260)}${quote.length > 260 ? '…' : ''}”`,
+          comment ? `批注评论：${comment.slice(0, 400)}` : '',
+        ].filter(Boolean).join('\n'),
+        async execute() {
+          if (!ctx.library.addAnnotation) throw new Error('当前环境不支持自动写入 PDF 批注');
+          if (!paper) throw new Error(`找不到本地论文（paperId: ${paperId}）`);
+          if (!quote || quote.length < 3) throw new Error('quote 摘录内容过短，请提供该页上的原文句子');
+
+          const bytes = ctx.library.readPdf(paper.id);
+          const locator = ctx.locatePdfQuoteRects ?? locatePdfQuoteRects;
+          const located = await locator(bytes, page, quote);
+          if (!located || located.rects.length === 0) {
+            return {
+              output: JSON.stringify({
+                annotated: false,
+                reason: `未能在第 ${page} 页的 PDF 文本坐标中定位到该句，请先调用 read_paper_pages 核对精确原文或缩短摘句重试。`,
+              }),
+              summary: `第 ${page} 页未定位到该句`,
+            };
+          }
+
+          const created = ctx.library.addAnnotation({
+            paperId: paper.id,
+            page,
+            kind: comment ? 'comment' : 'highlight',
+            style,
+            color,
+            quote: located.matchedQuote,
+            comment,
+            rects: located.rects,
+          });
+          return {
+            output: JSON.stringify({
+              annotated: true,
+              annotationId: created.id,
+              paperId: paper.id,
+              page: created.page,
+              color: created.color,
+              rectCount: created.rects.length,
+              matchedQuote: created.quote.slice(0, 200),
+            }),
+            summary: `已在第 ${page} 页标${colorLabels[color]}（${created.rects.length} 行）`,
+            mutatedLibrary: true,
+            undoAction: {
+              kind: 'delete_annotation',
+              annotationId: created.id,
+              summary: `已撤销第 ${page} 页的${colorLabels[color]}批注`,
+            },
+          };
+        },
+      };
+    }
+
     default:
       return {
         name: toolName,
@@ -1214,6 +1322,8 @@ export function adaptLibraryForAgent(library: LibraryService): AgentLibraryPort 
     deleteNote: noteId => library.deleteNote(noteId),
     saveTopicNote: (collectionId, title, text, noteId) => library.saveTopicNote(collectionId, title, text, noteId),
     deleteTopicNote: noteId => library.deleteTopicNote(noteId),
+    addAnnotation: input => library.addAnnotation(input),
+    deleteAnnotation: annotationId => library.deleteAnnotation(annotationId),
     updatePaper: (paperId, patch) => library.updatePaper(paperId, patch),
   };
 }
