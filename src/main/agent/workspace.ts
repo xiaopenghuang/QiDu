@@ -120,7 +120,7 @@ export function resolveWorkspaceFilePath(
 ): { absPath: string; relPath: string; insideWorkspace: boolean } {
   const ws = opts.workspaceDir.trim();
   if (!ws) {
-    throw new Error('尚未设置科研实验工作区目录，请先在顶部或「Agent 设置 → 行为与画像」中选择一个非 C 盘文件夹');
+    throw new Error('尚未设置实验工作区目录，请先在顶部或「栖研设置 → 行为与画像」中选择工作区文件夹');
   }
   const realWs = resolveRealIfPossible(ws);
   if (!existsSync(realWs) || !statSync(realWs).isDirectory()) {

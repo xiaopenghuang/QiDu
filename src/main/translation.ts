@@ -43,7 +43,7 @@ interface StoredPublicConfig {
 const MAX_TRANSLATE_CHARS = 4500;
 const MAX_CACHE_ENTRIES = 2000;
 const DEFAULT_TIMEOUT_MS = 18000;
-const AI_TIMEOUT_MS = 35000;
+const AI_TIMEOUT_MS = 65000;
 
 function validSecret(value: unknown, label: string): string {
   if (typeof value !== 'string' || value.length > 512) throw new Error(`${label}长度无效（最多 512 字符）`);

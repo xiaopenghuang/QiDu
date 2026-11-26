@@ -87,8 +87,11 @@ const MAX_CONTEXT_WINDOW_TOKENS = 1000000;
 const DEFAULT_AUTO_COMPACT_THRESHOLD = 0.75;
 const KEEP_RECENT_MESSAGES = 4;
 const MAX_REJECTIONS_PER_RUN = 2;
-const REQUEST_TIMEOUT_MS = 60000;
+const STREAM_IDLE_TIMEOUT_MS = 90_000;
+const STREAM_HARD_CAP_MS = 300_000;
 const MODELS_TIMEOUT_MS = 15000;
+const DOC_TRANSLATE_BATCH_MAX_BLOCKS = 10;
+const DOC_TRANSLATE_BATCH_MAX_CHARS = 3600;
 const MAX_HISTORY_MESSAGES_HARD_CAP = 60;
 
 const MAX_IMAGE_DATA_URL_CHARS = 2_800_000;
@@ -648,7 +651,7 @@ export class ResearchAgentService {
     const resolved = await this.resolveRuntimeConfig();
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(resolved.baseUrl).hostname.toLowerCase());
     if (!resolved.apiKey && !isLocal) {
-      throw new Error('请先在「Agent 设置」中配置 API 密钥或本机 Ollama 接口');
+      throw new Error('请先在「栖研设置」中配置 API 密钥或本机 Ollama 接口');
     }
 
     const totalPages = paper.pageCount > 0 ? paper.pageCount : 16;
@@ -852,7 +855,7 @@ export class ResearchAgentService {
     const resolved = await this.resolveRuntimeConfig();
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(resolved.baseUrl).hostname.toLowerCase());
     if (!resolved.apiKey && !isLocal) {
-      throw new Error('请先在「科研助手 → Agent 设置」中配置 API 密钥或本机 Ollama 接口');
+      throw new Error('请先在「栖研 → 栖研设置」中配置 API 密钥或本机 Ollama 接口');
     }
 
     // Inject pinned terminology & writing preference memories for consistent domain translation
@@ -863,35 +866,34 @@ export class ResearchAgentService {
       ? '\n【研究者专业术语与表达约定（请严格遵守）】\n' + termMemories.map(m => `- ${m.title}：${m.content.slice(0, 220)}`).join('\n')
       : '';
 
-    const payloadItems = blocks.map(b => ({
-      id: b.blockId,
-      kind: b.kind,
-      text: b.text.slice(0, 2200),
-    }));
+    const systemContent = [
+      targetLang === 'en'
+        ? '你是严谨的顶刊学术论文翻译引擎，负责将科研论文版面文本块精准译为地道学术英文。'
+        : '你是严谨的顶刊学术论文翻译引擎，负责将科研论文版面文本块精准译为流畅、专业、精炼的学术简体中文。',
+      '【严格版面与学术规范】',
+      '1. 仅输出一个合法的 JSON 对象，键为每个输入块的 "id"，值为对应的纯文本译文字符串，严禁输出额外解释或 Markdown 包装以外的文字。',
+      '2. 原样保留所有行内数学符号、变量名、缩写与文献编号（如 x_i, f(x), O(N²), [12], Fig. 1→图 1, Table 2→表 2），严禁编造或改写公式含义。',
+      '3. 译文需精炼紧凑，自然适配原双栏排版宽度，保持同一页上下文连贯与术语高度一致。',
+    ].join('\n') + glossaryBlock;
 
-    const llmMessages: LlmMessage[] = [
-      {
-        role: 'system',
-        content: [
-          targetLang === 'en'
-            ? '你是严谨的顶刊学术论文翻译引擎，负责将科研论文版面文本块精准译为地道学术英文。'
-            : '你是严谨的顶刊学术论文翻译引擎，负责将科研论文版面文本块精准译为流畅、专业、精炼的学术简体中文。',
-          '【严格版面与学术规范】',
-          '1. 仅输出一个合法的 JSON 对象，键为每个输入块的 "id"，值为对应的纯文本译文字符串，严禁输出额外解释或 Markdown 包装以外的文字。',
-          '2. 原样保留所有行内数学符号、变量名、缩写与文献编号（如 x_i, f(x), O(N²), [12], Fig. 1→图 1, Table 2→表 2），严禁编造或改写公式含义。',
-          '3. 译文需精炼紧凑，自然适配原双栏排版宽度，保持同一页上下文连贯与术语高度一致。',
-        ].join('\n') + glossaryBlock,
-      },
-      {
-        role: 'user',
-        content: [
-          paperTitle ? `论文题名：${paperTitle}` : '',
-          `当前页码：第 ${page} 页（共 ${payloadItems.length} 个正文/标题/图注块）`,
-          '请翻译以下 JSON 数组中的每一个块，并返回 {"<id>": "<译文>"} 格式的 JSON 对象：',
-          JSON.stringify(payloadItems),
-        ].filter(Boolean).join('\n\n'),
-      },
-    ];
+    // Split dense pages into bounded sub-batches so each LLM request stays fast (<25s) and avoids relay gateway timeouts.
+    const batches: Array<typeof blocks> = [];
+    let currentBatch: typeof blocks = [];
+    let currentChars = 0;
+    for (const blk of blocks) {
+      const len = Math.min(blk.text.length, 2200);
+      if (
+        currentBatch.length > 0
+        && (currentBatch.length >= DOC_TRANSLATE_BATCH_MAX_BLOCKS || currentChars + len > DOC_TRANSLATE_BATCH_MAX_CHARS)
+      ) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentChars = 0;
+      }
+      currentBatch.push(blk);
+      currentChars += len;
+    }
+    if (currentBatch.length > 0) batches.push(currentBatch);
 
     const runState: ActiveRun = parentRunState ?? {
       controller: new AbortController(),
@@ -899,42 +901,80 @@ export class ResearchAgentService {
       pendingApproval: null,
     };
 
-    const res = await this.callModelStreaming(
-      resolved.baseUrl,
-      resolved.protocol,
-      resolved.model,
-      'low',
-      resolved.apiKey,
-      0.1,
-      llmMessages,
-      runState,
-      () => {},
-      () => {},
-      null,
-    );
+    const translateBatch = async (batch: typeof blocks): Promise<Record<string, unknown>> => {
+      const payloadItems = batch.map(b => ({
+        id: b.blockId,
+        kind: b.kind,
+        text: b.text.slice(0, 2200),
+      }));
+      const llmMessages: LlmMessage[] = [
+        { role: 'system', content: systemContent },
+        {
+          role: 'user',
+          content: [
+            paperTitle ? `论文题名：${paperTitle}` : '',
+            `当前页码：第 ${page} 页（本批 ${payloadItems.length} 个文本块）`,
+            '请翻译以下 JSON 数组中的每一个块，并返回 {"<id>": "<译文>"} 格式的 JSON 对象：',
+            JSON.stringify(payloadItems),
+          ].filter(Boolean).join('\n\n'),
+        },
+      ];
 
-    const parsed = extractJsonObject(res.text);
-    if (!parsed) {
-      throw new Error('科研 Agent 模型未能返回合法的整页 JSON 译文，请重试或切换更稳定的推理模型');
-    }
+      const res = await this.callModelStreaming(
+        resolved.baseUrl,
+        resolved.protocol,
+        resolved.model,
+        'auto',
+        resolved.apiKey,
+        0.1,
+        llmMessages,
+        runState,
+        () => {},
+        () => {},
+        null,
+      );
+      const parsed = extractJsonObject(res.text);
+      if (!parsed) {
+        throw new Error('栖研模型未能返回合法的整页 JSON 译文，请重试或切换更稳定的模型');
+      }
+      return parsed;
+    };
 
     const out: DocTranslatedBlock[] = [];
-    for (const blk of blocks) {
-      const rawVal = parsed[blk.blockId];
-      const translatedText = typeof rawVal === 'string' ? rawVal.trim().slice(0, 4000) : '';
-      if (!translatedText) continue;
-      out.push({
-        blockId: blk.blockId,
-        page,
-        kind: blk.kind,
-        column: blk.column,
-        rect: blk.rect,
-        fontSizeRatio: blk.fontSizeRatio,
-        lineCount: blk.lineCount,
-        sourceText: blk.text,
-        translatedText,
-        ...(blk.isReference ? { isReference: true } : {}),
-      });
+    for (const batch of batches) {
+      if (runState.aborted || runState.controller.signal.aborted) break;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = await translateBatch(batch);
+      } catch (firstErr) {
+        if (runState.aborted || runState.controller.signal.aborted) throw firstErr;
+        // One automatic retry: if a larger batch timed out or returned truncated JSON, split in half when possible.
+        if (batch.length > 3) {
+          const mid = Math.ceil(batch.length / 2);
+          const left = await translateBatch(batch.slice(0, mid));
+          const right = await translateBatch(batch.slice(mid));
+          parsed = { ...left, ...right };
+        } else {
+          parsed = await translateBatch(batch);
+        }
+      }
+      for (const blk of batch) {
+        const rawVal = parsed[blk.blockId];
+        const translatedText = typeof rawVal === 'string' ? rawVal.trim().slice(0, 4000) : '';
+        if (!translatedText) continue;
+        out.push({
+          blockId: blk.blockId,
+          page,
+          kind: blk.kind,
+          column: blk.column,
+          rect: blk.rect,
+          fontSizeRatio: blk.fontSizeRatio,
+          lineCount: blk.lineCount,
+          sourceText: blk.text,
+          translatedText,
+          ...(blk.isReference ? { isReference: true } : {}),
+        });
+      }
     }
     return out;
   }
@@ -1452,7 +1492,7 @@ export class ResearchAgentService {
     const runtime = await this.resolveRuntimeConfig();
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(runtime.baseUrl).hostname.toLowerCase());
     if (!runtime.apiKey && !isLocal) {
-      throw new Error('尚未配置科研 Agent 模型密钥，无法调用模型压缩上下文');
+      throw new Error('尚未配置栖研模型密钥，无法调用模型压缩上下文');
     }
 
     const toFold = activeMessages.slice(0, activeMessages.length - KEEP_RECENT_MESSAGES);
@@ -1572,7 +1612,7 @@ export class ResearchAgentService {
     if (!rawRequest || typeof rawRequest !== 'object') throw new Error('智能体请求参数无效');
     const messageText = typeof rawRequest.message === 'string' ? rawRequest.message.trim().slice(0, 6000) : '';
     const msgImages = validateAgentImages(rawRequest.images);
-    if (!messageText && msgImages.length === 0) throw new Error('请输入你想让科研助手执行的任务或问题');
+    if (!messageText && msgImages.length === 0) throw new Error('请输入你想让栖研执行的任务或问题');
     const effectiveMessage = messageText || '请结合附带的图片进行专业科研解读并指出关键信息。';
     const scope = validateScope(rawRequest.scope);
     const skillId = validateSkillId(rawRequest.skillId);
@@ -1586,7 +1626,7 @@ export class ResearchAgentService {
     } = runtime;
     const isLocal = LOCAL_HTTP_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
     if (!apiKey && !isLocal) {
-      throw new Error('尚未配置科研 Agent 模型密钥，请点击右上角「Agent 设置」配置接口与密钥');
+      throw new Error('尚未配置栖研模型密钥，请点击右上角「栖研设置」配置接口与密钥');
     }
 
     const now = new Date().toISOString();
@@ -1779,7 +1819,7 @@ export class ResearchAgentService {
       : '6. 科研实验工作区尚未配置：如果用户要求复现代码并运行、画图或编译 LaTeX 成品，请提醒用户先点击顶栏「选择工作区」（建议选择 D/E/I 等非 C 盘文件夹），配置后即可直接写文件并运行。';
 
     return [
-      '你是「栖读（Qidu）」内置的本地专属科研智能体（Research Agent）。',
+      '你是「栖读（Qidu）」内置的本地专属科研智能体「栖研」。',
       '你的核心职责是帮助科研工作者深入阅读、检索、对比、复现实验代码、编写/编译 LaTeX 与整理本地 PDF 文献库。',
       scopeContext,
       '【严格学术与工具准则】',
@@ -2185,7 +2225,23 @@ export class ResearchAgentService {
     const perCallController = new AbortController();
     const onParentAbort = () => perCallController.abort();
     runState.controller.signal.addEventListener('abort', onParentAbort, { once: true });
-    const timer = setTimeout(() => perCallController.abort(), REQUEST_TIMEOUT_MS);
+
+    // Activity-resettable idle timeout so active streaming responses never abort prematurely at 60s,
+    // plus a generous hard ceiling (5 min) to prevent indefinite hangs.
+    let timedOutReason: 'idle' | 'hard' | null = null;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        timedOutReason = 'idle';
+        perCallController.abort();
+      }, STREAM_IDLE_TIMEOUT_MS);
+    };
+    const hardTimer = setTimeout(() => {
+      timedOutReason = 'hard';
+      perCallController.abort();
+    }, STREAM_HARD_CAP_MS);
+    armIdleTimer();
 
     try {
       const response = await fetchFn(req.endpoint, {
@@ -2194,6 +2250,7 @@ export class ResearchAgentService {
         body: req.body,
         signal: perCallController.signal,
       });
+      armIdleTimer();
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -2205,14 +2262,27 @@ export class ResearchAgentService {
         throw new Error(`AI 模型请求失败（HTTP ${response.status}）`);
       }
 
-      return await readProtocolResponse(response, protocol, onDelta, onReasoningDelta);
+      return await readProtocolResponse(
+        response,
+        protocol,
+        delta => {
+          armIdleTimer();
+          onDelta(delta);
+        },
+        rDelta => {
+          armIdleTimer();
+          onReasoningDelta(rDelta);
+        },
+      );
     } catch (cause) {
       if (perCallController.signal.aborted && !runState.aborted) {
-        throw new Error(`AI 模型响应超时（>${Math.round(REQUEST_TIMEOUT_MS / 1000)}s），请重试或更换更快的模型`);
+        const secs = Math.round((timedOutReason === 'hard' ? STREAM_HARD_CAP_MS : STREAM_IDLE_TIMEOUT_MS) / 1000);
+        throw new Error(`AI 模型响应超时（>${secs}s 无输出），请重试或更换更快的模型`);
       }
       throw cause;
     } finally {
-      clearTimeout(timer);
+      if (idleTimer) clearTimeout(idleTimer);
+      clearTimeout(hardTimer);
       runState.controller.signal.removeEventListener('abort', onParentAbort);
     }
   }
@@ -2221,6 +2291,6 @@ export class ResearchAgentService {
     if (cause instanceof Error && /AI|密钥|HTTP|配置|超时|地址|模型|参数/.test(cause.message)) {
       return cause.message;
     }
-    return '科研智能体连接失败，请检查网络、代理或 AI 接口地址后重试';
+    return '栖研连接失败，请检查网络、代理或 AI 接口地址后重试';
   }
 }

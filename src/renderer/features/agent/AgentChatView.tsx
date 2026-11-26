@@ -1250,7 +1250,7 @@ export function AgentChatView({
           value={input}
           maxLength={6000}
           disabled={disabled}
-          aria-label="向科研智能体提问或下达研究任务"
+          aria-label="向栖研提问或下达研究任务"
           placeholder={
             compact
               ? '追问本篇方法、粘贴图表/公式截图（Ctrl+V），或整理笔记（Enter 发送）'
@@ -1438,7 +1438,7 @@ export function AgentChatView({
               <button
                 type="submit"
                 className="primary agent-send-circle"
-                aria-label="发送给科研智能体"
+                aria-label="发送给栖研"
                 title="发送 (Enter)"
                 disabled={busy || (!input.trim() && attachedImages.length === 0)}
               >
@@ -1456,7 +1456,7 @@ export function AgentChatView({
   return (
     <div
       className={'agent-chat' + (compact ? ' is-compact' : '') + (isEmpty ? ' is-home' : ' is-conversing')}
-      aria-label="专属科研智能体对话"
+      aria-label="栖研对话"
     >
       {!compact && isEmpty && <div className="agent-ambient-bg" aria-hidden="true" />}
 
@@ -1467,7 +1467,7 @@ export function AgentChatView({
               <div className="agent-hero-head is-compact">
                 <AgentLogoMark className="agent-hero-logo" size={32} motion="idle" />
                 <div>
-                  <h2>本篇论文科研 Agent</h2>
+                  <h2>栖研 · 本篇论文</h2>
                   <p className="agent-hero-sub">翻阅《{scopeLabel}》原文与批注</p>
                 </div>
               </div>
@@ -1603,7 +1603,7 @@ export function AgentChatView({
                   <div className="agent-msg-head">
                     <span className="agent-msg-role">
                       <AgentLogoMark className="agent-msg-avatar" size={18} motion="none" />
-                      <span>科研 Agent{msg.model ? ' · ' + msg.model : ''}</span>
+                      <span>栖研{msg.model ? ' · ' + msg.model : ''}</span>
                     </span>
                   </div>
                 )}
@@ -1764,7 +1764,7 @@ export function AgentChatView({
                     >
                       {copiedActionKey === `${msg.id}:gbt` ? '已复制 GB/T 7714 ✓' : '复制 GB/T 7714'}
                     </button>
-                    {onSaveToNote && <button type="button" disabled={busy} onClick={() => onSaveToNote('科研 Agent 对话摘录', msg.content)}>转存草稿</button>}
+                    {onSaveToNote && <button type="button" disabled={busy} onClick={() => onSaveToNote('栖研对话摘录', msg.content)}>转存草稿</button>}
                   </div>
                 )}
               </div>
@@ -1797,7 +1797,7 @@ export function AgentChatView({
             <div className="agent-msg-head">
               <span className="agent-msg-role">
                 <AgentLogoMark className="agent-msg-avatar" size={18} motion="thinking" />
-                <span>科研 Agent{streamingModel ? ' · ' + streamingModel : ''}</span>
+                <span>栖研{streamingModel ? ' · ' + streamingModel : ''}</span>
               </span>
               <span className="agent-thinking-shimmer">
                 {pendingApproval ? '等待你的审批…' : streamingReasoning && !streamingText ? '深度思考中…' : '正在查证原文…'}
@@ -1863,7 +1863,7 @@ export function AgentChatView({
         {error && (
           <div className="agent-error-box" role="alert">
             <span>{error}</span>
-            {onOpenSettings && <button type="button" onClick={onOpenSettings}>打开 Agent 设置</button>}
+            {onOpenSettings && <button type="button" onClick={onOpenSettings}>打开栖研设置</button>}
           </div>
         )}
         <div ref={bottomRef} />

@@ -670,7 +670,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
       <div className="app-titlebar" aria-hidden="true">
         <span className="app-titlebar-brand"><img className="app-titlebar-icon" src={qiduIconUrl} alt="" width={18} height={18} /><span>栖读</span></span>
         <span className="app-titlebar-sep">/</span>
-        <span className="app-titlebar-context">{scene === 'academic' ? '学术搜索' : scene === 'agent' ? '科研助手' : title}</span>
+        <span className="app-titlebar-context">{scene === 'academic' ? '学术搜索' : scene === 'agent' ? '栖研' : title}</span>
       </div>
       <div className="workbench">
       <div className={'navigation-shell' + (navCollapsed ? ' is-collapsed' : '')} style={{ width: navCollapsed ? 40 : navigation.width }} inert={overlayDetails}>
@@ -679,7 +679,7 @@ function LibraryWorkspaceContent({ api }: { api: QiduAPI }) {
           <div className="import-area sidebar-top-actions"><Button className="primary import-button" onClick={importFiles} disabled={locked || reading || scene !== 'library'}><Icon name="plus" />导入 PDF</Button><button type="button" className="panel-toggle" aria-label="收起侧边栏" title="收起侧边栏" onClick={() => collapseNavigation(true)}><Icon name="panelLeft" size={15} /></button></div>
           <nav className="primary-nav" aria-label="研究工作区">
             <button type="button" className={'nav-item academic-search-entry' + (scene === 'academic' ? ' active' : '')} aria-current={scene === 'academic' ? 'page' : undefined} aria-controls="academic-search-scene" disabled={reading || locked} onClick={() => changeScene('academic')}><Icon name="search" /><span>学术搜索</span></button>
-            <button type="button" className={'nav-item academic-search-entry' + (scene === 'agent' ? ' active' : '')} aria-current={scene === 'agent' ? 'page' : undefined} aria-controls="research-agent-scene" disabled={reading || locked} onClick={() => changeScene('agent')}><AgentLogoMark className="agent-nav-logo" size={18} motion={scene === 'agent' ? 'idle' : 'none'} /><span>科研助手</span></button>
+            <button type="button" className={'nav-item academic-search-entry' + (scene === 'agent' ? ' active' : '')} aria-current={scene === 'agent' ? 'page' : undefined} aria-controls="research-agent-scene" disabled={reading || locked} onClick={() => changeScene('agent')}><AgentLogoMark className="agent-nav-logo" size={18} motion={scene === 'agent' ? 'idle' : 'none'} /><span>栖研</span></button>
           </nav>
           <nav className="library-nav" aria-label="文献库">
             {([['all', '全部文献', 'library'], ['starred', '我的收藏', 'star'], ['unread', '未读', 'unread'], ['reading', '在读', 'reading'], ['read', '已读', 'read'], ['trash', '回收站', 'trash']] as const satisfies readonly [string, string, LibraryIconName][]).map(([key, label, icon]) => <button type="button" key={key} disabled={reading || locked} aria-current={scene === 'library' && filter === key ? 'page' : undefined} className={'nav-item ' + (scene === 'library' && filter === key ? 'active' : '')} onClick={() => changeFilter(key)}><Icon name={icon} /><span>{label}</span><small>{key === 'trash' ? snapshot.trash.length : snapshot.papers.filter(p => key === 'all' || (key === 'starred' ? p.starred : p.status === key)).length}</small></button>)}

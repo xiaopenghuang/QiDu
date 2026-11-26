@@ -181,7 +181,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       setMemories(memList);
       setCustomSkills(skillList);
     }).catch(cause => {
-      if (!cancelled) setErrorMsg(cleanError(cause, '读取 Agent 设置失败'));
+      if (!cancelled) setErrorMsg(cleanError(cause, '读取栖研设置失败'));
     });
     return () => { cancelled = true; };
   }, [api, open]);
@@ -552,7 +552,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
     <dialog
       ref={dialogRef}
       className="agent-settings-dialog"
-      aria-label="科研 Agent 专属设置"
+      aria-label="栖研设置"
       onCancel={event => {
         event.preventDefault();
         if (!busy) onClose();
@@ -565,12 +565,12 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
             <AgentLogoMark className="agent-settings-logo" size={30} motion="idle" />
             <div>
               <h2>
-                科研 Agent 设置
+                栖研设置
                 <HelpTip text="管理中转协议、多模型切换、长期研究记忆、自定义技能与权限（密钥均经系统安全存储加密）。" align="left" />
               </h2>
             </div>
           </div>
-          <button type="button" className="agent-settings-close" aria-label="关闭 Agent 设置" disabled={busy} onClick={onClose}>×</button>
+          <button type="button" className="agent-settings-close" aria-label="关闭栖研设置" disabled={busy} onClick={onClose}>×</button>
         </div>
 
         <nav className="agent-settings-tabs" role="tablist" aria-label="设置分组">
@@ -626,7 +626,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
         <div className="agent-settings-body">
           {settings?.inheritedFromTranslation && (
             <div className="agent-settings-banner">
-              当前临时沿用「划词翻译」的 AI 配置；保存后即转为科研 Agent 独立配置。
+              当前临时沿用「划词翻译」的 AI 配置；保存后即转为栖研独立配置。
             </div>
           )}
 
@@ -1484,7 +1484,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
           <div className="agent-settings-footer-btns">
             <button type="button" disabled={busy} onClick={onClose}>关闭</button>
             <button type="submit" className="primary" disabled={busy || !baseUrl.trim() || !model.trim()}>
-              {saving ? '保存中…' : '保存 Agent 设置'}
+              {saving ? '保存中…' : '保存栖研设置'}
             </button>
           </div>
         </footer>

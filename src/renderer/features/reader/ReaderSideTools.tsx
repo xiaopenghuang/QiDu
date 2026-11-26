@@ -509,17 +509,17 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual,
     <div className="reader-side-ai" aria-label="AI 文献辅助">
       <div className="reader-ai-top-row">
         <div className="reader-ai-mode-switch" role="group" aria-label="AI 辅助模式">
-          <button type="button" className={mode === 'agent' ? 'is-active' : ''} aria-pressed={mode === 'agent'} onClick={() => setMode('agent')}>科研 Agent</button>
+          <button type="button" className={mode === 'agent' ? 'is-active' : ''} aria-pressed={mode === 'agent'} onClick={() => setMode('agent')}>栖研</button>
           <button type="button" className={mode === 'quick' ? 'is-active' : ''} aria-pressed={mode === 'quick'} onClick={() => setMode('quick')}>快速速览</button>
         </div>
-        <button type="button" className="reader-ai-settings-btn" title="配置科研 Agent 模型与参数" onClick={() => setShowAgentSettings(true)}>设置</button>
+        <button type="button" className="reader-ai-settings-btn" title="配置栖研模型与参数" onClick={() => setShowAgentSettings(true)}>设置</button>
       </div>
 
       {mode === 'agent' ? (
         <>
           <div className="reader-ai-session-bar">
             <select
-              aria-label="切换科研 Agent 对话"
+              aria-label="切换栖研对话"
               value={agentSessionId ?? ''}
               disabled={busy}
               onChange={event => setAgentSessionId(event.target.value || null)}

@@ -960,7 +960,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
           }
         } catch (cause) {
           failedCount++;
-          setActionError('科研 Agent 整页精译失败：' + errorText(cause));
+          setActionError('栖研整页精译失败：' + errorText(cause));
           docTranslateAbortRef.current = true;
           break;
         }
@@ -1684,7 +1684,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
           }}
         >
           <option value="agent">
-            ✦ 科研 Agent{docAgentModelName ? ` (${docAgentModelName.length > 24 ? docAgentModelName.slice(0, 23) + '…' : docAgentModelName})` : ''}{docAgentConfigured ? ' · 整页精译' : '（需配置）'}
+            ✦ 栖研{docAgentModelName ? ` (${docAgentModelName.length > 24 ? docAgentModelName.slice(0, 23) + '…' : docAgentModelName})` : ''}{docAgentConfigured ? ' · 整页精译' : '（需配置）'}
           </option>
           {TRANSLATION_PROVIDERS.map(item => (
             <option key={item.id} value={item.id}>

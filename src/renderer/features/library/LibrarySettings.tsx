@@ -79,8 +79,8 @@ const SETTINGS_CATEGORIES: readonly {
   },
   {
     id: 'agent',
-    label: '科研 Agent',
-    title: '科研 Agent',
+    label: '栖研',
+    title: '栖研',
     icon: (
       <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z" />
@@ -322,7 +322,7 @@ export function LibrarySettings({
                     <div className="qidu-settings-card-head">
                       <h4>
                         界面外观
-                        <HelpTip text="切换文献库、阅读器外框与科研助手的全局主题；阅读器纸张底色可在阅读器内单独设置。" align="left" />
+                        <HelpTip text="切换文献库、阅读器外框与栖研的全局主题；阅读器纸张底色可在阅读器内单独设置。" align="left" />
                       </h4>
                     </div>
                     <div className="qidu-theme-grid" role="group" aria-label="选择外观主题">
@@ -518,7 +518,7 @@ export function LibrarySettings({
 
             {category === 'agent' && open && (
               <>
-                <section className="qidu-settings-card" aria-label="科研 Agent 概览">
+                <section className="qidu-settings-card" aria-label="栖研概览">
                   <div className="qidu-settings-card-head">
                     <h4>模型与连接</h4>
                     <button type="button" className="primary" disabled={busy} onClick={() => setShowFullAgentDialog(true)}>

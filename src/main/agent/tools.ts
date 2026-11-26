@@ -890,7 +890,7 @@ export function prepareAgentToolCall(
           `目标文献：${targetTitle}`,
           `翻译范围：第 ${startPage} 页至第 ${endPage} 页（${skipReferences ? '自动跳过参考文献' : '包含参考文献'}）`,
           `目标语言：${targetLang === 'en' ? '英文' : '学术中文'}（自动应用已置顶术语记忆，保留全部公式与图表）`,
-          '说明：按页批量调用当前科研 Agent 大模型并写入本地双语对照缓存，译完可一键打开左右双语对照阅读或导出双语 PDF。',
+          '说明：按页批量调用当前栖研大模型并写入本地双语对照缓存，译完可一键打开左右双语对照阅读或导出双语 PDF。',
         ].join('\n'),
         async execute() {
           if (!ctx.docTranslator) throw new Error('当前环境未挂载版面翻译引擎');

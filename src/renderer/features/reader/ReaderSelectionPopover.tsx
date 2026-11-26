@@ -466,7 +466,7 @@ export function ReaderAnnotationBubble({
       </div>
       {currentStyle === 'area' && onAskAreaVision && (
         <div className="reader-bubble-vision-row" role="group" aria-label="多模态 AI 解读框选区域">
-          <button type="button" className="reader-bubble-vision-btn" disabled={busy} title="发送给多模态科研 Agent 解读该图表或示意图" onClick={() => onAskAreaVision('explain')}>
+          <button type="button" className="reader-bubble-vision-btn" disabled={busy} title="发送给多模态栖研解读该图表或示意图" onClick={() => onAskAreaVision('explain')}>
             <span>✦ AI 解读图表</span>
           </button>
           <button type="button" className="reader-bubble-vision-btn" disabled={busy} title="识别框选公式为 LaTeX 并拆解符号含义" onClick={() => onAskAreaVision('formula')}>

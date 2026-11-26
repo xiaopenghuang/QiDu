@@ -181,11 +181,11 @@ export function ResearchAgentScene({
       className="agent-scene"
       hidden={!active}
       inert={!active}
-      aria-label="专属科研智能体工作区"
+      aria-label="栖研工作区"
     >
       <header className="agent-scene-topbar">
         <div className="agent-scene-topbar-left">
-          <div className="agent-mode-switch" role="tablist" aria-label="科研助手工作模式">
+          <div className="agent-mode-switch" role="tablist" aria-label="栖研工作模式">
             <button
               type="button"
               role="tab"
@@ -277,7 +277,7 @@ export function ResearchAgentScene({
             <button
               type="button"
               className="agent-model-pill is-unconfigured"
-              title="点击配置科研 Agent 模型与中转接口"
+              title="点击配置栖研模型与中转接口"
               onClick={() => setShowSettings(true)}
             >
               <span className="agent-model-dot" aria-hidden="true" />
@@ -287,14 +287,14 @@ export function ResearchAgentScene({
           <button
             type="button"
             className="agent-settings-trigger"
-            aria-label="打开科研 Agent 设置"
+            aria-label="打开栖研设置"
             onClick={() => setShowSettings(true)}
           >
             <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
-            <span>Agent 设置</span>
+            <span>栖研设置</span>
           </button>
         </div>
       </header>
@@ -302,7 +302,7 @@ export function ResearchAgentScene({
       {viewMode === 'chat' && agentSettings?.writePolicy === 'full' && (
         <div className="agent-full-access-banner" role="status">
           <span>
-            ⚡ <strong>完全开放模式</strong>：Agent 将免审批直接读写文件与执行本机命令（文献库防误改保护：{agentSettings.protectLibrary ? '已开启' : '已关闭'}）
+            ⚡ <strong>完全开放模式</strong>：栖研将免审批直接读写文件与执行本机命令（文献库防误改保护：{agentSettings.protectLibrary ? '已开启' : '已关闭'}）
           </span>
           <button type="button" onClick={() => void handleSelectWritePolicy('ask')}>切回审批模式</button>
         </div>
