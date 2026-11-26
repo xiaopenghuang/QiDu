@@ -468,6 +468,15 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual,
     return () => { cancelled = true; };
   }, [api, handoffSession?.sessionId, loadAgentSessions, loadCustomSkills, paper.id]);
 
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<AgentSettings>).detail;
+      if (detail) setAgentSettings(detail);
+    };
+    window.addEventListener('qidu:agent-settings-changed', onChanged);
+    return () => window.removeEventListener('qidu:agent-settings-changed', onChanged);
+  }, []);
+
   const runOverview = async (forceRefresh = false) => {
     if (loading) return;
     setLoading('overview'); setError('');
@@ -547,10 +556,12 @@ export function ReaderAiPanel({ api, paper, busy, handoffSession, pendingVisual,
             onSelectModel={async modelId => {
               const updated = await api.updateAgentSettings({ model: modelId });
               setAgentSettings(updated);
+              window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
             }}
             onSelectReasoning={async effort => {
               const updated = await api.updateAgentSettings({ reasoningEffort: effort });
               setAgentSettings(updated);
+              window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
             }}
             onSessionResolved={id => {
               setAgentSessionId(id);

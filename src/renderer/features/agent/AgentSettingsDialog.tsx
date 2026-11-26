@@ -293,6 +293,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       setSettings(updated);
       setApiKeyInput('');
       setStatusMsg('已清除保存的 Agent API Key');
+      window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
       onSaved?.(updated);
     } catch (cause) {
       setErrorMsg(cleanError(cause, '清除密钥失败'));
@@ -458,6 +459,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       setSettings(updated);
       setWorkspaceDir(updated.workspaceDir);
       setStatusMsg(`已绑定科研实验工作区：${updated.workspaceDir}`);
+      window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
       onSaved?.(updated);
     } catch (cause) {
       setErrorMsg(cleanError(cause, '选择工作区目录失败'));
@@ -534,6 +536,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       setCustomModelInput('');
       setApiKeyInput('');
       setStatusMsg(`已保存（${AGENT_API_PROTOCOLS.find(p => p.id === updated.protocol)?.label ?? updated.protocol} · 默认 ${updated.model} · 共 ${updated.availableModels.length} 个模型）`);
+      window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
       onSaved?.(updated);
     } catch (cause) {
       setErrorMsg(cleanError(cause, '保存设置失败'));

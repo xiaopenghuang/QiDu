@@ -843,6 +843,36 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
     };
   }, [paper.sha256]);
 
+  // Keep doc-translation engine labels in sync whenever Agent/Translation settings change or this retained tab reactivates
+  useEffect(() => {
+    const onAgentSettingsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ configured?: boolean; model?: string }>).detail;
+      if (detail && typeof detail.model === 'string') {
+        setDocAgentConfigured(Boolean(detail.configured));
+        setDocAgentModelName(detail.model);
+      }
+    };
+    window.addEventListener('qidu:agent-settings-changed', onAgentSettingsChanged);
+    return () => window.removeEventListener('qidu:agent-settings-changed', onAgentSettingsChanged);
+  }, []);
+
+  useEffect(() => {
+    if (!active && !showDocTranslateRibbon) return;
+    let cancelled = false;
+    void Promise.all([
+      apiRef.current.agentSettings().catch(() => null),
+      apiRef.current.translationSettings().catch(() => null),
+    ]).then(([agSettings, trSettings]) => {
+      if (cancelled) return;
+      if (agSettings) {
+        setDocAgentConfigured(agSettings.configured);
+        setDocAgentModelName(agSettings.model || '');
+      }
+      if (trSettings) setDocTranslateSettings(trSettings);
+    });
+    return () => { cancelled = true; };
+  }, [active, showDocTranslateRibbon]);
+
   // Honor explicit "open bilingual view" handoff from Research Agent's `translate_paper_layout` tool
   useEffect(() => {
     if (!handoffBilingual || handoffBilingual.nonce === appliedBilingualNonce.current) return;
@@ -1654,7 +1684,7 @@ function ReaderSession({ paper, annotations, notes, api, onChanged, onClose, onS
           }}
         >
           <option value="agent">
-            ✦ 科研 Agent{docAgentModelName ? ` (${docAgentModelName.slice(0, 18)})` : ''}{docAgentConfigured ? ' · 整页精译' : '（需配置）'}
+            ✦ 科研 Agent{docAgentModelName ? ` (${docAgentModelName.length > 24 ? docAgentModelName.slice(0, 23) + '…' : docAgentModelName})` : ''}{docAgentConfigured ? ' · 整页精译' : '（需配置）'}
           </option>
           {TRANSLATION_PROVIDERS.map(item => (
             <option key={item.id} value={item.id}>

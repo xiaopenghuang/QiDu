@@ -92,26 +92,41 @@ export function ResearchAgentScene({
     if (!clean) return;
     const updated = await api.updateAgentSettings({ model: clean });
     setAgentSettings(updated);
+    window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
   }, [api]);
 
   const handleSelectReasoning = useCallback(async (effort: AgentReasoningEffort) => {
     const updated = await api.updateAgentSettings({ reasoningEffort: effort });
     setAgentSettings(updated);
+    window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
   }, [api]);
 
   const handleSelectWritePolicy = useCallback(async (policy: AgentWritePolicy) => {
     try {
       const updated = await api.updateAgentSettings({ writePolicy: policy });
       setAgentSettings(updated);
+      window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
     } catch { /* ignore */ }
   }, [api]);
 
   const handlePickWorkspaceDir = useCallback(async () => {
     try {
       const updated = await api.agentSelectWorkspaceDir();
-      if (updated) setAgentSettings(updated);
+      if (updated) {
+        setAgentSettings(updated);
+        window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
+      }
     } catch { /* ignore */ }
   }, [api]);
+
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<AgentSettings>).detail;
+      if (detail) setAgentSettings(detail);
+    };
+    window.addEventListener('qidu:agent-settings-changed', onChanged);
+    return () => window.removeEventListener('qidu:agent-settings-changed', onChanged);
+  }, []);
 
   const activePermissionMeta = useMemo(
     () => AGENT_PERMISSION_MODES.find(m => m.id === (agentSettings?.writePolicy ?? 'ask')) ?? AGENT_PERMISSION_MODES[1],

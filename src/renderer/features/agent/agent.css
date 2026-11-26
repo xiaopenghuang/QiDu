@@ -2461,7 +2461,11 @@
   text-align: left;
   gap: 5px;
   padding: 9px 10px;
+  min-width: 0;
   min-height: 0;
+  height: auto;
+  white-space: normal;
+  overflow: hidden;
   border-radius: 8px;
   border: 1px solid var(--line, #e5e3dc);
   background: var(--paper, #ffffff);
@@ -2480,6 +2484,7 @@
 
 .agent-protocol-card-top {
   width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2489,6 +2494,8 @@
   font-size: 12px;
   font-weight: 650;
   color: var(--ink, #1c1b18);
+  white-space: normal;
+  word-break: break-word;
 }
 
 .agent-protocol-card.is-active strong {
@@ -2500,6 +2507,8 @@
   font-size: 10.5px;
   color: var(--green, #1f4e43);
   opacity: 0.88;
+  white-space: normal;
+  word-break: break-all;
 }
 
 .agent-protocol-card small {
@@ -2507,6 +2516,9 @@
   line-height: 1.45;
   color: var(--muted, #78756d);
   font-weight: 400;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .agent-endpoint-preview {
@@ -5017,7 +5029,11 @@
   text-align: left;
   gap: 4px;
   padding: 9px 10px;
+  min-width: 0;
   min-height: 0;
+  height: auto;
+  white-space: normal;
+  overflow: hidden;
   border-radius: 8px;
   border: 1px solid var(--line, #e5e3dc);
   background: var(--paper, #ffffff);
@@ -5027,12 +5043,17 @@
   font-size: 12px;
   font-weight: 650;
   color: var(--ink, #1c1b18);
+  white-space: normal;
 }
 
 .agent-perm-card small {
   font-size: 11px;
   line-height: 1.45;
   color: var(--muted, #78756d);
+  font-weight: 400;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .agent-perm-card.is-active {
