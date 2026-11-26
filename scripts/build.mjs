@@ -10,4 +10,6 @@ for (const folder of ['cmaps', 'standard_fonts', 'wasm']) {
 }
 await mkdir('dist/assets/icons', { recursive: true });
 await cp('assets/icons', 'dist/assets/icons', { recursive: true });
-console.log('Desktop main/preload/renderer and offline PDF assets built.');
+await mkdir('dist/skills', { recursive: true });
+await cp('skills', 'dist/skills', { recursive: true });
+console.log('Desktop main/preload/renderer, skills and offline PDF assets built.');
