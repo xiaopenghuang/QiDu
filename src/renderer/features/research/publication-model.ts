@@ -24,6 +24,30 @@ export function rankingResultNotice(result: JournalRankingResult): string {
   if (result.state === 'not-configured') return '请在设置中配置 easyScholar 密钥。';
   return '';
 }
+const LIST_RANKING_PRIORITY: Record<string, number> = {
+  sciUpTop: 1,
+  sciUp: 2,
+  sci: 3,
+  ssci: 4,
+  ccf: 5,
+  sciif: 6,
+  eii: 7,
+  cssci: 8,
+  cscd: 9,
+  pku: 10,
+  zhongguokejihexin: 11,
+  sciif5: 20,
+  sciBase: 21,
+  sciUpSmall: 22,
+};
+
+export function prioritizeRankingMetrics(metrics: readonly JournalRankMetric[]): JournalRankMetric[] {
+  return metrics
+    .map((metric, index) => ({ metric, index, rank: LIST_RANKING_PRIORITY[metric.key] ?? 50 }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(item => item.metric);
+}
+
 export function rankingTag(metric: JournalRankMetric): { text: string; tone: string } {
   const value = metric.value.trim();
   if (metric.key === 'pku') return { text: value === '1' ? '北大中文核心' : `北大核心 ${value}`, tone: 'core' };

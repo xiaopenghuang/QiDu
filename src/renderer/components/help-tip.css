@@ -1,0 +1,84 @@
+.qidu-help-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 5px;
+  border-radius: 50%;
+  color: var(--muted, #8a867e);
+  vertical-align: middle;
+  cursor: help;
+  flex: none;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.qidu-help-tip:hover,
+.qidu-help-tip:focus-visible {
+  color: var(--green, #1f4e43);
+  background: var(--green-soft, #ebf3f0);
+  outline: none;
+}
+
+.qidu-help-popover {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%) translateY(3px);
+  width: max-content;
+  max-width: 280px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #1f1e1b;
+  color: #f4f3ee;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: break-word;
+  text-align: left;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 950;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+}
+
+.qidu-help-tip.is-left .qidu-help-popover {
+  left: -4px;
+  transform: translateY(3px);
+}
+
+.qidu-help-tip.is-right .qidu-help-popover {
+  left: auto;
+  right: -4px;
+  transform: translateY(3px);
+}
+
+.qidu-help-tip:hover .qidu-help-popover,
+.qidu-help-tip:focus-visible .qidu-help-popover {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+.qidu-help-tip.is-left:hover .qidu-help-popover,
+.qidu-help-tip.is-left:focus-visible .qidu-help-popover,
+.qidu-help-tip.is-right:hover .qidu-help-popover,
+.qidu-help-tip.is-right:focus-visible .qidu-help-popover {
+  transform: translateY(0);
+}
+
+:root[data-app-theme="dark"] .qidu-help-popover {
+  background: #2c2b27;
+  color: #f4f3ee;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+:root[data-app-theme="dark"] .qidu-help-tip:hover,
+:root[data-app-theme="dark"] .qidu-help-tip:focus-visible {
+  color: #8ee0c9;
+  background: rgba(110, 198, 174, 0.15);
+}

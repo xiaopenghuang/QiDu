@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AGENT_API_PROTOCOLS, AGENT_PERMISSION_MODES } from '../../../shared/agent';
 import type { AgentSettings, AgentWritePolicy, Collection, QiduAPI, QiduStorageInfo } from '../../../shared/contracts';
+import { HelpTip } from '../../components/HelpTip';
 import type { AppThemeMode } from '../reader/reader-preferences';
 import { ResearchSettings } from '../research/ResearchSettings';
 import { AgentSettingsDialog } from '../agent/AgentSettingsDialog';
@@ -29,14 +30,12 @@ const SETTINGS_CATEGORIES: readonly {
   id: SettingsCategoryId;
   label: string;
   title: string;
-  subtitle: string;
   icon: ReactNode;
 }[] = [
   {
     id: 'general',
     label: '外观与常规',
     title: '外观与常规',
-    subtitle: '切换全局静墨浅/深色主题，查看本地优先数据保障与常用快捷键',
     icon: (
       <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="4" />
@@ -47,8 +46,7 @@ const SETTINGS_CATEGORIES: readonly {
   {
     id: 'storage',
     label: '存储与备份',
-    title: '存储、自动入库与备份',
-    subtitle: '将文献库与数据库迁出 C 盘、配置监听文件夹自动导入与离线全量备份',
+    title: '存储与备份',
     icon: (
       <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <ellipse cx="12" cy="5" rx="9" ry="3" />
@@ -60,8 +58,7 @@ const SETTINGS_CATEGORIES: readonly {
   {
     id: 'translation',
     label: '翻译引擎',
-    title: '划词与全文翻译引擎',
-    subtitle: '管理传统快速翻译与 AI 学术翻译接口，所有密钥均经本机系统加密存储',
+    title: '翻译引擎',
     icon: (
       <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1" />
@@ -72,8 +69,7 @@ const SETTINGS_CATEGORIES: readonly {
   {
     id: 'research',
     label: '学术与分区',
-    title: '学术检索与期刊分区服务',
-    subtitle: '配置 easyScholar 期刊等级查询，OpenAlex / Crossref / arXiv 均免密钥可用',
+    title: '学术与分区',
     icon: (
       <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
@@ -84,8 +80,7 @@ const SETTINGS_CATEGORIES: readonly {
   {
     id: 'agent',
     label: '科研 Agent',
-    title: '科研 Agent 权限与实验工作区',
-    subtitle: '快速切换 4 档执行权限、绑定非 C 盘科研工作区或打开完整模型/记忆设置',
+    title: '科研 Agent',
     icon: (
       <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z" />
@@ -173,7 +168,7 @@ export function LibrarySettings({
     if (!busy && dialogRef.current?.open) dialogRef.current.close();
   };
 
-  const handleMigrateStorage = async () => {
+  const handleChangeStorage = async () => {
     if (busy) return;
     setLocalBusy(true);
     setLocalFeedback('');
@@ -184,12 +179,12 @@ export function LibrarySettings({
       setStorageInfo(res.info);
       setLocalFeedback(
         res.copiedEntries > 0
-          ? `已将文献库与数据库（${res.copiedEntries} 项）安全复制至 ${res.info.configuredDataDir}，重启栖读后即生效（C 盘仅保留几 KB 指针）。`
-          : `已将数据目录指向 ${res.info.configuredDataDir}，重启栖读后生效。`,
+          ? `已复制 ${res.copiedEntries} 项数据至 ${res.info.configuredDataDir}，重启栖读后生效。`
+          : `已指向 ${res.info.configuredDataDir}，重启栖读后生效。`,
       );
     } catch (cause) {
       setLocalError(true);
-      setLocalFeedback(cleanError(cause, '更改数据存储目录失败'));
+      setLocalFeedback(cleanError(cause, '更换存储位置失败'));
     } finally {
       setLocalBusy(false);
     }
@@ -204,10 +199,10 @@ export function LibrarySettings({
       const updated = await api.updateAgentSettings(patch);
       setAgentSettings(updated);
       window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
-      setLocalFeedback('已保存科研 Agent 运行配置。');
+      setLocalFeedback('已保存配置。');
     } catch (cause) {
       setLocalError(true);
-      setLocalFeedback(cleanError(cause, '更新科研 Agent 配置失败'));
+      setLocalFeedback(cleanError(cause, '更新配置失败'));
     } finally {
       setLocalBusy(false);
     }
@@ -223,10 +218,10 @@ export function LibrarySettings({
       if (!updated) return;
       setAgentSettings(updated);
       window.dispatchEvent(new CustomEvent('qidu:agent-settings-changed', { detail: updated }));
-      setLocalFeedback(`已绑定科研实验工作区：${updated.workspaceDir}`);
+      setLocalFeedback(`已选择工作区：${updated.workspaceDir}`);
     } catch (cause) {
       setLocalError(true);
-      setLocalFeedback(cleanError(cause, '选择科研实验工作区失败'));
+      setLocalFeedback(cleanError(cause, '选择工作区失败'));
     } finally {
       setLocalBusy(false);
     }
@@ -265,13 +260,11 @@ export function LibrarySettings({
         <aside className="qidu-settings-nav" aria-label="设置分类">
           <div>
             <div className="qidu-settings-brand">
-              <h2>栖读设置</h2>
-              <p>本地优先 · 静墨文献阅读器</p>
+              <h2>设置</h2>
             </div>
             <div className="qidu-settings-nav-list" role="tablist" aria-orientation="vertical">
               {SETTINGS_CATEGORIES.map(item => {
                 const selected = category === item.id;
-                const showWarnDot = item.id === 'storage' && Boolean(storageInfo?.isSystemDrive);
                 return (
                   <button
                     key={item.id}
@@ -288,24 +281,16 @@ export function LibrarySettings({
                   >
                     {item.icon}
                     <span>{item.label}</span>
-                    {showWarnDot && <span className="qidu-settings-nav-dot" title="当前数据位于系统盘，可迁至非 C 盘" />}
                   </button>
                 );
               })}
             </div>
           </div>
-          <div className="qidu-settings-nav-foot">
-            原始 PDF 永不被篡改<br />
-            密钥仅存于本机系统安全存储
-          </div>
         </aside>
 
         <div className="qidu-settings-main">
           <header className="qidu-settings-main-head">
-            <div>
-              <h3>{activeCategory.title}</h3>
-              <p>{activeCategory.subtitle}</p>
-            </div>
+            <h3>{activeCategory.title}</h3>
             <button
               type="button"
               className="qidu-settings-close-btn"
@@ -335,16 +320,16 @@ export function LibrarySettings({
                 {onChangeAppTheme && (
                   <section className="qidu-settings-card" aria-label="界面外观主题">
                     <div className="qidu-settings-card-head">
-                      <div>
-                        <h4>界面外观主题</h4>
-                        <p>覆盖文献库、阅读器外框与科研智能体全界面（阅读器纸张底色可单独调整）</p>
-                      </div>
+                      <h4>
+                        界面外观
+                        <HelpTip text="切换文献库、阅读器外框与科研助手的全局主题；阅读器纸张底色可在阅读器内单独设置。" align="left" />
+                      </h4>
                     </div>
                     <div className="qidu-theme-grid" role="group" aria-label="选择外观主题">
                       {([
-                        { id: 'light', label: '静墨纸白', sub: '温暖浅色纸面' },
-                        { id: 'dark', label: '静墨深岩', sub: '夜间低眩光' },
-                        { id: 'system', label: '跟随系统', sub: '自动适配 Windows' },
+                        { id: 'light', label: '浅色' },
+                        { id: 'dark', label: '深色' },
+                        { id: 'system', label: '跟随系统' },
                       ] as const).map(theme => {
                         const active = appTheme === theme.id;
                         return (
@@ -384,10 +369,7 @@ export function LibrarySettings({
                               </div>
                             )}
                             <div className="qidu-theme-meta">
-                              <div>
-                                <strong>{theme.label}</strong>
-                                <small> · {theme.sub}</small>
-                              </div>
+                              <strong>{theme.label}</strong>
                               {active && <span className="qidu-theme-check" aria-hidden="true">✓</span>}
                             </div>
                           </button>
@@ -397,20 +379,17 @@ export function LibrarySettings({
                   </section>
                 )}
 
-                <section className="qidu-settings-card" aria-label="常用阅读与检索快捷键">
+                <section className="qidu-settings-card" aria-label="常用快捷键">
                   <div className="qidu-settings-card-head">
-                    <div>
-                      <h4>高频快捷键速查</h4>
-                      <p>在文献库与 PDF 阅读器中均可直接使用键盘流操作</p>
-                    </div>
+                    <h4>快捷键</h4>
                   </div>
                   <div className="qidu-shortcut-grid">
-                    <div className="qidu-shortcut-item"><span>划词后立即翻译</span><kbd>T</kbd></div>
-                    <div className="qidu-shortcut-item"><span>PDF 页内搜索</span><kbd>Ctrl + F</kbd></div>
-                    <div className="qidu-shortcut-item"><span>阅读器缩放页面</span><kbd>Ctrl + +/-</kbd></div>
-                    <div className="qidu-shortcut-item"><span>按住拖拽平移画布</span><kbd>Space</kbd></div>
-                    <div className="qidu-shortcut-item"><span>Agent 内引用论文/专题</span><kbd>@</kbd></div>
-                    <div className="qidu-shortcut-item"><span>Agent 唤出科研技能</span><kbd>/</kbd></div>
+                    <div className="qidu-shortcut-item"><span>划词翻译</span><kbd>T</kbd></div>
+                    <div className="qidu-shortcut-item"><span>库内搜索</span><kbd>Ctrl + K</kbd></div>
+                    <div className="qidu-shortcut-item"><span>页内搜索</span><kbd>Ctrl + F</kbd></div>
+                    <div className="qidu-shortcut-item"><span>画布拖拽</span><kbd>Space</kbd></div>
+                    <div className="qidu-shortcut-item"><span>引用论文</span><kbd>@</kbd></div>
+                    <div className="qidu-shortcut-item"><span>科研技能</span><kbd>/</kbd></div>
                   </div>
                 </section>
               </>
@@ -419,38 +398,28 @@ export function LibrarySettings({
             {category === 'storage' && open && (
               <>
                 {storageInfo && (
-                  <section className="qidu-settings-card" aria-label="软件数据存储位置">
+                  <section className="qidu-settings-card" aria-label="存储位置">
                     <div className="qidu-settings-card-head">
-                      <div>
-                        <h4>文献库与数据库存储位置</h4>
-                        <p>把 PDF 附件、SQLite 笔记/批注/译文库放到非系统盘，C 盘仅保留几 KB 路径指针</p>
-                      </div>
-                      <span className={'qidu-settings-pill ' + (storageInfo.isSystemDrive ? 'is-warn' : 'is-ok')}>
-                        {storageInfo.isSystemDrive ? '当前位于系统盘' : '已位于非系统盘'}
-                      </span>
+                      <h4>
+                        存储位置
+                        <HelpTip text="存放文献库 PDF、笔记、批注与翻译数据库。更换位置时会安全复制现有数据，不删除原文件，重启栖读后生效。" align="left" />
+                      </h4>
+                      <button type="button" disabled={busy} onClick={() => void handleChangeStorage()}>
+                        {localBusy ? '处理中…' : '更换存储位置…'}
+                      </button>
                     </div>
 
                     <div className="qidu-storage-paths">
                       <div className="qidu-storage-row">
-                        <span>当前数据根目录</span>
+                        <span>当前路径</span>
                         <code>{storageInfo.activeDataDir}</code>
-                      </div>
-                      <div className="qidu-storage-row is-subtle">
-                        <span>系统引导指针目录</span>
-                        <code>{storageInfo.pointerDir}</code>
                       </div>
                       {storageInfo.restartRequired && storageInfo.configuredDataDir && (
                         <div className="qidu-storage-row">
-                          <span>待生效新目录</span>
-                          <code>{storageInfo.configuredDataDir}（重启栖读生效）</code>
+                          <span>待生效路径</span>
+                          <code>{storageInfo.configuredDataDir}（重启生效）</code>
                         </div>
                       )}
-                    </div>
-
-                    <div>
-                      <button type="button" className="primary" disabled={busy} onClick={() => void handleMigrateStorage()}>
-                        {localBusy ? '正在安全拷贝迁移…' : '迁移文献库与数据至非 C 盘目录…'}
-                      </button>
                     </div>
                   </section>
                 )}
@@ -459,10 +428,10 @@ export function LibrarySettings({
 
                 <section className="qidu-settings-card" aria-label="备份与迁移">
                   <div className="qidu-settings-card-head">
-                    <div>
-                      <h4>文献库备份、恢复与导入</h4>
-                      <p>完整备份包含所有 PDF 原文、批注坐标、笔记与题录（不含加密 API 密钥）</p>
-                    </div>
+                    <h4>
+                      备份与导入
+                      <HelpTip text="备份包含全部 PDF、批注坐标、笔记与题录，不含本机加密保存的 API 密钥。" align="left" />
+                    </h4>
                   </div>
                   <div className="qidu-action-rows">
                     <div className="qidu-action-row">
@@ -474,10 +443,10 @@ export function LibrarySettings({
                             <line x1="12" y1="15" x2="12" y2="3" />
                           </svg>
                         </span>
-                        <div>
-                          <strong>导出离线完整备份</strong>
-                          <small>将当前文献库打包为本地备份文件，方便跨设备迁移或异地留档</small>
-                        </div>
+                        <strong>
+                          导出备份
+                          <HelpTip text="将当前文献库打包为本地离线备份文件，便于留档或跨设备迁移。" />
+                        </strong>
                       </div>
                       <button type="button" disabled={busy} onClick={() => { if (!busy) onBackup(); }}>备份</button>
                     </div>
@@ -491,10 +460,10 @@ export function LibrarySettings({
                             <line x1="12" y1="3" x2="12" y2="15" />
                           </svg>
                         </span>
-                        <div>
-                          <strong>从备份文件恢复</strong>
-                          <small>校验并还原历史备份中的文献、专题、批注和笔记记录</small>
-                        </div>
+                        <strong>
+                          恢复备份
+                          <HelpTip text="校验并还原历史备份中的文献、专题、批注和笔记记录。" />
+                        </strong>
                       </div>
                       <button type="button" disabled={busy} onClick={() => { if (!busy) onRestore(); }}>恢复</button>
                     </div>
@@ -509,10 +478,10 @@ export function LibrarySettings({
                             <line x1="9" y1="15" x2="15" y2="15" />
                           </svg>
                         </span>
-                        <div>
-                          <strong>导入旧版 JSON 题录</strong>
-                          <small>兼容导入早期原型版本导出的 JSON 书目与笔记数据</small>
-                        </div>
+                        <strong>
+                          导入旧版 JSON
+                          <HelpTip text="导入早期原型版本导出的 JSON 题录与文字笔记（PDF 原文需另行导入）。" />
+                        </strong>
                       </div>
                       <button type="button" disabled={busy} onClick={() => { if (!busy) onImportLegacy(); }}>导入旧版 JSON</button>
                     </div>
@@ -530,16 +499,18 @@ export function LibrarySettings({
                 <ResearchSettings api={api} disabled={busy} embedded onBusyChange={setResearchBusy} />
                 <section className="qidu-settings-card" aria-label="内置免密钥学术数据源">
                   <div className="qidu-settings-card-head">
-                    <div>
-                      <h4>内置免密钥学术检索源</h4>
-                      <p>无需申请 API Key，均在需要时通过主进程显式请求，绝不上传你的 PDF 文件</p>
-                    </div>
-                    <span className="qidu-settings-pill is-ok">默认就绪</span>
+                    <h4>
+                      免密钥数据源
+                      <HelpTip text="以下数据源开箱即用，仅在触发检索或补全时请求书目接口，不上传本地 PDF。" align="left" />
+                    </h4>
+                    <span className="qidu-settings-pill is-ok">已就绪</span>
                   </div>
                   <div className="qidu-settings-kv-row">
-                    <span className="qidu-settings-pill is-muted">OpenAlex（书目 + 双向引文脉络）</span>
-                    <span className="qidu-settings-pill is-muted">Crossref（DOI 权威元数据）</span>
-                    <span className="qidu-settings-pill is-muted">arXiv / PMLR / PubMed</span>
+                    <span className="qidu-settings-pill is-muted">OpenAlex</span>
+                    <span className="qidu-settings-pill is-muted">Crossref</span>
+                    <span className="qidu-settings-pill is-muted">arXiv</span>
+                    <span className="qidu-settings-pill is-muted">PMLR</span>
+                    <span className="qidu-settings-pill is-muted">PubMed</span>
                   </div>
                 </section>
               </>
@@ -547,20 +518,17 @@ export function LibrarySettings({
 
             {category === 'agent' && open && (
               <>
-                <section className="qidu-settings-card" aria-label="科研 Agent 当前概览">
+                <section className="qidu-settings-card" aria-label="科研 Agent 概览">
                   <div className="qidu-settings-card-head">
-                    <div>
-                      <h4>推理模型与连接状态</h4>
-                      <p>支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 三种中转协议</p>
-                    </div>
+                    <h4>模型与连接</h4>
                     <button type="button" className="primary" disabled={busy} onClick={() => setShowFullAgentDialog(true)}>
-                      配置模型、密钥与记忆库…
+                      详细配置…
                     </button>
                   </div>
                   <div className="qidu-agent-summary-grid">
                     <div className="qidu-agent-stat-tile">
-                      <span>当前默认模型</span>
-                      <strong title={agentSettings?.model || '未配置'}>{agentSettings?.configured ? agentSettings.model : '尚未配置'}</strong>
+                      <span>默认模型</span>
+                      <strong title={agentSettings?.model || '未配置'}>{agentSettings?.configured ? agentSettings.model : '未配置'}</strong>
                     </div>
                     <div className="qidu-agent-stat-tile">
                       <span>接口协议</span>
@@ -571,12 +539,12 @@ export function LibrarySettings({
                   </div>
                 </section>
 
-                <section className="qidu-settings-card" aria-label="Agent 权限与工作区">
+                <section className="qidu-settings-card" aria-label="执行权限模式">
                   <div className="qidu-settings-card-head">
-                    <div>
-                      <h4>执行权限模式</h4>
-                      <p>控制写入笔记、读写实验代码文件、运行 Python / LaTeX / Shell 的审批方式</p>
-                    </div>
+                    <h4>
+                      权限模式
+                      <HelpTip text="控制写入笔记、修改实验代码与执行本地命令时的审批方式。鼠标悬停具体模式可看说明。" align="left" />
+                    </h4>
                   </div>
                   <div className="qidu-agent-perm-row" role="radiogroup" aria-label="选择 Agent 权限模式">
                     {AGENT_PERMISSION_MODES.map(mode => {
@@ -587,12 +555,15 @@ export function LibrarySettings({
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          title={mode.hint}
                           className={'qidu-agent-perm-btn is-' + mode.tone + (active ? ' is-active' : '')}
                           disabled={busy}
                           onClick={() => void handleUpdateAgentPatch({ writePolicy: mode.id })}
                         >
-                          <strong>{mode.label}</strong>
-                          <small>{mode.hint}</small>
+                          <span className="qidu-perm-btn-head">
+                            <strong>{mode.shortLabel}</strong>
+                            <HelpTip text={mode.hint} align="right" />
+                          </span>
                         </button>
                       );
                     })}
@@ -604,24 +575,24 @@ export function LibrarySettings({
                       disabled={busy}
                       onChange={event => void handleUpdateAgentPatch({ protectLibrary: event.target.checked })}
                     />
-                    <span>保护栖读原始 PDF 文献库与内部数据库不被工作区命令直接改删</span>
+                    <span>保护原始 PDF 文献库不被命令改删</span>
                   </label>
                 </section>
 
-                <section className="qidu-settings-card" aria-label="科研实验工作区目录">
+                <section className="qidu-settings-card" aria-label="实验工作区目录">
                   <div className="qidu-settings-card-head">
-                    <div>
-                      <h4>科研实验工作区目录（建议非 C 盘）</h4>
-                      <p>存放 Agent 复现的 Python 代码、图表产物与 LaTeX 编译文件</p>
-                    </div>
+                    <h4>
+                      实验工作区目录
+                      <HelpTip text="存放 Agent 复现的 Python 代码、生成图表与 LaTeX 编译文件。" align="left" />
+                    </h4>
                   </div>
                   <div className="qidu-settings-inline-row">
                     <input
                       type="text"
                       readOnly
                       value={agentSettings?.workspaceDir || ''}
-                      placeholder="尚未选择（建议选 D/E/I 盘目录）"
-                      aria-label="科研实验工作区目录"
+                      placeholder="尚未选择工作区目录"
+                      aria-label="实验工作区目录"
                     />
                     <button type="button" disabled={busy} onClick={() => void handlePickAgentWorkspace()}>选择目录…</button>
                     {agentSettings?.workspaceDir && (

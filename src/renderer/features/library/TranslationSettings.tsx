@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { QiduAPI, TranslationAiMode, TranslationProviderId, TranslationSettings as Settings, TranslationTargetLang } from '../../../shared/contracts';
 import { AI_TRANSLATION_PRESETS, TRANSLATION_PROVIDERS, translationProviderMeta } from '../../../shared/translation';
+import { HelpTip } from '../../components/HelpTip';
 
 export function TranslationSettings({ api, disabled, embedded = false, onBusyChange }: { api: QiduAPI; disabled: boolean; embedded?: boolean; onBusyChange(value: boolean): void }) {
   const [expanded, setExpanded] = useState(embedded);
@@ -167,10 +168,12 @@ export function TranslationSettings({ api, disabled, embedded = false, onBusyCha
 
   const content = (
     <>
-      <p className="research-note">
-        支持传统极速翻译（DeepL、Google、微软、有道、百度）与 AI 学术翻译（DeepSeek / OpenAI / 本机 Ollama）。仅在点击「翻译」或按 T 键时发送选中片段；所有密钥由本机系统安全存储加密，译文自动缓存在本地。
-      </p>
-      {loading && <p className="research-note" role="status">正在读取翻译配置…</p>}
+      {!embedded && (
+        <p className="research-note">
+          支持传统快速翻译（DeepL、Google、微软、有道、百度）与 AI 学术翻译；所有密钥经本机系统加密存储，译文自动本地缓存。
+        </p>
+      )}
+      {loading && <p className="research-note" role="status">正在读取配置…</p>}
       {!loading && settings && (
         <>
           <div className="translation-global-row">
@@ -432,10 +435,10 @@ export function TranslationSettings({ api, disabled, embedded = false, onBusyCha
     return (
       <section className="qidu-settings-card translation-settings is-embedded" aria-label="划词与全文翻译引擎">
         <div className="qidu-settings-card-head">
-          <div>
-            <h4>翻译引擎与密钥配置</h4>
-            <p>阅读器划词翻译、侧栏双语对照与全文翻译均共用此处凭据与本地 SQLite 缓存</p>
-          </div>
+          <h4>
+            引擎配置
+            <HelpTip text="仅在划词翻译或全文翻译时请求接口；所有密钥经系统安全存储加密，译文自动缓存至本地 SQLite。" align="left" />
+          </h4>
           {settings && (
             <span className="qidu-settings-pill is-ok">
               默认：{translationProviderMeta(settings.defaultProvider).shortLabel}

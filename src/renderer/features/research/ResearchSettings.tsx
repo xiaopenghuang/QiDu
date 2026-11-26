@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { QiduAPI, ResearchSettings as Settings } from '../../../shared/contracts';
+import { HelpTip } from '../../components/HelpTip';
 import { easyScholarKeyError } from './publication-model';
 import './research.css';
 
@@ -51,19 +52,22 @@ export function ResearchSettings({ api, disabled, embedded = false, onBusyChange
     finally { lock.current = false; onBusyChange(false); }
   };
   const blocked = disabled || loading || saving !== null;
+  const securityHint = '学术搜索无需密钥。期刊分区使用 easyScholar；密钥仅存于本机系统安全存储，不随文献备份导出，不回显已保存的密钥；同刊自动复用缓存。';
   const content = (
     <>
-      <p className="research-note" id={noteId}>学术搜索无需密钥。期刊分区使用 easyScholar；密钥仅存于本机系统安全存储，不随文献备份导出，不回显已保存的密钥。</p>
+      {!embedded && <p className="research-note" id={noteId}>{securityHint}</p>}
       {loading && <p className="research-note" role="status">正在读取配置状态…</p>}
       {!loading && settings && <>
-        <div className="qidu-settings-kv-row">
-          <span className={'qidu-settings-pill ' + (settings.easyScholarConfigured ? 'is-ok' : 'is-muted')}>
-            easyScholar：{settings.easyScholarConfigured ? '已配置密钥' : '未配置密钥'}
-          </span>
-          <span className={'qidu-settings-pill ' + (settings.secureStorageAvailable ? 'is-ok' : 'is-warn')}>
-            系统安全存储：{settings.secureStorageAvailable ? '可用' : '不可用'}
-          </span>
-        </div>
+        {!embedded && (
+          <div className="qidu-settings-kv-row">
+            <span className={'qidu-settings-pill ' + (settings.easyScholarConfigured ? 'is-ok' : 'is-muted')}>
+              easyScholar：{settings.easyScholarConfigured ? '已配置密钥' : '未配置密钥'}
+            </span>
+            <span className={'qidu-settings-pill ' + (settings.secureStorageAvailable ? 'is-ok' : 'is-warn')}>
+              系统安全存储：{settings.secureStorageAvailable ? '可用' : '不可用'}
+            </span>
+          </div>
+        )}
         {settings.message && <p className="research-note">{settings.message}</p>}
         {!settings.secureStorageAvailable && <p className="research-note research-error" role="alert">当前系统无法安全保存密钥，已停用输入与保存；不会改用明文存储。</p>}
       </>}
@@ -76,7 +80,6 @@ export function ResearchSettings({ api, disabled, embedded = false, onBusyChange
           {!settings && !loading && <button type="button" disabled={disabled} onClick={() => setReload(value => value + 1)}>重新读取配置</button>}
         </div>
       </form>
-      <p className="research-note">配置后自动查询已识别的期刊，同刊复用缓存。仅发送期刊名与密钥。</p>
       {message && <p id={messageId} className={error ? 'research-note research-error' : 'research-note'} role={error ? 'alert' : 'status'}>{message}</p>}
     </>
   );
@@ -85,10 +88,10 @@ export function ResearchSettings({ api, disabled, embedded = false, onBusyChange
     return (
       <section className="qidu-settings-card research-settings is-embedded" aria-label="学术服务与期刊分区">
         <div className="qidu-settings-card-head">
-          <div>
-            <h4>easyScholar 期刊等级与分区</h4>
-            <p>自动补全 SCI / JCR / 中科院分区、CCF 推荐与影响因子</p>
-          </div>
+          <h4>
+            easyScholar 期刊分区
+            <HelpTip id={noteId} text={securityHint} align="left" />
+          </h4>
           {settings && (
             <span className={'qidu-settings-pill ' + (settings.easyScholarConfigured ? 'is-ok' : 'is-muted')}>
               {settings.easyScholarConfigured ? '已启用' : '未配置'}

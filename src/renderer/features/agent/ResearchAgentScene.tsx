@@ -247,7 +247,7 @@ export function ResearchAgentScene({
               <button
                 type="button"
                 className={'agent-topbar-ws-pill' + (agentSettings?.workspaceDir ? ' is-set' : '')}
-                title={agentSettings?.workspaceDir ? `科研实验工作区：${agentSettings.workspaceDir}（点击更换）` : '选择科研实验工作区（建议 D/E/I 等非 C 盘目录，用于复现代码、画图与编译 LaTeX）'}
+                title={agentSettings?.workspaceDir ? `实验工作区：${agentSettings.workspaceDir}（点击更换）` : '选择实验工作区目录'}
                 disabled={disabled}
                 onClick={() => void handlePickWorkspaceDir()}
               >

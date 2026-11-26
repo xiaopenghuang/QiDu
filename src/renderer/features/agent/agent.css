@@ -5033,7 +5033,7 @@
   min-height: 0;
   height: auto;
   white-space: normal;
-  overflow: hidden;
+  overflow: visible;
   border-radius: 8px;
   border: 1px solid var(--line, #e5e3dc);
   background: var(--paper, #ffffff);

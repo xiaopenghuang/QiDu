@@ -19,7 +19,10 @@ export type LibraryIconName =
   | 'note'
   | 'sparkles'
   | 'comfortable'
-  | 'compact';
+  | 'compact'
+  | 'panelLeft'
+  | 'panelRight'
+  | 'searchText';
 
 const paths: Record<LibraryIconName, ReactNode> = {
   book: <path d="M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3z M12 6v15" />,
@@ -41,6 +44,9 @@ const paths: Record<LibraryIconName, ReactNode> = {
   sparkles: <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3zM18.5 15l.8 2.2L21.5 18l-2.2.8-.8 2.2-.8-2.2L15.5 18l2.2-.8.8-2.2z" />,
   comfortable: <><rect x="4" y="4" width="16" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="16" height="6.5" rx="1.5" /></>,
   compact: <><path d="M4 6h16M4 10h16M4 14h16M4 18h16" /></>,
+  panelLeft: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M9 4v16" /></>,
+  panelRight: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></>,
+  searchText: <><path d="M4 6h12M4 11h8M4 16h6" /><circle cx="16.5" cy="14.5" r="3" /><path d="m19 17 2 2" /></>,
 };
 
 export function Icon({ name, size = 16 }: { name: LibraryIconName; size?: number }) {

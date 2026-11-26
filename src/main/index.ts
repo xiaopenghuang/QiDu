@@ -287,7 +287,7 @@ function registerIPC() {
   handle('agentSelectWorkspaceDir', async () => {
     const current = await researchAgent.getSettings();
     const result = await dialog.showOpenDialog(window!, {
-      title: '选择科研实验工作区目录（建议选择 D/E/I 等非 C 盘文件夹）',
+      title: '选择实验工作区目录',
       ...(current.workspaceDir ? { defaultPath: current.workspaceDir } : {}),
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -327,7 +327,7 @@ function registerIPC() {
       throw new Error('当前由环境变量 QIDU_DATA_DIR 固定数据目录，无法在界面修改');
     }
     const result = await dialog.showOpenDialog(window!, {
-      title: '选择非系统盘作为栖读文献库与数据存储目录（C 盘仅保留几 KB 路径指针）',
+      title: '选择数据存储位置',
       properties: ['openDirectory', 'createDirectory'],
     });
     if (result.canceled || !result.filePaths[0]) return null;

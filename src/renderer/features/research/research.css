@@ -118,15 +118,24 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   max-width: 100%;
+}
+.journal-ranking-tags.is-compact-row {
+  gap: 4px;
+}
+.journal-ranking-tags.is-compact-row .journal-ranking-tag {
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .journal-ranking-tag {
   display: inline-block;
   max-width: 100%;
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: 4px;
   border: 1px solid #e7d4b5;
   color: #7c4a12;
   background: #faf3e6;
@@ -134,10 +143,28 @@
   overflow-wrap: anywhere;
   text-align: left;
 }
+.journal-ranking-overflow {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line, #e5e3dc);
+  background: var(--bg-canvas, #f6f5f0);
+  color: var(--muted, #78756d);
+  font: 600 10.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+  cursor: help;
+}
 .journal-ranking-tag[data-tone="core"] { background: #f3eff9; border-color: #d9cdf0; color: #5b3b8c; }
 .journal-ranking-tag[data-tone="index"] { background: #faeeee; border-color: #e8c9c9; color: #8c2d2d; }
 .journal-ranking-tag[data-tone="institution"] { background: #edf4f7; border-color: #c5dbe6; color: #1f5573; }
 .journal-ranking-tag[data-tone="cas"] { background: #ebf3f0; border-color: #bfd7ce; color: #1f4e43; }
+
+:root[data-app-theme="dark"] .journal-ranking-overflow {
+  background: #272622;
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
 
 .ranking-metadata summary:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 

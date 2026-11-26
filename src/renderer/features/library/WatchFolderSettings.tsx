@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Collection, QiduAPI, WatchFolderSettings as WatchFolderSettingsData } from '../../../shared/contracts';
+import { HelpTip } from '../../components/HelpTip';
 
 interface WatchFolderSettingsProps {
   api: QiduAPI;
@@ -75,15 +76,12 @@ export function WatchFolderSettings({ api, collections, disabled, embedded = fal
 
   const body = (
     <div className="watch-folder-body">
-      <p className="watch-folder-hint">
-        指定一个本地下载或收件文件夹后，放入其中的新 PDF 会在写入稳定后自动去重入库、补全元数据并排队建立全文索引（不删除原文件）。
-      </p>
       <div className="watch-folder-row">
         <input
           type="text"
           readOnly
           value={settings?.folderPath || ''}
-          placeholder="尚未选择监听文件夹…"
+          placeholder="尚未选择监听文件夹"
           aria-label="监听文件夹路径"
         />
         <button type="button" disabled={locked} onClick={pickFolder}>选择目录…</button>
@@ -99,10 +97,10 @@ export function WatchFolderSettings({ api, collections, disabled, embedded = fal
             disabled={locked || !settings?.folderPath}
             onChange={event => toggleEnabled(event.target.checked)}
           />
-          <span>启用自动监听导入</span>
+          <span>启用自动导入</span>
         </label>
         <label className="watch-folder-col-picker">
-          <span>默认归入专题</span>
+          <span>默认专题</span>
           <select
             aria-label="监听导入默认专题"
             disabled={locked}
@@ -118,7 +116,7 @@ export function WatchFolderSettings({ api, collections, disabled, embedded = fal
       </div>
       {settings && (settings.autoImportedCount > 0 || settings.lastError) && (
         <p className="watch-folder-status">
-          {settings.autoImportedCount > 0 && <span>本次会话已自动导入 {settings.autoImportedCount} 篇</span>}
+          {settings.autoImportedCount > 0 && <span>本次已自动导入 {settings.autoImportedCount} 篇</span>}
           {settings.lastError && <span className="watch-folder-err"> · {settings.lastError}</span>}
         </p>
       )}
@@ -134,10 +132,10 @@ export function WatchFolderSettings({ api, collections, disabled, embedded = fal
     return (
       <section className="qidu-settings-card watch-folder-card" aria-label="自动监听文件夹导入">
         <div className="qidu-settings-card-head">
-          <div>
-            <h4>自动监听文件夹导入</h4>
-            <p>下载器保存到指定目录的 PDF 将自动去重入库并建全文索引</p>
-          </div>
+          <h4>
+            监听文件夹导入
+            <HelpTip text="放入指定目录的新 PDF 会在写入完成后自动去重入库、补全元数据并建全文索引，原文件不会删除。" align="left" />
+          </h4>
           <span className={'qidu-settings-pill ' + statusTone}>{statusLabel}</span>
         </div>
         {body}

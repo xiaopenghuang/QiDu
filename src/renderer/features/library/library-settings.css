@@ -195,13 +195,15 @@
 
 .qidu-settings-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
 .qidu-settings-card-head h4 {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
   font-size: 13.5px;
   font-weight: 650;
   color: var(--ink, #1c1b18);
@@ -483,8 +485,24 @@
 .qidu-action-row-info {
   min-width: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
+}
+
+.qidu-action-row-info strong {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-perm-btn-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .qidu-action-icon {
@@ -616,7 +634,7 @@
   min-height: 0;
   min-width: 0;
   white-space: normal;
-  overflow: hidden;
+  overflow: visible;
   border-radius: 8px;
   border: 1px solid var(--line, #e6e4dc);
   background: var(--paper, #ffffff);

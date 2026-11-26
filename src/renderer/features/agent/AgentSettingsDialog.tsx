@@ -23,6 +23,7 @@ import type {
   QiduAPI,
   QiduStorageInfo,
 } from '../../../shared/contracts';
+import { HelpTip } from '../../components/HelpTip';
 import { AgentLogoMark } from './AgentLogoMark';
 import './agent.css';
 
@@ -477,11 +478,11 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       setStorageInfo(res.info);
       setStatusMsg(
         res.copiedEntries > 0
-          ? `已将文献库与数据库（${res.copiedEntries} 项）安全复制至 ${res.info.configuredDataDir}，重启栖读后即完全切换至新目录（C 盘仅保留几 KB 指针）。`
-          : `已将数据目录指向 ${res.info.configuredDataDir}，重启栖读后生效。`,
+          ? `已复制 ${res.copiedEntries} 项数据至 ${res.info.configuredDataDir}，重启栖读后生效。`
+          : `已指向 ${res.info.configuredDataDir}，重启栖读后生效。`,
       );
     } catch (cause) {
-      setErrorMsg(cleanError(cause, '迁移数据目录失败'));
+      setErrorMsg(cleanError(cause, '更换存储位置失败'));
     } finally {
       setMigratingStorage(false);
     }
@@ -561,10 +562,12 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       <header className="agent-settings-head">
         <div className="agent-settings-head-top">
           <div className="agent-settings-head-brand">
-            <AgentLogoMark className="agent-settings-logo" size={34} motion="idle" />
+            <AgentLogoMark className="agent-settings-logo" size={30} motion="idle" />
             <div>
-              <h2>科研 Agent 设置</h2>
-              <p>管理中转协议、多模型切换、长期研究记忆与自定义技能（密钥经系统加密保存）</p>
+              <h2>
+                科研 Agent 设置
+                <HelpTip text="管理中转协议、多模型切换、长期研究记忆、自定义技能与权限（密钥均经系统安全存储加密）。" align="left" />
+              </h2>
             </div>
           </div>
           <button type="button" className="agent-settings-close" aria-label="关闭 Agent 设置" disabled={busy} onClick={onClose}>×</button>
@@ -663,8 +666,10 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
 
               <section className="agent-settings-card">
                 <div className="agent-settings-label-row">
-                  <span className="agent-settings-label">接口协议（中转兼容）</span>
-                  <span className="agent-protocol-hint">适配不同中转站协议格式</span>
+                  <span className="agent-settings-label">
+                    接口协议
+                    <HelpTip text="按中转站或官方服务商支持的接口格式选择。" align="left" />
+                  </span>
                 </div>
                 <div className="agent-protocol-grid" role="radiogroup" aria-label="选择 API 协议">
                   {AGENT_API_PROTOCOLS.map(item => {
@@ -675,6 +680,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                         type="button"
                         role="radio"
                         aria-checked={selected}
+                        title={item.description}
                         className={'agent-protocol-card' + (selected ? ' is-active' : '')}
                         disabled={busy}
                         onClick={() => setProtocol(item.id)}
@@ -683,7 +689,6 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                           <strong>{item.label}</strong>
                           <code>{item.pathHint}</code>
                         </div>
-                        <small>{item.description}</small>
                       </button>
                     );
                   })}
@@ -1250,8 +1255,10 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
 
                 <div className="agent-behavior-item agent-behavior-wide">
                   <div className="agent-settings-label-row">
-                    <span className="agent-settings-label">上下文窗口上限（Context Window）</span>
-                    <span className="agent-protocol-hint">按当前模型能力设定（8K–1000K tokens）</span>
+                    <span className="agent-settings-label">
+                      上下文窗口上限
+                      <HelpTip text="按当前模型能力设定（8K–1000K tokens）。" align="left" />
+                    </span>
                   </div>
                   <div className="agent-window-row">
                     <div className="agent-seg-group">
@@ -1290,8 +1297,10 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
 
                 <div className="agent-behavior-item agent-behavior-wide">
                   <div className="agent-settings-label-row">
-                    <span className="agent-settings-label">长对话自动压缩（Auto-Compact）</span>
-                    <span className="agent-protocol-hint">超过阈值自动将早期轮次折叠为带页码出处摘要，对话内也可随时输入 /compact</span>
+                    <span className="agent-settings-label">
+                      自动压缩上下文
+                      <HelpTip text="超过阈值自动将早期轮次折叠为带页码出处的摘要，对话内也可随时输入 /compact 手动压缩。" align="left" />
+                    </span>
                   </div>
                   <div className="agent-seg-group">
                     {AGENT_AUTO_COMPACT_PRESETS.map(preset => (
@@ -1310,8 +1319,10 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
 
                 <div className="agent-behavior-item agent-behavior-wide">
                   <div className="agent-settings-label-row">
-                    <span className="agent-settings-label">执行与写入权限模式</span>
-                    <span className="agent-protocol-hint">控制写笔记、读写工作区代码、运行 Python / LaTeX / Shell 的审批方式</span>
+                    <span className="agent-settings-label">
+                      执行与写入权限
+                      <HelpTip text="控制写笔记、读写工作区文件、运行 Python / LaTeX / 终端命令时的审批策略。" align="left" />
+                    </span>
                   </div>
                   <div className="agent-perm-grid" role="radiogroup" aria-label="选择 Agent 执行权限模式">
                     {AGENT_PERMISSION_MODES.map(mode => {
@@ -1322,12 +1333,15 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          title={mode.hint}
                           className={'agent-perm-card is-' + mode.tone + (active ? ' is-active' : '')}
                           disabled={busy}
                           onClick={() => setWritePolicy(mode.id)}
                         >
-                          <strong>{mode.label}</strong>
-                          <small>{mode.hint}</small>
+                          <span className="qidu-perm-btn-head">
+                            <strong>{mode.shortLabel}</strong>
+                            <HelpTip text={mode.hint} align="right" />
+                          </span>
                         </button>
                       );
                     })}
@@ -1340,7 +1354,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                         disabled={busy}
                         onChange={event => setProtectLibrary(event.target.checked)}
                       />
-                      <span>保护栖读原始 PDF 文献库与内部数据库不被工作区命令直接改删（强烈推荐）</span>
+                      <span>保护原始 PDF 文献库与内部数据库不被命令直接改删</span>
                     </label>
                     <div className="agent-timeout-row">
                       <span>单条命令超时</span>
@@ -1363,8 +1377,10 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
 
                 <div className="agent-behavior-item agent-behavior-wide">
                   <div className="agent-settings-label-row">
-                    <span className="agent-settings-label">科研实验工作区目录（建议非 C 盘）</span>
-                    <span className="agent-protocol-hint">用于存放 Agent 复现的 Python 代码、图表产物与 LaTeX 编译文件，绝不向 C 盘塞大文件</span>
+                    <span className="agent-settings-label">
+                      实验工作区目录
+                      <HelpTip text="存放 Agent 复现的 Python 代码、生成图表与 LaTeX 编译产物。" align="left" />
+                    </span>
                   </div>
                   <div className="agent-path-row">
                     <input
@@ -1372,7 +1388,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                       className="agent-path-input"
                       value={workspaceDir}
                       disabled={busy}
-                      placeholder="尚未设置（点击右侧选择 D:\ 或其他非系统盘目录）"
+                      placeholder="尚未设置工作区目录"
                       onChange={event => setWorkspaceDir(event.target.value)}
                     />
                     <button type="button" disabled={busy} onClick={() => void handlePickWorkspaceDir()}>
@@ -1389,34 +1405,28 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                 {storageInfo && (
                   <div className="agent-behavior-item agent-behavior-wide">
                     <div className="agent-settings-label-row">
-                      <span className="agent-settings-label">软件数据存储位置（减少 C 盘占用）</span>
-                      <span className={'agent-storage-badge' + (storageInfo.isSystemDrive ? ' is-warn' : ' is-ok')}>
-                        {storageInfo.isSystemDrive ? '当前位于系统盘' : '已位于非系统盘'}
+                      <span className="agent-settings-label">
+                        存储位置
+                        <HelpTip text="存放文献库 PDF、笔记、批注与数据库。更换位置时会安全复制现有数据，不删除原文件，重启栖读后生效。" align="left" />
                       </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSelectDataStorageDir()}
+                      >
+                        {migratingStorage ? '处理中…' : '更换存储位置…'}
+                      </button>
                     </div>
                     <div className="agent-storage-box">
                       <div className="agent-storage-line">
-                        <span>文献库与数据库目录：</span>
+                        <span>当前路径：</span>
                         <code>{storageInfo.activeDataDir}</code>
-                      </div>
-                      <div className="agent-storage-line is-muted">
-                        <span>系统引导指针（仅几 KB）：</span>
-                        <code>{storageInfo.pointerDir}</code>
                       </div>
                       {storageInfo.restartRequired && storageInfo.configuredDataDir && (
                         <div className="agent-storage-restart-note">
-                          ✦ 下次启动将切换至：<code>{storageInfo.configuredDataDir}</code>（重启栖读立即生效）
+                          ✦ 下次启动将切换至：<code>{storageInfo.configuredDataDir}</code>（重启生效）
                         </div>
                       )}
-                      <div className="agent-storage-actions">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleSelectDataStorageDir()}
-                        >
-                          {migratingStorage ? '正在安全迁移…' : '迁移文献库与数据至非 C 盘目录…'}
-                        </button>
-                      </div>
                     </div>
                   </div>
                 )}

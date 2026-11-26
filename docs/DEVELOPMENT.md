@@ -6,7 +6,8 @@
   - **左侧导航栏 + 右侧分组卡片**（`860×640` 桌面比例，支持浅/深双主题与窄屏响应式）：划分为「外观与常规」「存储与备份」「翻译引擎」「学术与分区」「科研 Agent」五大清晰板块，移除生硬的 `<details>` 折叠堆叠（同时保留组件非嵌入模式以 100% 兼容既有单测）。
   - **外观与常规**：提供三张可视化微型界面主题预览卡（静墨纸白 / 静墨深岩 / 跟随系统）与高频快捷键速查表。
   - **存储与备份**：直接呈现文献库/数据库存储位置、C 盘状态徽章及「迁移至非 C 盘目录…」入口；整合展开式自动监听文件夹配置，并将备份/恢复/导入旧版 JSON 升级为带图标与说明的清晰操作行。
-  - **翻译 / 学术 / 科研 Agent**：翻译引擎与 easyScholar 分区配置直展即用；新增「科研 Agent」总览页签，可一眼查看当前推理模型与协议、直接切换 4 档权限与文献库防误改开关、选择非 C 盘科研工作区或一键进入完整模型/记忆设置弹窗。
+  - **翻译 / 学术 / 科研 Agent**：翻译引擎与 easyScholar 分区配置直展即用；新增「科研 Agent」总览页签，可一眼查看当前推理模型与协议、直接切换 4 档权限与文献库防误改开关、选择实验工作区或一键进入完整模型/记忆设置弹窗。
+  - **界面减噪与视觉精细化**：新增通用悬停问号提示组件（[HelpTip.tsx](<../src/renderer/components/HelpTip.tsx>)），大幅精简主设置与 Agent 设置中的常驻小字说明并将存储路径操作文案中性化为「更换存储位置…」；文献列表期刊分区标签（[JournalRankingTags.tsx](<../src/renderer/features/research/JournalRankingTags.tsx>)、[publication-model.ts](<../src/renderer/features/research/publication-model.ts>)）按权威优先级（中科院 Top/大类 → SCI/SSCI → CCF → IF → EI）固定展示最多 4 项核心标签 + `+N` 悬浮溢出胶囊（详情面板保留全部指标），消除行高参差不齐；首页顶栏（[LibraryWorkspace.tsx](<../src/renderer/features/library/LibraryWorkspace.tsx>)、[LibraryControls.tsx](<../src/renderer/features/library/LibraryControls.tsx>)、[library-workspace.css](<../src/renderer/features/library/library-workspace.css>)）将裸字符箭头 `‹ / ›` 替换为标准侧栏/详情面板 SVG 图标并统一工具按钮高度与边框视觉。
 
 ## 2026-11-25 · 科研 Agent 本地执行内核：非 C 盘工作区、4 档权限模式、6 项文件/命令原语与产物内联预览
 
