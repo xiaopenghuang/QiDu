@@ -72,13 +72,20 @@ const WRITE_TOOL_NAMES = new Set([
   'update_paper_organization',
   'save_research_memory',
   'save_online_reference',
+  'download_open_access_pdf',
   'translate_paper_layout',
   'annotate_paper',
   'write_workspace_file',
   'edit_workspace_file',
   'run_command',
 ]);
-const ONLINE_TOOL_NAMES = new Set(['search_online_literature', 'save_online_reference']);
+const ONLINE_TOOL_NAMES = new Set([
+  'search_online_literature',
+  'save_online_reference',
+  'web_search',
+  'fetch_webpage',
+  'download_open_access_pdf',
+]);
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/v1';
 const DEFAULT_MODEL = 'deepseek-chat';
 const DEFAULT_TEMPERATURE = 0.2;
@@ -1872,8 +1879,8 @@ export class ResearchAgentService {
           : writePolicy === 'full'
             ? '3. 当前为【完全开放模式】：所有写入与本地命令均免审批直接执行，请仍保持克制、准确与可复现，严禁破坏用户原有文献库。'
             : '3. 当前为【审批模式】：写入笔记/记忆/工作区文件与执行本地命令前均会弹窗请用户批准；仅在用户要求或完成高价值分析后合理调用，若用户拒绝不要重复重试。';
-    const onlineRule = allowOnlineSearch && this.deps.onlineSearch
-      ? '5. 本地优先，联网补缺：优先查证用户本地 PDF 文献库；仅当本地覆盖不足或用户要求拓展相关文献时调用 search_online_literature（OpenAlex/Crossref），严禁编造 DOI 或联网结果。'
+    const onlineRule = allowOnlineSearch
+      ? '5. 本地优先，联网补缺：优先查证用户本地 PDF 文献库；需要拓展相关文献时调用 search_online_literature（支持 openalex / crossref / arxiv，检索最新预印本和开放 PDF 优先选 arxiv）；需要查开源代码仓库、数据集主页、官方文档、会议信息或报错解决方案时调用 web_search + fetch_webpage（GitHub 链接会自动读取 README/源码）；找到开放获取 PDF 且用户希望读入本地库时，可调用 download_open_access_pdf 下载入库后再 read_paper_pages 精读。严禁编造 DOI、URL 或未检索到的联网内容。'
       : '5. 当前为【纯离线检索模式】：严禁假装联网，仅基于本地 PDF 文献库与长期记忆作答。';
     const shellName = process.platform === 'win32' ? 'Windows PowerShell' : 'POSIX sh';
     const workspaceRule = workspaceDir.trim()
@@ -2017,7 +2024,9 @@ export class ResearchAgentService {
 
       const activeTools = AGENT_TOOL_DEFINITIONS.filter(t => {
         if (writePolicy === 'readonly' && WRITE_TOOL_NAMES.has(t.function.name)) return false;
-        if ((!allowOnlineSearch || !this.deps.onlineSearch) && ONLINE_TOOL_NAMES.has(t.function.name)) return false;
+        if (!allowOnlineSearch && ONLINE_TOOL_NAMES.has(t.function.name)) return false;
+        if (!this.deps.onlineSearch && t.function.name === 'save_online_reference') return false;
+        if (!this.deps.library.importPdfFile && t.function.name === 'download_open_access_pdf') return false;
         return true;
       }) as unknown as readonly LlmToolDefinition[];
 
@@ -2096,6 +2105,8 @@ export class ResearchAgentService {
               signal: runState.controller.signal,
             },
             allowOnlineSearch,
+            fetchImpl: this.deps.fetchImpl ?? fetch,
+            signal: runState.controller.signal,
             extractPdfRange: this.deps.extractPdfRange,
             locatePdfQuoteRects: this.deps.locatePdfQuoteRects,
           });

@@ -566,7 +566,10 @@ if (!app.requestSingleInstanceLock()) {
         fetchImpl: (input, init) => net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]),
       });
       researchAgent = new ResearchAgentService(activeDataDir, {
-        library: adaptLibraryForAgent(library),
+        library: {
+          ...adaptLibraryForAgent(library),
+          importPdfFile: (filePath, collectionId) => fileOperation(() => importBatch.run([filePath], { collectionId: collectionId ?? null, online: true })),
+        },
         protectedDirs: [activeDataDir, join(activeDataDir, 'library')],
         docTranslation: {
           getDocTranslation: (sha, prov, lang) => translation.getDocTranslation(sha, prov, lang),

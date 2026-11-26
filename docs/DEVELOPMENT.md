@@ -13,6 +13,12 @@
     - **跨视图实时流同步**：`AgentSessionDetail` 新增实时运行快照 `activeRun`（含 `streamingText`、`streamingReasoning`、`toolCalls`、`pendingApproval`），阅读器切回论文页或重新展开右侧 AI 面板时自动拉取并挂载进行中的流式回答，不再出现回答结束前白屏（[agent.ts](<../src/shared/agent.ts>)、[harness.ts](<../src/main/agent/harness.ts>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[PdfReader.tsx](<../src/renderer/features/reader/PdfReader.tsx>)）。
     - **单行精简侧栏 + 划词一键「问栖研」**：将阅读器右侧 AI 顶栏由两行控件合并为单行分段开关（`栖研 / 速览` + 会话下拉 + 图标化新建/设置），隐藏紧凑输入框上方常驻的 5 枚技能方框改由 `/` 快捷触发；PDF 划词浮窗新增「✦ 问栖研」按钮，点击自动展开右侧栖研面板并在输入框挂载可移除的 `p.X` 引文胶囊（[ReaderSideTools.tsx](<../src/renderer/features/reader/ReaderSideTools.tsx>)、[ReaderSelectionPopover.tsx](<../src/renderer/features/reader/ReaderSelectionPopover.tsx>)、[agent.css](<../src/renderer/features/agent/agent.css>)）。
     - **栖研自主操作文献（`annotate_paper` 工具）与 `/SCI 润色` 技能**：在主进程新增基于 `pdfjs-dist` 坐标变换的精确文本坐标定位器 `locatePdfQuoteRects`（[pdf-pages.ts](<../src/main/agent/pdf-pages.ts>)）与第 19 项内置工具 `annotate_paper`（[tools.ts](<../src/main/agent/tools.ts>)），支持栖研按语义配色（黄-核心结论 / 蓝-方法公式 / 绿-实验数据 / 粉-局限质疑）直接在 PDF 原文精确坐标上添加高亮/下划线/波浪线与中文批注（严格绑定 `sha256 + page + rects`，不改原始 PDF，`workspace_auto` 自动放行，实时刷新页面显示并支持一键「撤销写入」）；新增内置 `/SCI 润色` 技能，吸收 Manchester Academic Phrasebank 规范支持学术英译、去中式表达与审稿人回复润色。
+  - **栖研联网检索闭环（网页搜索 + 网页/GitHub 正文读取 + arXiv 检索 + 开放获取 PDF 一键入库）**：
+    - 新增主进程联网引擎 [web.ts](<../src/main/agent/web.ts>)（全链路 SSRF 防护拦截本机/内网/云元数据 IP 及重定向跳转、超时与响应体积上限），内置工具总数扩展至 **22 项**（[tools.ts](<../src/main/agent/tools.ts>)、[harness.ts](<../src/main/agent/harness.ts>)、[index.ts](<../src/main/index.ts>)）：
+      - `web_search`：通用网页搜索（Bing RSS 优先 + DuckDuckGo HTML 自动回退，无额外 API Key，国内网络友好）。
+      - `fetch_webpage`：抓取并清洗公网网页正文（去脚本/导航噪声、自动将 GitHub 仓库/文件链接转为 `raw.githubusercontent.com` 直读 README 或源码，支持 `startOffset` 分页）。
+      - `search_online_literature` 扩展支持 `source: 'arxiv'`（官方 arXiv Atom API，返回摘要、分类、DOI 与直链 `pdfUrl`）。
+      - `download_open_access_pdf`：需人工审批的写入工具，校验 `%PDF-` 魔数后经 `ImportBatchRunner` 直接导入栖读本地文献库（自动 `sha256` 去重 + 触发后台元数据与全文索引，入库后可立刻精读与批注）；新增 [agent-web.test.ts](<../tests/agent-web.test.ts>) 覆盖全链路单测。
 
 ## 2026-11-25 · 科研 Agent 本地执行内核：非 C 盘工作区、4 档权限模式、6 项文件/命令原语与产物内联预览
 

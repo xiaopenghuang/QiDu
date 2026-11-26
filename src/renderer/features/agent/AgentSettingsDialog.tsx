@@ -1432,7 +1432,7 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
                 )}
 
                 <div className="agent-behavior-item agent-behavior-wide">
-                  <span className="agent-settings-label">在线学术文献检索（OpenAlex / Crossref）</span>
+                  <span className="agent-settings-label">联网搜索与文献检索（网页 / OpenAlex / Crossref / arXiv）</span>
                   <div className="agent-seg-group">
                     <button
                       type="button"
