@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { MetadataProviderService, validateMetadataProviderOptions } from '../src/main/metadata-provider';
-import { MetadataProviderCache, METADATA_CACHE_TTL_MS, METADATA_CACHE_LIMIT } from '../src/main/metadata-provider-cache';
-import { pickAutomaticMetadata, type CrossrefFetch } from '../src/main/metadata';
-import { resolveMetadataProviderQuery } from '../src/main/metadata-query-policy';
+import { MetadataProviderService, validateMetadataProviderOptions } from '../src/main/metadata/metadata-provider';
+import { MetadataProviderCache, METADATA_CACHE_TTL_MS, METADATA_CACHE_LIMIT } from '../src/main/metadata/metadata-provider-cache';
+import { pickAutomaticMetadata, type CrossrefFetch } from '../src/main/metadata/metadata';
+import { resolveMetadataProviderQuery } from '../src/main/metadata/metadata-query-policy';
 import type { MetadataLookup, Paper } from '../src/shared/contracts';
 const title = 'Reliable Research Methods';
 function response(doi = '10.1234/methods'): Response { return new Response(JSON.stringify({ status: 'ok', message: { DOI: doi, title: [title], type: 'journal-article', author: [{ given: 'Ada', family: 'Lovelace' }], 'container-title': ['Research Journal'], published: { 'date-parts': [[2020]] } } }), { headers: { 'content-type': 'application/json' } }); }

@@ -7,8 +7,8 @@ import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { transformSync } from 'esbuild';
-import { FileOperationGate, ImportBatchRunner } from '../src/main/import-batch';
-import { LibraryService } from '../src/main/library';
+import { FileOperationGate, ImportBatchRunner } from '../src/main/library/import-batch';
+import { LibraryService } from '../src/main/library/library';
 import type { QiduAPI } from '../src/shared/contracts';
 
 function fixture(t: TestContext) {
@@ -158,7 +158,7 @@ test('actual main IPC guards sender and frame, keeps progress/cancel accessible 
     __dirname: directory, process: { env: {} }, __library: f.library, __window: { webContents: contents }, __runner: runner,
     require: (module: string) => {
       if (module.startsWith('node:')) return nodeRequire(module) as unknown;
-      if (module === './import-batch') return { FileOperationGate, ImportBatchRunner };
+      if (module === './library/import-batch') return { FileOperationGate, ImportBatchRunner };
       if (module === 'electron') return {
         app: { requestSingleInstanceLock: () => false, quit: () => {} },
         ipcMain: { handle: (channel: string, callback: (event: unknown, ...args: unknown[]) => Promise<unknown>) => handlers.set(channel, callback) },

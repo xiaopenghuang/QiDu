@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertCitationPreviewCurrent } from '../src/main/citation-preview';
+import { assertCitationPreviewCurrent } from '../src/main/academic/citation-preview';
 const current = { text: '参考文献\n', entryIds: [['paper-a']], warnings: ['missing author'] };
 test('citation export accepts the exact displayed bibliography independent of key order', () => {
   assert.doesNotThrow(() => assertCitationPreviewCurrent({ warnings: current.warnings, entryIds: current.entryIds, text: current.text }, current));

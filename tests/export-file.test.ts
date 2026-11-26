@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { writeExportFile } from '../src/main/export-file';
+import { writeExportFile } from '../src/main/library/export-file';
 function fixture() { const root = mkdtempSync(join(tmpdir(), 'qidu-export-')); const library = join(root, 'library'); mkdirSync(library); return { root, library }; }
 test('exports new allowed files without clobbering existing targets', () => {
   const { root, library } = fixture(); try { const target = join(root, 'out.bib'); writeExportFile(target, 'citation', 'bibtex', library); assert.equal(readFileSync(target, 'utf8'), 'citation'); assert.throws(() => writeExportFile(target, 'replacement', 'bibtex', library), /目标文件已存在/); assert.equal(readFileSync(target, 'utf8'), 'citation'); } finally { rmSync(root, { recursive: true }); }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { articleSelfCitation, type PdfLayoutLine } from '../src/main/pdf-journal-frontmatter';
+import { articleSelfCitation, type PdfLayoutLine } from '../src/main/metadata/pdf-journal-frontmatter';
 const title = '深层储层裂缝扩展机理研究';
 const authors = '张小明，王小华，李小刚，陈新';
 const line = (text: string, y: number, size = 9): PdfLayoutLine => ({ text, x: 70, y, size, width: 450 });

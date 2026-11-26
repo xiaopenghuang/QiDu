@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AcademicSearchService } from '../src/main/academic-search';
-import { academicDoiUrl, validateAcademicSearchResult, validateSavedReference } from '../src/main/academic-search-validation';
+import { AcademicSearchService } from '../src/main/academic/academic-search';
+import { academicDoiUrl, validateAcademicSearchResult, validateSavedReference } from '../src/main/academic/academic-search-validation';
 
 const NOW = Date.parse('2026-01-01T00:00:00.000Z');
 function response(body: unknown, init: ResponseInit = {}): Response { return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' }, ...init }); }

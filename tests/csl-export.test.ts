@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { performance } from 'node:perf_hooks';
 import type { Paper } from '../src/shared/contracts';
-import { formatCslBibliography, validateCitationExportOptions } from '../src/main/csl-export';
-import { CSL_LOCALES, CSL_STYLES } from '../src/main/csl-assets';
+import { formatCslBibliography, validateCitationExportOptions } from '../src/main/academic/csl-export';
+import { CSL_LOCALES, CSL_STYLES } from '../src/main/academic/csl-assets';
 function paper(id = 'p1', patch: Partial<Paper> = {}): Paper {
   return { id, title: 'My private nickname', bibliographicTitle: 'Reliable Research Methods', titleSource: 'crossref', authors: 'Ada Lovelace; Research Group', year: 2020, venue: 'Journal of Research', doi: '10.1234/methods', tags: [], collectionId: null, starred: false, status: 'unread', filename: 'file.pdf', sha256: 'a'.repeat(64), addedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', pageCount: 1, lastPage: 1, bibliography: { type: 'article-journal', version: 'published', authors: [{ given: 'Ada', family: 'Lovelace' }, { literal: 'Research Group' }], volume: '12', issue: '3', pages: '15-25', publisher: 'Research Press', url: 'https://doi.org/10.1234/methods' }, ...patch };
 }

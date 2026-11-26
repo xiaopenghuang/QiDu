@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AutomaticTextIndexQueue } from '../src/main/automatic-text-index';
+import { AutomaticTextIndexQueue } from '../src/main/library/automatic-text-index';
 import type { Paper, TextIndexStatus, TextPage } from '../src/shared/contracts';
 
 function makePaper(id: string, sha: string): Paper {

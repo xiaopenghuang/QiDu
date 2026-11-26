@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import { LibraryService } from '../src/main/library';
+import { LibraryService } from '../src/main/library/library';
 import type { BibliographicDetails, BibliographicMetadata, MetadataStatus, Paper, PaperPatch, TitleSource } from '../src/shared/contracts';
 
 function fixture(t: TestContext) {

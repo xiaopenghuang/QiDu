@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extractPdfMetadata } from '../src/main/metadata';
+import { extractPdfMetadata } from '../src/main/metadata/metadata';
 
 interface Line { text: string; x?: number; y: number; size?: number; rotated?: boolean }
 const title = 'Attention Is All You Need';

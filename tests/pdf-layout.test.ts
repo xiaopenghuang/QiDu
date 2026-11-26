@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { analyzePdfPageLayout, type PdfTextRunInput } from '../src/shared/pdf-layout';
 import { buildTranslatedPdfHtml } from '../src/shared/doc-translation';
-import { TranslationService } from '../src/main/translation';
+import { TranslationService } from '../src/main/translation/translation';
 
 test('analyzePdfPageLayout detects two-column academic layout, preserves equations/tables, and splits references', () => {
   const runs: PdfTextRunInput[] = [

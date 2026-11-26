@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AcademicSearchResult, SavedReference } from '../src/shared/academic-search';
 import type { Paper } from '../src/shared/contracts';
-import { CitationGraphService } from '../src/main/citation-graph';
+import { CitationGraphService } from '../src/main/academic/citation-graph';
 
 function makePaper(partial: Partial<Paper> & { id: string; title: string }): Paper {
   return {

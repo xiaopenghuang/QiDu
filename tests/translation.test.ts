@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { normalizePdfTextForTranslation, resolveTargetLanguage } from '../src/shared/translation';
-import { validateAiBaseUrl } from '../src/main/translation-providers';
-import { TranslationService, type TranslationVault } from '../src/main/translation';
+import { validateAiBaseUrl } from '../src/main/translation/translation-providers';
+import { TranslationService, type TranslationVault } from '../src/main/translation/translation';
 
 function makeVault(available = true): TranslationVault {
   return {

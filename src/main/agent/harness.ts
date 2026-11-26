@@ -43,8 +43,8 @@ import {
   type AgentWritePolicy,
 } from '../../shared/agent';
 import type { AgentTranslatePageInput, DocTranslatedBlock, DocTranslationRecord, SaveDocTranslationPageInput } from '../../shared/doc-translation';
-import type { TranslationVault } from '../translation';
-import { validateAiBaseUrl, type ProviderCredentials } from '../translation-providers';
+import type { TranslationVault } from '../translation/translation';
+import { validateAiBaseUrl, type ProviderCredentials } from '../translation/translation-providers';
 import {
   AGENT_TOOL_DEFINITIONS,
   prepareAgentToolCall,

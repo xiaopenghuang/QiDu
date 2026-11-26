@@ -4,12 +4,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { AcademicDiscoveryService } from '../src/main/academic-discovery';
-import { AcademicSearchService } from '../src/main/academic-search';
-import { openAlexAbstract } from '../src/main/academic-search-openalex';
-import { validateAcademicSearchResult } from '../src/main/academic-search-validation';
-import { searchMetadataPatch } from '../src/main/academic-search-workflow';
-import { LibraryService } from '../src/main/library';
+import { AcademicDiscoveryService } from '../src/main/academic/academic-discovery';
+import { AcademicSearchService } from '../src/main/academic/academic-search';
+import { openAlexAbstract } from '../src/main/academic/academic-search-openalex';
+import { validateAcademicSearchResult } from '../src/main/academic/academic-search-validation';
+import { searchMetadataPatch } from '../src/main/academic/academic-search-workflow';
+import { LibraryService } from '../src/main/library/library';
 import { keywordEvidence, searchKeywords } from '../src/shared/search-keywords';
 import type { Paper } from '../src/shared/contracts';
 

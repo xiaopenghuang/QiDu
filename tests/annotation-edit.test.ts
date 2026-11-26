@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import { LibraryService } from '../src/main/library';
+import { LibraryService } from '../src/main/library/library';
 import type { Annotation, AnnotationBatchInput, AnnotationInput, AnnotationPatch, Paper } from '../src/shared/contracts';
 
 type Selection = Omit<AnnotationInput, 'paperId'>;

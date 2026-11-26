@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WatchFolderService } from '../src/main/watch-folder';
+import { WatchFolderService } from '../src/main/library/watch-folder';
 
 test('WatchFolderService persists config, validates folders, detects new PDFs, skips non-PDFs, and deduplicates processed files', async () => {
   const root = mkdtempSync(join(tmpdir(), 'qidu-watch-test-'));

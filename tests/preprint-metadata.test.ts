@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pickAutomaticMetadata } from '../src/main/metadata';
+import { pickAutomaticMetadata } from '../src/main/metadata/metadata';
 import type { BibliographicMetadata, MetadataLookup } from '../src/shared/contracts';
 
 const title = 'Attention Is All You Need';

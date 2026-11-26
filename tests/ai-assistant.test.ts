@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { extractCitedPages, selectGroundedPages } from '../src/shared/ai-assistant';
-import { runGroundedAiAssistant } from '../src/main/ai-assistant';
+import { runGroundedAiAssistant } from '../src/main/translation/ai-assistant';
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {

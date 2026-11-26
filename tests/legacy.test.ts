@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import { LibraryService } from '../src/main/library';
-import { parseLegacyData } from '../src/main/legacy';
+import { LibraryService } from '../src/main/library/library';
+import { parseLegacyData } from '../src/main/library/legacy';
 
 interface LegacyState extends Record<string, unknown> {
   papers: Record<string, unknown>[]; folders: Record<string, unknown>[]; notes: Record<string, unknown>[];

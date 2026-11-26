@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { browserLoadError, blockedBrowserNavigation } from '../src/main/embedded-browser-errors';
+import { browserLoadError, blockedBrowserNavigation } from '../src/main/browser/embedded-browser-errors';
 import { browserNavigationAddress } from '../src/renderer/features/library/browser-input-state';
 test('DNS and proxy failures remain actionable while superseded navigations are silent', () => {
   assert.match(browserLoadError(-105)!, /DNS.*-105/);

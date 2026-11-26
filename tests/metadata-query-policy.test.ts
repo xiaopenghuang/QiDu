@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { BibliographicMetadata, Paper } from '../src/shared/contracts';
-import { resolveMetadataQuery } from '../src/main/metadata-query-policy';
+import { resolveMetadataQuery } from '../src/main/metadata/metadata-query-policy';
 const paper: Paper = { id:'p1', title:'2020ICML线性注意力机制', authors:'', year:null, venue:'', doi:'', filename:'2020ICML线性注意力机制.pdf', sha256:'a'.repeat(64), tags:[], collectionId:null, starred:false, status:'unread', addedAt:'2026-11-13T00:00:00.000Z', updatedAt:'2026-11-13T00:00:00.000Z', pageCount:10,lastPage:1 };
 const metadata: BibliographicMetadata = { title:'Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention', authors:'', year:2020,venue:'',doi:'',titleSource:'pdf' };
 test('separate formal title queries never use the personal display name', async () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { confirmsThesisTitle, thesisCover } from '../src/main/pdf-thesis-frontmatter';
-import type { PdfLayoutLine } from '../src/main/pdf-journal-frontmatter';
+import { confirmsThesisTitle, thesisCover } from '../src/main/metadata/pdf-thesis-frontmatter';
+import type { PdfLayoutLine } from '../src/main/metadata/pdf-journal-frontmatter';
 
 const line = (text: string, x: number, y: number, size = 16, width = text.length * size): PdfLayoutLine => ({ text, x, y, size, width });
 const title = '深层储层裂缝扩展机理与预测方法研究';

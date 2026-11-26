@@ -4,9 +4,9 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { AcademicSearchWorkflow, assertSearchIdentity } from '../src/main/academic-search-workflow';
-import { LibraryService } from '../src/main/library';
-import type { PdfMetadataResult } from '../src/main/metadata';
+import { AcademicSearchWorkflow, assertSearchIdentity } from '../src/main/academic/academic-search-workflow';
+import { LibraryService } from '../src/main/library/library';
+import type { PdfMetadataResult } from '../src/main/metadata/metadata';
 import type { AcademicSearchResult } from '../src/shared/academic-search';
 import type { BibliographicDetails, BibliographicMetadata, Paper } from '../src/shared/contracts';
 

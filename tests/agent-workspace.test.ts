@@ -18,7 +18,7 @@ import {
   buildStorageInfo,
   configureDataStorageDir,
   resolveStartupDataDir,
-} from '../src/main/storage-config';
+} from '../src/main/library/storage-config';
 import { ResearchAgentService } from '../src/main/agent/harness';
 import type { AgentLibraryPort } from '../src/main/agent/tools';
 import type { AgentStreamEvent } from '../src/shared/agent';

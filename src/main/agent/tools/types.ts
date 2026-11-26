@@ -20,7 +20,7 @@ import type {
   TextPage,
   TextSearchHit,
 } from '../../../shared/contracts';
-import type { LibraryService } from '../../library';
+import type { LibraryService } from '../../library/library';
 import type { extractPdfLayoutsRange, extractPdfPagesRange, locatePdfQuoteRects } from '../pdf-pages';
 import type { WorkspaceRuntimeOptions } from '../workspace';
 

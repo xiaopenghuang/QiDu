@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lookupBibliographicMetadata, type CrossrefFetch } from '../src/main/metadata-sources';
-import { pickAutomaticMetadata } from '../src/main/metadata';
+import { lookupBibliographicMetadata, type CrossrefFetch } from '../src/main/metadata/metadata-sources';
+import { pickAutomaticMetadata } from '../src/main/metadata/metadata';
 import type { BibliographicMetadata, Paper } from '../src/shared/contracts';
-import { exportBibtex, exportRis } from '../src/main/bibliography';
+import { exportBibtex, exportRis } from '../src/main/metadata/bibliography';
 
 const title = 'Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention';
 const authors = ['Angelos Katharopoulos', 'Apoorv Vyas', 'Nikolaos Pappas', 'François Fleuret'];

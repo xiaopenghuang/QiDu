@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AutomaticMetadataQueue, type AutomaticMetadataPorts } from '../src/main/automatic-metadata';
+import { AutomaticMetadataQueue, type AutomaticMetadataPorts } from '../src/main/metadata/automatic-metadata';
 import type { BibliographicMetadata, MetadataLookup, Paper } from '../src/shared/contracts';
 const local: BibliographicMetadata = { title: 'Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention', authors: 'Angelos Katharopoulos', year: 2020, venue: '', doi: '', titleSource: 'pdf' };
 const match: BibliographicMetadata = { ...local, titleSource: 'pmlr', venue: 'ICML', bibliography: { type: 'paper-conference', authors: [{ given: 'Angelos', family: 'Katharopoulos' }], version: 'published', volume: '119', issue: '', pages: '5156-5165', publisher: 'PMLR', url: 'https://proceedings.mlr.press/v119/katharopoulos20a.html', source: 'pmlr', sourceUrl: 'https://proceedings.mlr.press/v119/katharopoulos20a.html' } };

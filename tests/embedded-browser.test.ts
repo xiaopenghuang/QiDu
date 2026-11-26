@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { academicBrowserUrl, allowedAcademicBrowserUrl, allowedAcademicBrowserFrameUrl, upgradeCnkiBrowserUrl, browserBounds } from '../src/main/embedded-browser-policy';
-import { browserPdfFilename, saveBrowserPdf, validateBrowserPdf } from '../src/main/embedded-browser-files';
+import { academicBrowserUrl, allowedAcademicBrowserUrl, allowedAcademicBrowserFrameUrl, upgradeCnkiBrowserUrl, browserBounds } from '../src/main/browser/embedded-browser-policy';
+import { browserPdfFilename, saveBrowserPdf, validateBrowserPdf } from '../src/main/browser/embedded-browser-files';
 import { academicSearchUrl } from '../src/shared/research';
 
 test('download filenames preserve readable titles and reject unsafe filesystem names', () => {

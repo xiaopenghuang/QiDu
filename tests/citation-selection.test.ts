@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Paper } from '../src/shared/contracts';
-import { MAX_CITATION_PAPERS, selectCitationPapers } from '../src/main/citation-selection';
+import { MAX_CITATION_PAPERS, selectCitationPapers } from '../src/main/academic/citation-selection';
 
 function paper(id: string): Paper {
   return { id, title: id, authors: '', year: null, venue: '', doi: '', tags: [], collectionId: null, starred: false, status: 'unread', filename: id + '.pdf', sha256: 'a'.repeat(64), addedAt: '2026-11-22', updatedAt: '2026-11-22', pageCount: 1, lastPage: 1 };

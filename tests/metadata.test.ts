@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { extractPdfMetadata, lookupCrossref, pickAutomaticMetadata, type CrossrefFetch } from '../src/main/metadata';
+import { extractPdfMetadata, lookupCrossref, pickAutomaticMetadata, type CrossrefFetch } from '../src/main/metadata/metadata';
 import type { BibliographicMetadata, MetadataLookup } from '../src/shared/contracts';
 
 type PdfFixtureLine = { text: string; size: number; y: number; x?: number };
