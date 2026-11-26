@@ -19,6 +19,10 @@
       - `fetch_webpage`：抓取并清洗公网网页正文（去脚本/导航噪声、自动将 GitHub 仓库/文件链接转为 `raw.githubusercontent.com` 直读 README 或源码，支持 `startOffset` 分页）。
       - `search_online_literature` 扩展支持 `source: 'arxiv'`（官方 arXiv Atom API，返回摘要、分类、DOI 与直链 `pdfUrl`）。
       - `download_open_access_pdf`：需人工审批的写入工具，校验 `%PDF-` 魔数后经 `ImportBatchRunner` 直接导入栖读本地文献库（自动 `sha256` 去重 + 触发后台元数据与全文索引，入库后可立刻精读与批注）；新增 [agent-web.test.ts](<../tests/agent-web.test.ts>) 覆盖全链路单测。
+  - **个人科研知识库闭环（读完即沉淀 → 统一检索 → SCI 写作风格卡）**：
+    - 新增统一知识检索模块 [knowledge.ts](<../src/main/agent/knowledge.ts>)，不新增冗余数据表，直接将既有「PDF 彩色批注」「论文/专题笔记」「持久化对比矩阵」「长期科研记忆」四大知识源整合为单一排序检索与语义筛选引擎（支持按颜色如 `pink` 局限性、专题、论文过滤，自动附带 `[paper:<id>|p.X]` 出处）。
+    - 新增两项高杠杆工具（内置工具总数 24 项，[tools.ts](<../src/main/agent/tools.ts>)、[harness.ts](<../src/main/agent/harness.ts>)）：`search_knowledge_base`（统一跨源知识召回）与 `update_comparison_matrix`（精读后一键沉淀核心维度与页码进持久化对比矩阵，`workspace_auto` 自动放行并支持 `undoWrite` 逐格回滚）。
+    - 在「栖研设置 → 记忆库」新增 4 套可一键置顶并自定义微调的 **SCI 写作风格卡与术语模板**（工程/能源顶刊、AI 顶会、审稿意见回复 Rebuttal、学科术语符号表，[agent.ts](<../src/shared/agent.ts>)、[AgentSettingsDialog.tsx](<../src/renderer/features/agent/AgentSettingsDialog.tsx>)）；写作/润色技能运行时置顶记忆预算提升至 3600 字并优先保障写作偏好与术语表完整注入；新增 [agent-knowledge.test.ts](<../tests/agent-knowledge.test.ts>) 覆盖检索、矩阵沉淀与一键撤销闭环。
 
 ## 2026-11-25 · 科研 Agent 本地执行内核：非 C 盘工作区、4 档权限模式、6 项文件/命令原语与产物内联预览
 

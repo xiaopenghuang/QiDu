@@ -75,6 +75,7 @@ const WRITE_TOOL_NAMES = new Set([
   'download_open_access_pdf',
   'translate_paper_layout',
   'annotate_paper',
+  'update_comparison_matrix',
   'write_workspace_file',
   'edit_workspace_file',
   'run_command',
@@ -565,6 +566,19 @@ export class ResearchAgentService {
     return { scopeKey, columns, cells };
   }
 
+  listAllMatrices(): AgentMatrixData[] {
+    const scopeKeys = new Set<string>(['library']);
+    const schemaRows = this.db.prepare('SELECT DISTINCT scope_key FROM agent_matrix_schemas').all();
+    for (const row of schemaRows) {
+      if (typeof row.scope_key === 'string' && row.scope_key) scopeKeys.add(row.scope_key);
+    }
+    const cellRows = this.db.prepare('SELECT DISTINCT scope_key FROM agent_matrix_cells').all();
+    for (const row of cellRows) {
+      if (typeof row.scope_key === 'string' && row.scope_key) scopeKeys.add(row.scope_key);
+    }
+    return [...scopeKeys].map(key => this.getMatrix(key));
+  }
+
   saveMatrixColumns(rawScopeKey: string, rawColumns: AgentMatrixColumn[]): AgentMatrixData {
     const scopeKey = normalizeMatrixScopeKey(rawScopeKey);
     if (!Array.isArray(rawColumns) || rawColumns.length === 0) {
@@ -835,6 +849,20 @@ export class ResearchAgentService {
     } else if (parsed.kind === 'delete_annotation' && typeof parsed.annotationId === 'string') {
       if (!this.deps.library.deleteAnnotation) throw new Error('当前环境不支持撤销 PDF 批注');
       this.deps.library.deleteAnnotation(parsed.annotationId);
+      mutatedLibrary = true;
+    } else if (
+      parsed.kind === 'restore_matrix_cells'
+      && typeof parsed.scopeKey === 'string'
+      && typeof parsed.paperId === 'string'
+      && Array.isArray(parsed.cells)
+    ) {
+      for (const cell of parsed.cells) {
+        if (!cell || typeof cell.columnId !== 'string') continue;
+        this.saveMatrixCell(
+          { scopeKey: parsed.scopeKey, paperId: parsed.paperId, columnId: cell.columnId, value: cell.value ?? '', pages: Array.isArray(cell.pages) ? cell.pages : [] },
+          'user',
+        );
+      }
       mutatedLibrary = true;
     } else {
       throw new Error('不支持撤销该类型的写入记录');
@@ -1789,10 +1817,15 @@ export class ResearchAgentService {
     return null;
   }
 
-  private buildPinnedMemoriesBlock(): string {
+  private buildPinnedMemoriesBlock(skillId?: string): string {
     const all = this.listMemories();
     if (!all.length) return '';
+    const writingFocused = skillId === 'sci-polish' || skillId === 'literature-review' || skillId === 'storm-review';
     const pinned = all.filter(m => m.pinned);
+    if (writingFocused) {
+      const rank = (cat: AgentMemoryCategory) => (cat === 'preference' ? 0 : cat === 'terminology' ? 1 : cat === 'finding' ? 2 : 3);
+      pinned.sort((a, b) => rank(a.category) - rank(b.category));
+    }
     const archivedCount = all.length - pinned.length;
     const catNames: Record<AgentMemoryCategory, string> = {
       profile: '研究背景',
@@ -1801,8 +1834,8 @@ export class ResearchAgentService {
       terminology: '术语约定',
     };
     const lines: string[] = [];
-    let budget = 2400;
-    for (const mem of pinned.slice(0, 12)) {
+    let budget = 3600;
+    for (const mem of pinned.slice(0, 14)) {
       const entry = `- [${catNames[mem.category]}] ${mem.title}：${mem.content}`;
       if (entry.length > budget) break;
       lines.push(entry);
@@ -1810,9 +1843,9 @@ export class ResearchAgentService {
     }
     if (!lines.length && archivedCount === 0) return '';
     const suffix = archivedCount > 0
-      ? `\n（另有 ${archivedCount} 条归档记忆可按需调用 search_research_memory 检索）`
+      ? `\n（另有 ${archivedCount} 条归档记忆可按需调用 search_research_memory 检索，或调用 search_knowledge_base 跨源检索）`
       : '';
-    return `\n\n【长期科研记忆（用户核准沉淀）】\n${lines.join('\n')}${suffix}`;
+    return `\n\n【长期科研记忆与写作风格规范（用户核准置顶）】\n${lines.join('\n')}${suffix}`;
   }
 
   private buildMentionsBlock(mentions: readonly AgentMentionRef[] | undefined): string {
@@ -1865,7 +1898,7 @@ export class ResearchAgentService {
     const profileBlock = researchProfile.trim()
       ? `\n\n【研究者画像与偏好】\n${researchProfile.trim()}`
       : '';
-    const memoryBlock = this.buildPinnedMemoriesBlock();
+    const memoryBlock = this.buildPinnedMemoriesBlock(skillId);
     const mentionsBlock = this.buildMentionsBlock(mentions);
     const resolvedSkill = this.resolveSkillInstructions(skillId);
     const skillBlock = resolvedSkill
@@ -1899,6 +1932,7 @@ export class ResearchAgentService {
       onlineRule,
       workspaceRule,
       '7. 主动操作文献（PDF 高亮批注）：当用户希望你“替我先读文献 / 标出重点 / 加彩色批注”时，请先用 read_paper_pages 核对原文，再调用 annotate_paper(paperId, page, quote, color, comment) 在 PDF 真实页面坐标上添加高亮与精炼中文评注（推荐配色：yellow=核心结论/创新点，blue=方法/公式，green=数据集/实验基线，pink=局限/审稿质疑），所有批注均支持用户一键撤销。',
+      '8. 个人科研知识库闭环（读完即沉淀 → 写作自动召回）：在起草综述、润色 SCI 段落、汇总某类颜色批注（如所有标粉的局限性）或跨论文找论据时，优先调用 search_knowledge_base 统一检索用户已沉淀的批注、笔记、对比矩阵与长期记忆；在精读完一篇论文且用户希望“整理进知识库 / 沉淀到对比矩阵”时，调用 update_comparison_matrix 将核心维度与页码结构化写入对比矩阵。',
     ].join('\n') + profileBlock + memoryBlock + mentionsBlock + skillBlock;
   }
 
@@ -2079,6 +2113,11 @@ export class ResearchAgentService {
             memory: {
               list: () => this.listMemories(),
               save: (input, src) => this.saveMemory(input, src),
+            },
+            matrix: {
+              listMatrices: () => this.listAllMatrices(),
+              getMatrix: key => this.getMatrix(key),
+              saveCell: (input, src) => this.saveMatrixCell(input, src),
             },
             onlineSearch: this.deps.onlineSearch,
             docTranslator: this.deps.docTranslation

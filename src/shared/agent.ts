@@ -40,23 +40,23 @@ export const AGENT_SKILLS: readonly AgentSkillMeta[] = [
   {
     id: 'literature-review',
     label: '综述起草',
-    shortPrompt: '请梳理当前范围内的文献脉络，先给出综述结构，再结合原文证据起草一段学术 Related Work 综述草稿。',
-    description: '先梳理演进脉络与技术分支，再基于本地原文起草带出处综述',
-    instructions: '使用“学术综述起草”工作流：先检索并阅读范围内论文，按技术演进或方法流派归类，先列清晰的主题大纲，再撰写连贯的学术中文综述段落（附每条论断对应的论文与页码出处），最后可询问用户是否批准保存为专题笔记。',
+    shortPrompt: '请结合我已积累的批注、笔记和对比矩阵梳理当前范围内的文献脉络，先给出综述结构，再起草带原文出处的 Related Work 草稿。',
+    description: '优先复用个人批注/矩阵与原文证据，起草带出处综述',
+    instructions: '使用“学术综述起草”工作流：先调用 search_knowledge_base 检索用户在当前范围内沉淀的高亮批注、笔记与对比矩阵，再结合 list_library_papers / read_paper_pages 补齐关键页核证；按技术演进或方法流派先列主题大纲，再撰写连贯的学术综述段落（附每条论断对应的 [paper:<id>|p.X] 真实出处，方便一键导出 LaTeX \\cite{} 或 GB/T 7714），最后可提议保存为专题笔记。',
   },
   {
     id: 'storm-review',
     label: '深度综述',
     shortPrompt: '请按 STORM 研究流程：先梳理本地文献（必要时联网补查）给出多视角综述大纲，再逐节核证原文页码与定量指标，撰写结构化深度综述报告。',
     description: 'STORM 三段式：多视角大纲规划 → 逐节原文核证 → 带对比表与出处的综述报告',
-    instructions: '使用“Stanford STORM 风格多视角核证综述”工作流：\n1. 【盘点与大纲】先调用 list_library_papers 与 search_fulltext 盘点范围内本地文献；若允许联网且本地覆盖不足，可调用 search_online_literature 补充关键代表作，先列出清晰的多视角综述大纲（研究问题演进、核心方法流派、实验工况与基线对比、现存瓶颈与未来方向）；\n2. 【逐节原文核证】针对大纲核心章节调用 read_paper_pages 核实具体公式、数据集与定量指标，禁止凭记忆编造任何数字；\n3. 【成稿与沉淀】输出结构化 Markdown 报告（含方法-数据集-指标对比表与精确 [paper:<id>|p.X] 或 [p.X] 出处），文末可提议是否批准保存为专题笔记或提炼核心发现写入长期科研记忆。',
+    instructions: '使用“Stanford STORM 风格多视角核证综述”工作流：\n1. 【盘点与大纲】先调用 search_knowledge_base 与 list_library_papers 盘点用户已有批注、对比矩阵与本地文献；若允许联网且本地覆盖不足，可调用 search_online_literature 补充关键代表作，先列出清晰的多视角综述大纲（研究问题演进、核心方法流派、实验工况与基线对比、现存瓶颈与未来方向）；\n2. 【逐节原文核证】针对大纲核心章节调用 read_paper_pages 核实具体公式、数据集与定量指标，禁止凭记忆编造任何数字；\n3. 【成稿与沉淀】输出结构化 Markdown 报告（含方法-数据集-指标对比表与精确 [paper:<id>|p.X] 或 [p.X] 出处），文末可提议是否批准保存为专题笔记或沉淀进对比矩阵/长期记忆。',
   },
   {
     id: 'sci-polish',
     label: 'SCI 润色',
-    shortPrompt: '请按 SCI 顶刊学术英文规范润色我提供的段落，结合本地术语记忆保持符号与表达一致，并说明关键修改理由。',
-    description: '按顶刊 SCI 语域润色学术英文，核对句式规范、术语一致与逻辑衔接',
-    instructions: '使用“SCI 顶刊学术写作与润色（Manchester Academic Phrasebank 风格）”工作流：\n1. 严格遵循研究者长期记忆中的专业术语表（terminology）与写作偏好（preference），绝不篡改原实验数据、变量符号或科学结论；\n2. 从学术客观性、逻辑衔接（cohesion）、动词精准度、句式简洁度与时态规范（方法用过去时、普适结论用现在时）逐句精修；\n3. 输出【1. 顶刊润色版（Clean）】【2. 关键润色对照与理由（原句 → 改写 → 学术写作要点）】【3. 审稿人视角潜在表达风险提示】；若涉及文献引述，可先检索本地文献库并用 [paper:<id>|p.X] 标出真实出处。',
+    shortPrompt: '请按 SCI 顶刊学术英文规范润色我提供的段落，自动遵循我的写作风格卡与术语表，必要时关联库内文献证据，并说明关键修改理由。',
+    description: '按顶刊 SCI 语域润色学术英文，自动对齐个人写作风格卡与术语表',
+    instructions: '使用“SCI 顶刊学术写作与润色（Manchester Academic Phrasebank 风格）”工作流：\n1. 严格遵循研究者长期记忆中的「SCI 写作风格卡（preference）」与「术语约定（terminology）」，绝不篡改原实验数据、变量符号或科学结论；\n2. 从学术客观性、逻辑衔接（cohesion）、动词精准度、句式简洁度与时态规范（实验/方法用过去时、普适规律与图表指代用现在时）逐句精修，避免口语化及浮夸形容词（very / obviously / dramatically）；\n3. 若段落涉及相关工作引用或需要论据支撑，可先调用 search_knowledge_base 检索用户本地批注、对比矩阵与文献并用 [paper:<id>|p.X] 标出真实出处；\n4. 输出【1. 顶刊润色版（Clean）】【2. 关键润色对照与理由（原句 → 改写 → 学术写作要点）】【3. 审稿人视角表达风险提示】。',
   },
 ];
 
@@ -65,8 +65,70 @@ export type AgentMemoryCategory = 'profile' | 'finding' | 'preference' | 'termin
 export const AGENT_MEMORY_CATEGORIES: readonly { id: AgentMemoryCategory; label: string; hint: string }[] = [
   { id: 'profile', label: '研究背景', hint: '学科方向、研究课题与关注重点' },
   { id: 'finding', label: '课题结论', hint: '跨论文核证过的核心结论与基线规律' },
-  { id: 'preference', label: '写作偏好', hint: '输出格式、语言风格与引用规范' },
+  { id: 'preference', label: '写作偏好', hint: 'SCI 写作风格卡、目标期刊与引用规范' },
   { id: 'terminology', label: '术语约定', hint: '中英文专有名词译法与符号定义' },
+];
+
+export interface SciWritingStylePreset {
+  id: string;
+  badge: string;
+  category: AgentMemoryCategory;
+  title: string;
+  summary: string;
+  content: string;
+}
+
+export const SCI_WRITING_STYLE_PRESETS: readonly SciWritingStylePreset[] = [
+  {
+    id: 'engineering-sci',
+    badge: '工程 / 能源顶刊',
+    category: 'preference',
+    title: 'SCI 写作风格卡 · 工程顶刊（Elsevier / IEEE / SPE）',
+    summary: '客观克制、定量优先、标准时态、去除中式表达与浮夸修饰',
+    content: [
+      '1. 语域定位：面向 Elsevier / IEEE / SPE 工程类 SCI 一区期刊，行文客观克制、因果严密、定量优先。',
+      '2. 时态规范：描述本文方法与实验过程用一般过去时；描述普适物理规律、公式定义与图表内容用一般现在时。',
+      '3. 表达准则：优先使用精确学术动词（demonstrate, mitigate, outperform, capture），杜绝口语及空泛副词（obviously, very, dramatically, a lot of）；避免“With the rapid development of...”等中式开头。',
+      '4. 公式与符号：严格保留原文 LaTeX 变量符号与量纲单位，不擅自更改缩写全称。',
+    ].join('\n'),
+  },
+  {
+    id: 'ai-top-conf',
+    badge: 'AI / 顶会',
+    category: 'preference',
+    title: 'SCI 写作风格卡 · AI 顶会（NeurIPS / ICML / CVPR）',
+    summary: 'Problem-Gap-Contribution 结构、强调消融与统计显著性',
+    content: [
+      '1. 结构规范：Introduction 遵循 Context → Research Gap → Key Insight → Contributions（3–4 条可验证贡献）；Related Work 按方法流派归纳并明确指出与本文的本质差异。',
+      '2. 逻辑衔接：善用 Manchester Academic Phrasebank 转折与递进连接（However, In contrast to, Building upon, Notably），每段首句给出明确主题句（Topic Sentence）。',
+      '3. 实验表述：突出基线公平性、消融增益、计算复杂度与误差棒（mean ± std），结论严格限定在实验边界内，不夸大泛化。',
+    ].join('\n'),
+  },
+  {
+    id: 'rebuttal-style',
+    badge: '审稿回复',
+    category: 'preference',
+    title: 'SCI 写作风格卡 · 审稿意见回复（Rebuttal）',
+    summary: '礼貌专业、先给结论、逐条标注修改页码与对照引文',
+    content: [
+      '1. 语气原则：保持专业、谦逊且不卑不亢，先感谢审稿人的建设性意见，绝不出现防御或指责性措辞。',
+      '2. 回复结构：每条采用【1) 直接回应与核心结论 → 2) 补充分析或实验证据 → 3) 论文具体修改位置（Section / Page / Highlighted Revision）】。',
+      '3. 对确有分歧的意见：用数据和文献依据礼貌澄清，同时在正文增加简要说明以避免读者误解。',
+    ].join('\n'),
+  },
+  {
+    id: 'domain-terminology',
+    badge: '术语符号表',
+    category: 'terminology',
+    title: '我的学科核心术语与符号表',
+    summary: '固化中英专业词译法与变量符号，翻译和润色全程统一',
+    content: [
+      '请按你的课题补充或修改以下示例（置顶后将在 /SCI 润色 与 全文精译 中自动生效）：',
+      '- Hydraulic fracturing → 水力压裂；Sandout / Screenout → 砂堵',
+      '- Wellhead pressure → 井口压力；Proppant concentration → 支撑剂浓度',
+      '- State Space Model (SSM) / Transformer → 保留英文或统一中英对照，全文保持一致',
+    ].join('\n'),
+  },
 ];
 
 export interface AgentMemoryEntry {

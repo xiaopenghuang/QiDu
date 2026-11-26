@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AcademicSearchPage, AcademicSearchSource } from '../../shared/academic-search';
 import type {
+  AgentMatrixCell,
+  AgentMatrixCellInput,
+  AgentMatrixData,
   AgentMemoryCategory,
   AgentMemoryEntry,
   AgentMemoryInput,
@@ -22,6 +25,7 @@ import type {
   TextSearchHit,
 } from '../../shared/contracts';
 import type { LibraryService } from '../library';
+import { searchPersonalKnowledgeBase, type KnowledgeSourceKind } from './knowledge';
 import { extractPdfLayoutsRange, extractPdfPagesRange, locatePdfQuoteRects } from './pdf-pages';
 import {
   assertSafePublicHttpUrl,
@@ -65,11 +69,18 @@ export type AgentUndoPayload =
   | { kind: 'delete_topic_note'; topicNoteId: string; summary: string }
   | { kind: 'restore_paper_org'; paperId: string; prev: { tags: string[]; collectionId: string | null; status: Paper['status'] }; summary: string }
   | { kind: 'delete_memory'; memoryId: string; summary: string }
-  | { kind: 'delete_annotation'; annotationId: string; summary: string };
+  | { kind: 'delete_annotation'; annotationId: string; summary: string }
+  | { kind: 'restore_matrix_cells'; scopeKey: string; paperId: string; cells: Array<{ columnId: string; value: string; pages: number[] }>; summary: string };
 
 export interface AgentMemoryPort {
   list(): AgentMemoryEntry[];
   save(input: AgentMemoryInput, source: 'user' | 'agent'): AgentMemoryEntry;
+}
+
+export interface AgentMatrixPort {
+  listMatrices(): AgentMatrixData[];
+  getMatrix(scopeKey: string): AgentMatrixData;
+  saveCell(input: AgentMatrixCellInput, source: 'user' | 'agent'): AgentMatrixCell;
 }
 
 export interface AgentOnlineSearchPort {
@@ -89,6 +100,7 @@ export interface AgentDocTranslatorPort {
 export interface AgentToolContext {
   library: AgentLibraryPort;
   memory?: AgentMemoryPort;
+  matrix?: AgentMatrixPort;
   onlineSearch?: AgentOnlineSearchPort;
   docTranslator?: AgentDocTranslatorPort;
   workspace?: WorkspaceRuntimeOptions;
@@ -512,6 +524,56 @@ export const AGENT_TOOL_DEFINITIONS: readonly OpenAiToolDefinition[] = [
           comment: { type: 'string', description: '可选精炼批注评论（中文，说明为何划出此句）' },
         },
         required: ['paperId', 'page', 'quote'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_knowledge_base',
+      description: '统一检索用户个人科研知识库（跨论文 PDF 高亮批注、论文/专题笔记、结构化对比矩阵与长期科研记忆）。撰写综述、SCI 润色引证、汇总某类颜色批注（如所有标粉的局限性）或盘点已有研究积累时优先调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '检索关键词（留空则按过滤条件汇总全部条目，如汇总某专题对比矩阵或某颜色批注）' },
+          sources: {
+            type: 'array',
+            items: { type: 'string', enum: ['annotations', 'notes', 'matrix', 'memories'] },
+            description: '限定知识来源子集（默认全查：annotations 批注、notes 笔记、matrix 对比矩阵、memories 长期记忆）',
+          },
+          paperId: { type: 'string', description: '可选：仅查指定论文' },
+          collectionId: { type: 'string', description: '可选：仅查指定专题' },
+          color: { type: 'string', enum: ['yellow', 'green', 'blue', 'pink'], description: '可选：仅查指定颜色的 PDF 高亮批注（如 pink=局限性、green=实验数据）' },
+          limit: { type: 'integer', description: '返回条数上限（1-40，默认 18）' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_comparison_matrix',
+      description: '【写入·沉淀进个人对比矩阵】将精读核证后的论文核心维度（如研究问题、核心方法、数据集与工况、基线与核心指标、局限与启发）结构化写入栖读持久化对比矩阵，支持一键撤销。读完或批注完一篇论文后，可将要点直接沉淀进矩阵供后续综述与 SCI 写作复用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          paperId: { type: 'string', description: '目标论文 paperId' },
+          scopeKey: { type: 'string', description: '可选矩阵范围："library" 或 "collection:<collectionId>"（默认优先写入该论文所属专题矩阵，未归类则写入 "library"）' },
+          entries: {
+            type: 'array',
+            description: '要写入的维度列表（可传列 ID 或中文列名，如“核心方法”“基线与核心指标”）',
+            items: {
+              type: 'object',
+              properties: {
+                column: { type: 'string', description: '列 ID 或列名（例如 problem / method / 核心方法 / 基线与核心指标）' },
+                value: { type: 'string', description: '精炼要点文本（可含 [p.X]）' },
+                pages: { type: 'array', items: { type: 'integer' }, description: '依据页码数组（例如 [2, 5]）' },
+              },
+              required: ['column', 'value'],
+            },
+          },
+        },
+        required: ['paperId', 'entries'],
       },
     },
   },
@@ -1552,6 +1614,139 @@ export function prepareAgentToolCall(
               kind: 'delete_annotation',
               annotationId: created.id,
               summary: `已撤销第 ${page} 页的${colorLabels[color]}批注`,
+            },
+          };
+        },
+      };
+    }
+
+    case 'search_knowledge_base': {
+      const query = asString(args.query, 240);
+      const paperId = asString(args.paperId, 100) || undefined;
+      const collectionId = asString(args.collectionId, 100) || undefined;
+      const colorRaw = asString(args.color, 16).toLowerCase();
+      const color: Annotation['color'] | undefined =
+        colorRaw === 'yellow' || colorRaw === 'green' || colorRaw === 'blue' || colorRaw === 'pink' ? colorRaw : undefined;
+      const limit = asInt(args.limit, 18, 1, 40);
+      const sources: KnowledgeSourceKind[] = Array.isArray(args.sources)
+        ? args.sources.filter(
+            (s): s is KnowledgeSourceKind => s === 'annotations' || s === 'notes' || s === 'matrix' || s === 'memories',
+          )
+        : [];
+      return {
+        name: toolName,
+        label: '检索个人科研知识库',
+        permission: 'read',
+        argsSummary: query
+          ? `“${query.slice(0, 28)}”${color ? ` · ${color}` : ''}`
+          : color
+            ? `汇总 ${color} 颜色批注`
+            : sources.length
+              ? `汇总 ${sources.join('/')}`
+              : '汇总个人知识库',
+        async execute() {
+          const snapshot = ctx.library.snapshot();
+          const memories = ctx.memory?.list() ?? [];
+          const matrices = ctx.matrix?.listMatrices() ?? [];
+          const result = searchPersonalKnowledgeBase(
+            { query, sources: sources.length ? sources : undefined, paperId, collectionId, color, limit },
+            { snapshot, memories, matrices },
+          );
+          return {
+            output: truncateOutput(JSON.stringify(result, null, 2)),
+            summary: `命中 ${result.totalMatched} 条（批注 ${result.countsBySource.annotations} · 笔记 ${result.countsBySource.notes} · 矩阵 ${result.countsBySource.matrix} · 记忆 ${result.countsBySource.memories}）`,
+          };
+        },
+      };
+    }
+
+    case 'update_comparison_matrix': {
+      const paperId = asString(args.paperId, 100);
+      const rawScopeKey = asString(args.scopeKey, 120);
+      const rawEntries = Array.isArray(args.entries) ? args.entries : [];
+      const entries: Array<{ column: string; value: string; pages: number[] }> = [];
+      for (const item of rawEntries.slice(0, 12)) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+        const rec = item as Record<string, unknown>;
+        const column = asString(rec.column, 80);
+        const value = asString(rec.value, 2000);
+        const pages = Array.isArray(rec.pages)
+          ? rec.pages.filter((p): p is number => typeof p === 'number' && Number.isInteger(p) && p >= 1 && p <= 9999)
+          : [];
+        if (column && value) entries.push({ column, value, pages });
+      }
+      const snap = ctx.library.snapshot();
+      const paper = snap.papers.find(p => p.id === paperId);
+      const targetTitle = paper ? paperDisplayTitle(paper) : paperId || '未知论文';
+      const resolvedScopeKey = rawScopeKey === 'library' || /^collection:[a-zA-Z0-9-]{1,100}$/.test(rawScopeKey)
+        ? rawScopeKey
+        : paper?.collectionId
+          ? `collection:${paper.collectionId}`
+          : 'library';
+      const previewLines = [
+        `目标论文：${targetTitle}`,
+        `矩阵范围：${resolvedScopeKey === 'library' ? '全库对比矩阵' : resolvedScopeKey}`,
+        ...entries.map(e => `- 【${e.column}】${e.value.slice(0, 140)}${e.pages.length ? ` (p.${e.pages.join(',')})` : ''}`),
+      ];
+      return {
+        name: toolName,
+        label: '沉淀要点进对比矩阵',
+        permission: 'write',
+        autoApproveInWorkspace: true,
+        argsSummary: `《${targetTitle.slice(0, 22)}》(${entries.length} 列)`,
+        preview: previewLines.join('\n'),
+        async execute() {
+          if (!ctx.matrix) throw new Error('对比矩阵服务未就绪');
+          if (!paper) throw new Error(`未找到 paperId="${paperId}" 对应的本地文献`);
+          if (entries.length === 0) throw new Error('请至少提供 1 条有效的 entries（column 与 value）');
+
+          const matrix = ctx.matrix.getMatrix(resolvedScopeKey);
+          const prevCells: Array<{ columnId: string; value: string; pages: number[] }> = [];
+          const updatedColumns: string[] = [];
+          const unmatchedColumns: string[] = [];
+
+          for (const entry of entries) {
+            const needle = entry.column.toLowerCase();
+            const matchedCol = matrix.columns.find(
+              c => c.id.toLowerCase() === needle || c.label.toLowerCase() === needle || c.label.toLowerCase().includes(needle),
+            );
+            if (!matchedCol) {
+              unmatchedColumns.push(entry.column);
+              continue;
+            }
+            const existing = matrix.cells.find(c => c.paperId === paper.id && c.columnId === matchedCol.id);
+            prevCells.push({
+              columnId: matchedCol.id,
+              value: existing?.value ?? '',
+              pages: existing?.pages ? [...existing.pages] : [],
+            });
+            ctx.matrix.saveCell(
+              { scopeKey: resolvedScopeKey, paperId: paper.id, columnId: matchedCol.id, value: entry.value, pages: entry.pages },
+              'agent',
+            );
+            updatedColumns.push(matchedCol.label);
+          }
+
+          if (updatedColumns.length === 0) {
+            throw new Error(`未匹配到有效矩阵列（可用列：${matrix.columns.map(c => `${c.id}/${c.label}`).join('、')}）`);
+          }
+
+          return {
+            output: JSON.stringify({
+              updated: true,
+              scopeKey: resolvedScopeKey,
+              paperId: paper.id,
+              updatedColumns,
+              ...(unmatchedColumns.length ? { unmatchedColumns } : {}),
+            }),
+            summary: `已沉淀 ${updatedColumns.length} 项维度进对比矩阵`,
+            mutatedLibrary: true,
+            undoAction: {
+              kind: 'restore_matrix_cells',
+              scopeKey: resolvedScopeKey,
+              paperId: paper.id,
+              cells: prevCells,
+              summary: `已撤销《${targetTitle.slice(0, 20)}》的 ${updatedColumns.length} 项对比矩阵写入`,
             },
           };
         },

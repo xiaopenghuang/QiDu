@@ -9,7 +9,9 @@ import {
   AGENT_PROVIDER_PRESETS,
   AGENT_REASONING_LEVELS,
   AGENT_SKILLS,
+  SCI_WRITING_STYLE_PRESETS,
   formatTokenCount,
+  type SciWritingStylePreset,
 } from '../../../shared/agent';
 import type {
   AgentApiProtocol,
@@ -371,6 +373,44 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
       onDataChanged?.();
     } catch (cause) {
       setErrorMsg(cleanError(cause, '删除研究记忆失败'));
+    } finally {
+      setMemBusy(false);
+    }
+  };
+
+  const handleApplyStylePreset = async (preset: SciWritingStylePreset) => {
+    if (busy) return;
+    const existing = memories.find(m => m.title.trim() === preset.title.trim());
+    if (existing) {
+      setEditingMemoryId(existing.id);
+      setMemTitle(existing.title);
+      setMemCategory(existing.category);
+      setMemContent(existing.content);
+      setMemPinned(existing.pinned);
+      setStatusMsg(`已载入「${existing.title}」到下方编辑框，可按目标期刊自由微调`);
+      return;
+    }
+    setMemBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const saved = await api.agentSaveMemory({
+        title: preset.title,
+        category: preset.category,
+        content: preset.content,
+        pinned: true,
+      });
+      const refreshed = await api.agentListMemories();
+      setMemories(refreshed);
+      setEditingMemoryId(saved.id);
+      setMemTitle(saved.title);
+      setMemCategory(saved.category);
+      setMemContent(saved.content);
+      setMemPinned(saved.pinned);
+      setStatusMsg(`已一键置顶「${preset.badge}」风格卡，可在下方按需微调`);
+      onDataChanged?.();
+    } catch (cause) {
+      setErrorMsg(cleanError(cause, '启用写作风格卡失败'));
     } finally {
       setMemBusy(false);
     }
@@ -880,6 +920,38 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
 
           {activeTab === 'memory' && (
             <div className="agent-settings-panel" role="tabpanel" aria-label="长期研究记忆库">
+              <section className="agent-settings-card">
+                <div className="agent-settings-label-row">
+                  <span className="agent-settings-label">
+                    SCI 写作风格卡与术语模板
+                    <HelpTip text="点击即可一键置顶启用；置顶后每次 /SCI 润色、综述起草与全文精译都会自动遵守这些规范，点击已启用卡片可继续按目标期刊微调。" />
+                  </span>
+                  <span className="agent-protocol-hint">一键置顶 · 可自由改写</span>
+                </div>
+                <div className="agent-style-preset-grid">
+                  {SCI_WRITING_STYLE_PRESETS.map(preset => {
+                    const activeEntry = memories.find(m => m.title.trim() === preset.title.trim());
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={'agent-style-preset-card' + (activeEntry ? ' is-installed' : '')}
+                        disabled={busy}
+                        onClick={() => void handleApplyStylePreset(preset)}
+                      >
+                        <div className="agent-style-preset-head">
+                          <strong>{preset.badge}</strong>
+                          <span className={'agent-style-preset-state' + (activeEntry ? ' is-on' : '')}>
+                            {activeEntry ? (activeEntry.pinned ? '已置顶 ✓' : '已存 · 点此编辑') : '+ 一键启用'}
+                          </span>
+                        </div>
+                        <small>{preset.summary}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
               <section className="agent-settings-card">
                 <div className="agent-settings-label-row">
                   <span className="agent-settings-label">
