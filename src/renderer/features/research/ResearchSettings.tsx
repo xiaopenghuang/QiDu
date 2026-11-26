@@ -3,8 +3,8 @@ import type { QiduAPI, ResearchSettings as Settings } from '../../../shared/cont
 import { easyScholarKeyError } from './publication-model';
 import './research.css';
 
-export function ResearchSettings({ api, disabled, onBusyChange }: { api: QiduAPI; disabled: boolean; onBusyChange(value: boolean): void }) {
-  const [expanded, setExpanded] = useState(false);
+export function ResearchSettings({ api, disabled, embedded = false, onBusyChange }: { api: QiduAPI; disabled: boolean; embedded?: boolean; onBusyChange(value: boolean): void }) {
+  const [expanded, setExpanded] = useState(embedded);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [key, setKey] = useState('');
   const [loading, setLoading] = useState(false);
@@ -51,25 +51,57 @@ export function ResearchSettings({ api, disabled, onBusyChange }: { api: QiduAPI
     finally { lock.current = false; onBusyChange(false); }
   };
   const blocked = disabled || loading || saving !== null;
+  const content = (
+    <>
+      <p className="research-note" id={noteId}>学术搜索无需密钥。期刊分区使用 easyScholar；密钥仅存于本机系统安全存储，不随文献备份导出，不回显已保存的密钥。</p>
+      {loading && <p className="research-note" role="status">正在读取配置状态…</p>}
+      {!loading && settings && <>
+        <div className="qidu-settings-kv-row">
+          <span className={'qidu-settings-pill ' + (settings.easyScholarConfigured ? 'is-ok' : 'is-muted')}>
+            easyScholar：{settings.easyScholarConfigured ? '已配置密钥' : '未配置密钥'}
+          </span>
+          <span className={'qidu-settings-pill ' + (settings.secureStorageAvailable ? 'is-ok' : 'is-warn')}>
+            系统安全存储：{settings.secureStorageAvailable ? '可用' : '不可用'}
+          </span>
+        </div>
+        {settings.message && <p className="research-note">{settings.message}</p>}
+        {!settings.secureStorageAvailable && <p className="research-note research-error" role="alert">当前系统无法安全保存密钥，已停用输入与保存；不会改用明文存储。</p>}
+      </>}
+      <form onSubmit={event => { event.preventDefault(); void save(false); }} aria-label="easyScholar 密钥配置">
+        <label>easyScholar 密钥<input type="password" aria-label="easyScholar 密钥" aria-invalid={keyInvalid || undefined} aria-describedby={keyInvalid ? noteId + ' ' + messageId : noteId} value={key} maxLength={256} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={blocked || !settings?.secureStorageAvailable} placeholder={settings?.easyScholarConfigured ? '输入新密钥以替换（已存密钥不回显）' : '输入 easyScholar 密钥'} onChange={event => { setKey(event.target.value); setKeyInvalid(false); setMessage(''); setError(false); }} /></label>
+        <div className="research-actions">
+          <button type="submit" className="primary" disabled={blocked || !settings?.secureStorageAvailable || !key}>{saving === 'save' ? '正在保存…' : '保存密钥'}</button>
+          <button type="button" disabled={blocked || !settings?.easyScholarConfigured} onClick={() => void save(true)}>{saving === 'clear' ? '正在清除…' : '清除已保存密钥'}</button>
+          <button type="button" disabled={blocked} onClick={() => void openProvider()}>easyScholar 官网</button>
+          {!settings && !loading && <button type="button" disabled={disabled} onClick={() => setReload(value => value + 1)}>重新读取配置</button>}
+        </div>
+      </form>
+      <p className="research-note">配置后自动查询已识别的期刊，同刊复用缓存。仅发送期刊名与密钥。</p>
+      {message && <p id={messageId} className={error ? 'research-note research-error' : 'research-note'} role={error ? 'alert' : 'status'}>{message}</p>}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <section className="qidu-settings-card research-settings is-embedded" aria-label="学术服务与期刊分区">
+        <div className="qidu-settings-card-head">
+          <div>
+            <h4>easyScholar 期刊等级与分区</h4>
+            <p>自动补全 SCI / JCR / 中科院分区、CCF 推荐与影响因子</p>
+          </div>
+          {settings && (
+            <span className={'qidu-settings-pill ' + (settings.easyScholarConfigured ? 'is-ok' : 'is-muted')}>
+              {settings.easyScholarConfigured ? '已启用' : '未配置'}
+            </span>
+          )}
+        </div>
+        {content}
+      </section>
+    );
+  }
+
   return <details className="research-settings" onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>学术服务与密钥</summary>
-    <p className="research-note" id={noteId}>学术搜索无需密钥。期刊分区使用 easyScholar；密钥仅存于本机系统安全存储，不随文献备份导出，不回显已保存的密钥。</p>
-    {loading && <p className="research-note" role="status">正在读取配置状态…</p>}
-    {!loading && settings && <>
-      <p className="research-note">easyScholar：{settings.easyScholarConfigured ? '已配置密钥' : '未配置密钥'} · 系统安全存储{settings.secureStorageAvailable ? '可用' : '不可用'}</p>
-      {settings.message && <p className="research-note">{settings.message}</p>}
-      {!settings.secureStorageAvailable && <p className="research-note research-error" role="alert">当前系统无法安全保存密钥，已停用输入与保存；不会改用明文存储。</p>}
-    </>}
-    <form onSubmit={event => { event.preventDefault(); void save(false); }} aria-label="easyScholar 密钥配置">
-      <label>easyScholar 密钥<input type="password" aria-label="easyScholar 密钥" aria-invalid={keyInvalid || undefined} aria-describedby={keyInvalid ? noteId + ' ' + messageId : noteId} value={key} maxLength={256} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={blocked || !settings?.secureStorageAvailable} placeholder={settings?.easyScholarConfigured ? '输入新密钥以替换（已存密钥不回显）' : '输入 easyScholar 密钥'} onChange={event => { setKey(event.target.value); setKeyInvalid(false); setMessage(''); setError(false); }} /></label>
-      <div className="research-actions">
-        <button type="submit" disabled={blocked || !settings?.secureStorageAvailable || !key}>{saving === 'save' ? '正在保存…' : '保存密钥'}</button>
-        <button type="button" disabled={blocked || !settings?.easyScholarConfigured} onClick={() => void save(true)}>{saving === 'clear' ? '正在清除…' : '清除已保存密钥'}</button>
-        <button type="button" disabled={blocked} onClick={() => void openProvider()}>easyScholar 官网</button>
-        {!settings && !loading && <button type="button" disabled={disabled} onClick={() => setReload(value => value + 1)}>重新读取配置</button>}
-      </div>
-    </form>
-    <p className="research-note">配置后自动查询已识别的期刊，同刊复用缓存。仅发送期刊名与密钥。</p>
-    {message && <p id={messageId} className={error ? 'research-note research-error' : 'research-note'} role={error ? 'alert' : 'status'}>{message}</p>}
+    {content}
   </details>;
 }

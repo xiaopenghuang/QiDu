@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { QiduAPI, TranslationAiMode, TranslationProviderId, TranslationSettings as Settings, TranslationTargetLang } from '../../../shared/contracts';
 import { AI_TRANSLATION_PRESETS, TRANSLATION_PROVIDERS, translationProviderMeta } from '../../../shared/translation';
 
-export function TranslationSettings({ api, disabled, onBusyChange }: { api: QiduAPI; disabled: boolean; onBusyChange(value: boolean): void }) {
-  const [expanded, setExpanded] = useState(false);
+export function TranslationSettings({ api, disabled, embedded = false, onBusyChange }: { api: QiduAPI; disabled: boolean; embedded?: boolean; onBusyChange(value: boolean): void }) {
+  const [expanded, setExpanded] = useState(embedded);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState<'save' | 'clear' | 'test' | 'cache' | null>(null);
@@ -165,9 +165,8 @@ export function TranslationSettings({ api, disabled, onBusyChange }: { api: Qidu
   const traditionalProviders = TRANSLATION_PROVIDERS.filter(item => item.category === 'traditional');
   const aiProviders = TRANSLATION_PROVIDERS.filter(item => item.category === 'ai');
 
-  return (
-    <details className="research-settings translation-settings" onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>划词翻译引擎（传统 / AI）</summary>
+  const content = (
+    <>
       <p className="research-note">
         支持传统极速翻译（DeepL、Google、微软、有道、百度）与 AI 学术翻译（DeepSeek / OpenAI / 本机 Ollama）。仅在点击「翻译」或按 T 键时发送选中片段；所有密钥由本机系统安全存储加密，译文自动缓存在本地。
       </p>
@@ -426,6 +425,32 @@ export function TranslationSettings({ api, disabled, onBusyChange }: { api: Qidu
           {message && <p className={error ? 'research-note research-error' : 'research-note'} role={error ? 'alert' : 'status'}>{message}</p>}
         </>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <section className="qidu-settings-card translation-settings is-embedded" aria-label="划词与全文翻译引擎">
+        <div className="qidu-settings-card-head">
+          <div>
+            <h4>翻译引擎与密钥配置</h4>
+            <p>阅读器划词翻译、侧栏双语对照与全文翻译均共用此处凭据与本地 SQLite 缓存</p>
+          </div>
+          {settings && (
+            <span className="qidu-settings-pill is-ok">
+              默认：{translationProviderMeta(settings.defaultProvider).shortLabel}
+            </span>
+          )}
+        </div>
+        {content}
+      </section>
+    );
+  }
+
+  return (
+    <details className="research-settings translation-settings" onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>划词翻译引擎（传统 / AI）</summary>
+      {content}
     </details>
   );
 }

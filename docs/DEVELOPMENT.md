@@ -1,5 +1,13 @@
 # 开发记录
 
+## 2026-11-26 · 桌面级设置中心重构（左侧导航双栏布局 + 视觉主题预览 + 存储迁出 C 盘 + 科研 Agent 快捷入口）
+
+- 将原先狭长单列折叠的「设置」弹窗彻底升级为双栏桌面级设置中心（[LibrarySettings.tsx](<../src/renderer/features/library/LibrarySettings.tsx>)、[library-settings.css](<../src/renderer/features/library/library-settings.css>)、[WatchFolderSettings.tsx](<../src/renderer/features/library/WatchFolderSettings.tsx>)、[TranslationSettings.tsx](<../src/renderer/features/library/TranslationSettings.tsx>)、[ResearchSettings.tsx](<../src/renderer/features/research/ResearchSettings.tsx>)）：
+  - **左侧导航栏 + 右侧分组卡片**（`860×640` 桌面比例，支持浅/深双主题与窄屏响应式）：划分为「外观与常规」「存储与备份」「翻译引擎」「学术与分区」「科研 Agent」五大清晰板块，移除生硬的 `<details>` 折叠堆叠（同时保留组件非嵌入模式以 100% 兼容既有单测）。
+  - **外观与常规**：提供三张可视化微型界面主题预览卡（静墨纸白 / 静墨深岩 / 跟随系统）与高频快捷键速查表。
+  - **存储与备份**：直接呈现文献库/数据库存储位置、C 盘状态徽章及「迁移至非 C 盘目录…」入口；整合展开式自动监听文件夹配置，并将备份/恢复/导入旧版 JSON 升级为带图标与说明的清晰操作行。
+  - **翻译 / 学术 / 科研 Agent**：翻译引擎与 easyScholar 分区配置直展即用；新增「科研 Agent」总览页签，可一眼查看当前推理模型与协议、直接切换 4 档权限与文献库防误改开关、选择非 C 盘科研工作区或一键进入完整模型/记忆设置弹窗。
+
 ## 2026-11-25 · 科研 Agent 本地执行内核：非 C 盘工作区、4 档权限模式、6 项文件/命令原语与产物内联预览
 
 - 面向「复现论文算法并看图、复现并编译 LaTeX 排版 PDF、减少系统盘占用」的深度科研诉求，为原生科研 Agent 补齐类似 Claude Code / Codex 的本地受控执行内核与非系统盘存储管理（[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/shared/contracts.ts](<../src/shared/contracts.ts>)、[src/main/agent/workspace.ts](<../src/main/agent/workspace.ts>)、[src/main/agent/tools.ts](<../src/main/agent/tools.ts>)、[src/main/agent/harness.ts](<../src/main/agent/harness.ts>)、[src/main/storage-config.ts](<../src/main/storage-config.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[src/preload/index.ts](<../src/preload/index.ts>)、[src/renderer/services/desktop-api.ts](<../src/renderer/services/desktop-api.ts>)、[ResearchAgentScene.tsx](<../src/renderer/features/agent/ResearchAgentScene.tsx>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[AgentSettingsDialog.tsx](<../src/renderer/features/agent/AgentSettingsDialog.tsx>)、[agent.css](<../src/renderer/features/agent/agent.css>)）：

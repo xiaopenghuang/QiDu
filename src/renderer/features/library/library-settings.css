@@ -1,0 +1,803 @@
+/* ================================================================
+   Qidu Desktop Settings — Refined Two-Column Paper & Pine Layout
+   ================================================================ */
+
+.library-settings.qidu-settings-dialog {
+  width: min(860px, calc(100vw - 44px));
+  height: min(640px, calc(100dvh - 52px));
+  max-height: calc(100dvh - 44px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(28, 27, 24, 0.12);
+  border-radius: 14px;
+  background: var(--paper, #ffffff);
+  color: var(--ink, #1c1b18);
+  box-shadow: 0 24px 64px rgba(24, 24, 22, 0.2), 0 4px 16px rgba(24, 24, 22, 0.06);
+  animation: qidu-dialog-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.library-settings.qidu-settings-dialog[open] {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+}
+
+/* Left Navigation Rail */
+.qidu-settings-nav {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px 12px 14px;
+  background: var(--bg-canvas, #f7f6f1);
+  border-right: 1px solid var(--line, #e6e4dc);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.qidu-settings-brand {
+  padding: 2px 8px 14px;
+  border-bottom: 1px solid var(--line-subtle, #ebe9e2);
+  margin-bottom: 10px;
+}
+
+.qidu-settings-brand h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-settings-brand p {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--muted, #78756d);
+}
+
+.qidu-settings-nav-list {
+  display: grid;
+  gap: 3px;
+}
+
+.qidu-settings-nav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-secondary, #4a4842);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-align: left;
+  justify-content: flex-start;
+  box-shadow: none;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.qidu-settings-nav-item:hover:not(:disabled) {
+  background: rgba(28, 27, 24, 0.045);
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-settings-nav-item.is-active {
+  background: var(--paper, #ffffff);
+  border-color: var(--line, #e6e4dc);
+  color: var(--green, #1f4e43);
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(28, 27, 24, 0.05);
+}
+
+.qidu-settings-nav-item svg {
+  flex: none;
+  opacity: 0.78;
+}
+
+.qidu-settings-nav-item.is-active svg {
+  opacity: 1;
+  color: var(--green, #1f4e43);
+}
+
+.qidu-settings-nav-dot {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d97706;
+  flex: none;
+}
+
+.qidu-settings-nav-foot {
+  margin-top: 14px;
+  padding: 10px 8px 0;
+  border-top: 1px solid var(--line-subtle, #ebe9e2);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted, #8a867e);
+}
+
+/* Right Content Pane */
+.qidu-settings-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--paper, #ffffff);
+}
+
+.qidu-settings-main-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 24px 14px;
+  border-bottom: 1px solid var(--line-subtle, #ebe9e2);
+  background: var(--paper, #ffffff);
+}
+
+.qidu-settings-main-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-settings-main-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted, #78756d);
+}
+
+.qidu-settings-close-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted, #78756d);
+  font-size: 19px;
+  line-height: 1;
+  box-shadow: none;
+}
+
+.qidu-settings-close-btn:hover:not(:disabled) {
+  background: var(--bg-subtle, #eeede8);
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Unified Section Cards */
+.qidu-settings-card {
+  border: 1px solid var(--line, #e6e4dc);
+  border-radius: 11px;
+  padding: 15px 16px;
+  background: var(--bg-canvas, #faf9f6);
+  display: grid;
+  gap: 12px;
+}
+
+.qidu-settings-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.qidu-settings-card-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-settings-card-head p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted, #78756d);
+}
+
+.qidu-settings-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.qidu-settings-pill.is-ok {
+  background: var(--green-soft, #ebf3f0);
+  color: var(--green, #1f4e43);
+}
+
+.qidu-settings-pill.is-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.qidu-settings-pill.is-muted {
+  background: var(--bg-subtle, #eeede8);
+  color: var(--muted, #78756d);
+}
+
+.qidu-settings-kv-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Visual Theme Preview Cards */
+.qidu-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.qidu-theme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  padding: 10px;
+  height: auto;
+  min-height: 0;
+  min-width: 0;
+  white-space: normal;
+  border: 1.5px solid var(--line, #e6e4dc);
+  border-radius: 10px;
+  background: var(--paper, #ffffff);
+  text-align: left;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.qidu-theme-card:hover:not(:disabled) {
+  border-color: rgba(31, 78, 67, 0.45);
+  transform: translateY(-1px);
+}
+
+.qidu-theme-card.is-active {
+  border-color: var(--green, #1f4e43);
+  box-shadow: 0 0 0 2px rgba(31, 78, 67, 0.12);
+}
+
+.qidu-theme-preview {
+  height: 62px;
+  border-radius: 7px;
+  border: 1px solid rgba(28, 27, 24, 0.1);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 28% 1fr;
+}
+
+.qidu-theme-preview.is-light {
+  background: #ffffff;
+}
+.qidu-theme-preview.is-light .qidu-tp-rail { background: #f4f3ee; border-right: 1px solid #e6e4dc; }
+.qidu-theme-preview.is-light .qidu-tp-bar { background: #1f4e43; }
+.qidu-theme-preview.is-light .qidu-tp-line { background: #dfddd5; }
+
+.qidu-theme-preview.is-dark {
+  background: #1b1b18;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.qidu-theme-preview.is-dark .qidu-tp-rail { background: #23221f; border-right: 1px solid #32312c; }
+.qidu-theme-preview.is-dark .qidu-tp-bar { background: #4da38b; }
+.qidu-theme-preview.is-dark .qidu-tp-line { background: #373631; }
+
+.qidu-theme-preview.is-system {
+  grid-template-columns: 1fr 1fr;
+}
+.qidu-theme-preview.is-system .qidu-tp-half-light {
+  background: #f8f7f3;
+  padding: 9px 7px;
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+.qidu-theme-preview.is-system .qidu-tp-half-dark {
+  background: #1d1c19;
+  padding: 9px 7px;
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+.qidu-tp-half-light .qidu-tp-bar { background: #1f4e43; height: 6px; width: 65%; border-radius: 3px; }
+.qidu-tp-half-light .qidu-tp-line { background: #dfddd5; height: 5px; width: 85%; border-radius: 2px; }
+.qidu-tp-half-dark .qidu-tp-bar { background: #4da38b; height: 6px; width: 65%; border-radius: 3px; }
+.qidu-tp-half-dark .qidu-tp-line { background: #3a3933; height: 5px; width: 85%; border-radius: 2px; }
+
+.qidu-tp-rail {
+  padding: 8px 5px;
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+
+.qidu-tp-rail span {
+  height: 4px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.18;
+}
+
+.qidu-tp-body {
+  padding: 9px 8px;
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+
+.qidu-tp-bar {
+  height: 6px;
+  width: 52%;
+  border-radius: 3px;
+}
+
+.qidu-tp-line {
+  height: 5px;
+  width: 88%;
+  border-radius: 2px;
+}
+
+.qidu-tp-line.short {
+  width: 64%;
+}
+
+.qidu-theme-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.qidu-theme-meta strong {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-theme-card.is-active .qidu-theme-meta strong {
+  color: var(--green, #1f4e43);
+}
+
+.qidu-theme-meta small {
+  font-size: 10.5px;
+  color: var(--muted, #78756d);
+  font-weight: 400;
+}
+
+.qidu-theme-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--green, #1f4e43);
+  color: #ffffff;
+  flex: none;
+}
+
+/* Shortcuts & Local-first Info List */
+.qidu-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.qidu-shortcut-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--paper, #ffffff);
+  border: 1px solid var(--line-subtle, #ebe9e2);
+  font-size: 11.5px;
+  color: var(--ink-secondary, #4a4842);
+}
+
+.qidu-shortcut-item kbd {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong, #d4d1c7);
+  background: var(--bg-canvas, #faf9f6);
+  color: var(--ink, #1c1b18);
+}
+
+/* Storage Location & Action Rows */
+.qidu-storage-paths {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-subtle, #ebe9e2);
+  background: var(--paper, #ffffff);
+  font-size: 11.5px;
+}
+
+.qidu-storage-row {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.qidu-storage-row span {
+  color: var(--muted, #78756d);
+}
+
+.qidu-storage-row code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink, #1c1b18);
+  word-break: break-all;
+}
+
+.qidu-storage-row.is-subtle code {
+  color: var(--muted, #78756d);
+}
+
+.qidu-action-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.qidu-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--line-subtle, #ebe9e2);
+  background: var(--paper, #ffffff);
+}
+
+.qidu-action-row-info {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.qidu-action-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--green-soft, #ebf3f0);
+  color: var(--green, #1f4e43);
+}
+
+.qidu-action-row-info strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-action-row-info small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted, #78756d);
+}
+
+.qidu-action-row button {
+  flex: none;
+  height: 31px;
+  min-height: 31px;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+/* Embedded Translation & Research Panels */
+.qidu-settings-card.is-embedded,
+.qidu-settings-card.research-settings.is-embedded,
+.qidu-settings-card.translation-settings.is-embedded {
+  margin-top: 0;
+  padding: 15px 16px;
+  border: 1px solid var(--line, #e6e4dc);
+}
+
+.qidu-settings-card.is-embedded .qidu-settings-card-head p {
+  margin: 2px 0 0;
+}
+
+.qidu-settings-card.translation-settings.is-embedded .translation-provider-form {
+  background: var(--paper, #ffffff);
+  border: 1px solid var(--line-subtle, #ebe9e2);
+  border-radius: 9px;
+  padding: 13px 14px;
+  margin-top: 4px;
+}
+
+.qidu-settings-card.translation-settings.is-embedded .translation-global-row {
+  margin-top: 2px;
+}
+
+.qidu-settings-card.translation-settings.is-embedded .translation-provider-tabs {
+  margin-top: 2px;
+}
+
+.qidu-settings-card.research-settings.is-embedded form {
+  background: var(--paper, #ffffff);
+  border: 1px solid var(--line-subtle, #ebe9e2);
+  border-radius: 9px;
+  padding: 13px 14px;
+  margin-top: 2px;
+}
+
+.qidu-settings-card.watch-folder-card .watch-folder-body {
+  margin-top: 0;
+}
+
+.qidu-settings-card.watch-folder-card .watch-folder-row input {
+  background: var(--paper, #ffffff);
+}
+
+/* Agent Overview Tab inside App Settings */
+.qidu-agent-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.qidu-agent-stat-tile {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-subtle, #ebe9e2);
+  background: var(--paper, #ffffff);
+  display: grid;
+  gap: 3px;
+}
+
+.qidu-agent-stat-tile span {
+  font-size: 11px;
+  color: var(--muted, #78756d);
+}
+
+.qidu-agent-stat-tile strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink, #1c1b18);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qidu-agent-perm-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.qidu-agent-perm-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 3px;
+  padding: 9px 11px;
+  height: auto;
+  min-height: 0;
+  min-width: 0;
+  white-space: normal;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--line, #e6e4dc);
+  background: var(--paper, #ffffff);
+}
+
+.qidu-agent-perm-btn strong {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink, #1c1b18);
+}
+
+.qidu-agent-perm-btn small {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted, #78756d);
+  font-weight: 400;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.qidu-agent-perm-btn.is-active {
+  border-color: var(--green, #1f4e43);
+  background: var(--green-soft, #ebf3f0);
+}
+
+.qidu-agent-perm-btn.is-active strong {
+  color: var(--green, #1f4e43);
+}
+
+.qidu-agent-perm-btn.is-danger.is-active {
+  border-color: #d97706;
+  background: #fffbeb;
+}
+
+.qidu-agent-perm-btn.is-danger.is-active strong {
+  color: #b45309;
+}
+
+.qidu-settings-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qidu-settings-inline-row input {
+  flex: 1;
+  min-width: 0;
+  height: 31px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--paper, #ffffff);
+}
+
+.qidu-settings-inline-row button {
+  flex: none;
+  height: 31px;
+  min-height: 31px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+/* Dark Theme Overrides */
+:root[data-app-theme="dark"] .library-settings.qidu-settings-dialog {
+  background: #1f1e1b;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-app-theme="dark"] .qidu-settings-nav {
+  background: #181816;
+  border-right-color: var(--line);
+}
+
+:root[data-app-theme="dark"] .qidu-settings-main,
+:root[data-app-theme="dark"] .qidu-settings-main-head {
+  background: #1f1e1b;
+}
+
+:root[data-app-theme="dark"] .qidu-settings-nav-item.is-active {
+  background: #272622;
+  border-color: var(--line-strong);
+  color: #7bd6bd;
+}
+
+:root[data-app-theme="dark"] .qidu-settings-nav-item.is-active svg {
+  color: #7bd6bd;
+}
+
+:root[data-app-theme="dark"] .qidu-settings-card {
+  background: #191916;
+  border-color: var(--line);
+}
+
+:root[data-app-theme="dark"] .qidu-theme-card,
+:root[data-app-theme="dark"] .qidu-shortcut-item,
+:root[data-app-theme="dark"] .qidu-storage-paths,
+:root[data-app-theme="dark"] .qidu-action-row,
+:root[data-app-theme="dark"] .qidu-agent-stat-tile,
+:root[data-app-theme="dark"] .qidu-agent-perm-btn,
+:root[data-app-theme="dark"] .qidu-settings-inline-row input,
+:root[data-app-theme="dark"] .qidu-settings-card.watch-folder-card .watch-folder-row input,
+:root[data-app-theme="dark"] .qidu-settings-card.translation-settings.is-embedded .translation-provider-form,
+:root[data-app-theme="dark"] .qidu-settings-card.research-settings.is-embedded form {
+  background: #23221f;
+  border-color: var(--line);
+}
+
+:root[data-app-theme="dark"] .qidu-action-icon,
+:root[data-app-theme="dark"] .qidu-settings-pill.is-ok {
+  background: rgba(110, 198, 174, 0.15);
+  color: #8ee0c9;
+}
+
+:root[data-app-theme="dark"] .qidu-settings-pill.is-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+:root[data-app-theme="dark"] .qidu-agent-perm-btn.is-active {
+  background: rgba(110, 198, 174, 0.14);
+  border-color: rgba(110, 198, 174, 0.45);
+}
+
+:root[data-app-theme="dark"] .qidu-agent-perm-btn.is-active strong {
+  color: #8ee0c9;
+}
+
+:root[data-app-theme="dark"] .qidu-agent-perm-btn.is-danger.is-active {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+:root[data-app-theme="dark"] .qidu-agent-perm-btn.is-danger.is-active strong {
+  color: #fcd34d;
+}
+
+:root[data-app-theme="dark"] .qidu-settings-card .translation-provider-pill,
+:root[data-app-theme="dark"] .qidu-settings-card .translation-preset-btn {
+  background: #23221f;
+  border-color: var(--line);
+  color: var(--ink-secondary);
+}
+
+:root[data-app-theme="dark"] .qidu-settings-card .translation-provider-pill.is-active {
+  background: rgba(110, 198, 174, 0.16);
+  border-color: rgba(110, 198, 174, 0.45);
+  color: #8ee0c9;
+}
+
+:root[data-app-theme="dark"] .qidu-settings-card .translation-test-output {
+  background: rgba(110, 198, 174, 0.12);
+  border-color: rgba(110, 198, 174, 0.32);
+  color: #b7eadc;
+}
+
+@media (max-width: 700px) {
+  .library-settings.qidu-settings-dialog[open] {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .qidu-settings-nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 12px 14px;
+  }
+  .qidu-settings-brand,
+  .qidu-settings-nav-foot {
+    display: none;
+  }
+  .qidu-settings-nav-list {
+    display: flex;
+    overflow-x: auto;
+    gap: 6px;
+  }
+  .qidu-settings-nav-item {
+    width: auto;
+    white-space: nowrap;
+  }
+  .qidu-theme-grid,
+  .qidu-shortcut-grid,
+  .qidu-agent-summary-grid,
+  .qidu-agent-perm-row {
+    grid-template-columns: 1fr;
+  }
+}
