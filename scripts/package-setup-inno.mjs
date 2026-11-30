@@ -19,13 +19,14 @@ const { values } = parseArgs({
   options: {
     release: { type: 'string' },
     iscc: { type: 'string' },
+    output: { type: 'string' },
     help: { type: 'boolean' },
   },
   strict: true,
 });
 
 if (values.help || !values.release) {
-  console.log('Usage: node scripts/package-setup-inno.mjs --release release/<release-folder> [--iscc <path-to-ISCC.exe>]');
+  console.log('Usage: node scripts/package-setup-inno.mjs --release release/<release-folder> [--output <dir>] [--iscc <path-to-ISCC.exe>]');
   process.exit(values.help ? 0 : 1);
 }
 
@@ -74,6 +75,7 @@ if (!existsSync(join(bundleDir, 'Qidu.exe'))) {
 }
 
 const releaseName = basename(releaseDir);
+const outputDir = values.output ? resolve(workspace, values.output) : releaseDir;
 const outputBaseFilename = releaseName.replace(/^qidu-/, 'Qidu-Setup-');
 const issPath = join(workspace, 'scripts/inno/qidu.iss');
 const iconPath = join(workspace, 'assets/icons/qidu-icon.ico');
@@ -85,7 +87,7 @@ if (!issRaw.startsWith('\uFEFF')) {
 }
 
 console.log(`Using Inno Setup compiler: ${isccExe}`);
-console.log(`Compiling ${outputBaseFilename}.exe from ${bundleDir}...`);
+console.log(`Compiling ${outputBaseFilename}.exe from ${bundleDir} -> ${outputDir}...`);
 
 execFileSync(
   isccExe,
@@ -93,14 +95,14 @@ execFileSync(
     `/DAppVersion=${receipt.version}`,
     `/DSourceDir=${bundleDir}`,
     `/DIconPath=${iconPath}`,
-    `/DOutputDir=${releaseDir}`,
+    `/DOutputDir=${outputDir}`,
     `/DOutputBaseFilename=${outputBaseFilename}`,
     issPath,
   ],
   { stdio: 'inherit' },
 );
 
-const setupExePath = join(releaseDir, `${outputBaseFilename}.exe`);
+const setupExePath = join(outputDir, `${outputBaseFilename}.exe`);
 if (!existsSync(setupExePath)) {
   throw new Error(`编译完成但未找到输出安装程序：${setupExePath}`);
 }

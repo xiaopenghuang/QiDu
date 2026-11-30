@@ -22,7 +22,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}
 SetupIconFile={#IconPath}
-UninstallDisplayIcon={app}\Qidu.exe
+UninstallDisplayIcon={app}\resources\app\dist\assets\icons\qidu-icon.ico
 UninstallDisplayName=栖读 (Qidu)
 Compression=lzma2/fast
 SolidCompression=yes
@@ -79,9 +79,9 @@ Name: "desktopicon"; Description: "创建桌面快捷方式（栖读）"; GroupD
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\栖读\栖读"; Filename: "{app}\Qidu.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Qidu.exe"
-Name: "{autoprograms}\栖读\卸载栖读"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\栖读"; Filename: "{app}\Qidu.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Qidu.exe"; Tasks: desktopicon
+Name: "{autoprograms}\栖读\栖读"; Filename: "{app}\Qidu.exe"; WorkingDir: "{app}"; IconFilename: "{app}\resources\app\dist\assets\icons\qidu-icon.ico"
+Name: "{autoprograms}\栖读\卸载栖读"; Filename: "{uninstallexe}"; IconFilename: "{app}\resources\app\dist\assets\icons\qidu-icon.ico"
+Name: "{autodesktop}\栖读"; Filename: "{app}\Qidu.exe"; WorkingDir: "{app}"; IconFilename: "{app}\resources\app\dist\assets\icons\qidu-icon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Qidu.exe"; Description: "立即启动 栖读 (Qidu)"; Flags: nowait postinstall skipifsilent
