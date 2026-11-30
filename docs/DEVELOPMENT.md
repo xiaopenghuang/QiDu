@@ -37,6 +37,7 @@
   - **标准 GitHub `SKILL.md` 兼容与目录热发现**：兼容 `name`/`description` 及多行 YAML frontmatter，自动扫描 `<数据目录>/skills/` 与当前实验工作区的 `skills/`、`.qidu/skills/`（支持单技能目录及整仓库 `git clone` 嵌套 `<repo>/skills/<name>/SKILL.md`），无需重启即可通过 `agentListCustomSkills()` 同步至 `/` 技能菜单。
   - **附带 `references/`、`scripts/` 渐进式按需读取**：扫描技能文件夹内附带参考文档与脚本清单并在触发技能时注入目录索引；新增第 25 项只读工具 `read_skill_file`（严格路径沙箱防穿越），让栖研按需查阅技能自带参考文档与模板。
   - **一键入口**：新增 `agentOpenSkillsDir` IPC，在「栖研设置 → 技能」提供「打开技能文件夹」与「刷新扫描」按钮，并自动生成 `README.txt` 放置说明。
+- **Windows 单文件图形安装程序（Inno Setup 6）**：新增 [qidu.iss](<../scripts/inno/qidu.iss>) 与 [package-setup-inno.mjs](<../scripts/package-setup-inno.mjs>)（`npm run package:setup`），可基于已校验离线包一键编译带中文图形向导、自选磁盘路径、桌面/开始菜单快捷方式及安全卸载（保留用户文献库）的单文件 `Qidu-Setup-*.exe`。
 
 ## 2026-11-25 · 科研 Agent 本地执行内核：非 C 盘工作区、4 档权限模式、6 项文件/命令原语与产物内联预览
 

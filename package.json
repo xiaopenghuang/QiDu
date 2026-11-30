@@ -25,6 +25,7 @@
     "test:p2": "node scripts/smoke-p2-professional.mjs",
     "test:release": "node --test tests/release-helpers.test.mjs",
     "package:win": "node scripts/package-windows.mjs",
+    "package:setup": "node scripts/package-setup-inno.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "verify:release:app": "node scripts/verify-release-app.mjs"
   },
