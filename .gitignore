@@ -14,6 +14,11 @@ playwright-report/
 /release/
 /undefined/
 
+# Historical prototypes and internal archive snapshots (kept locally only).
+/prototypes/
+/archives/
+/docs/history/
+
 # Local library backups and credentials.
 /backups/
 /qidu-backup-*/
