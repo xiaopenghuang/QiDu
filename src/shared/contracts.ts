@@ -147,6 +147,7 @@ export interface QiduAPI {
   agentListCustomSkills(): Promise<AgentCustomSkill[]>;
   agentSaveCustomSkill(input: AgentCustomSkillInput): Promise<AgentCustomSkill>;
   agentDeleteCustomSkill(skillId: string): Promise<void>;
+  agentOpenSkillsDir(): Promise<string>;
   agentGetMatrix(scopeKey: string): Promise<AgentMatrixData>;
   agentSaveMatrixColumns(scopeKey: string, columns: AgentMatrixColumn[]): Promise<AgentMatrixData>;
   agentSaveMatrixCell(input: AgentMatrixCellInput): Promise<AgentMatrixCell>;

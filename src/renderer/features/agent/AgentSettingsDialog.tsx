@@ -983,6 +983,27 @@ export function AgentSettingsDialog({ api, open, onClose, onSaved, onDataChanged
               }}
               onToggleSkillEnabled={skill => void handleToggleSkillEnabled(skill)}
               onDeleteSkill={skill => void handleDeleteSkill(skill)}
+              onOpenSkillsDir={() => {
+                void api.agentOpenSkillsDir().then(dir => {
+                  setStatusMsg(`已打开技能目录：${dir}`);
+                }).catch(cause => {
+                  setErrorMsg(cleanError(cause, '打开技能目录失败'));
+                });
+              }}
+              onRefreshSkills={() => {
+                setSkillBusy(true);
+                setErrorMsg('');
+                void api.agentListCustomSkills().then(list => {
+                  setCustomSkills(list);
+                  const folderCount = list.filter(s => s.source === 'folder').length;
+                  setStatusMsg(`已重新扫描技能目录（发现 ${folderCount} 个外部技能，共 ${list.length} 个扩展技能）`);
+                  onDataChanged?.();
+                }).catch(cause => {
+                  setErrorMsg(cleanError(cause, '刷新技能目录失败'));
+                }).finally(() => {
+                  setSkillBusy(false);
+                });
+              }}
             />
           )}
 

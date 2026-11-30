@@ -94,6 +94,23 @@ export const KNOWLEDGE_TOOL_DEFINITIONS: readonly OpenAiToolDefinition[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'read_skill_file',
+      description: '【只读·技能扩展资源】读取指定科研技能文件夹内附带的参考文档或脚本（如 references/*.md、templates/*、scripts/*.py），用于配合 GitHub 导入的技能包按需查阅详细规范与模板。',
+      parameters: {
+        type: 'object',
+        properties: {
+          skillId: { type: 'string', description: '技能 ID（即提示词中给出的 skillId）' },
+          path: { type: 'string', description: '相对于该技能文件夹的资源路径（如 "references/gb7714.md"）' },
+          startLine: { type: 'integer', description: '起始行号（从 1 开始，默认 1）' },
+          endLine: { type: 'integer', description: '结束行号（含，单次最多 300 行）' },
+        },
+        required: ['skillId', 'path'],
+      },
+    },
+  },
 ];
 
 export function prepareKnowledgeToolCall(
@@ -301,6 +318,28 @@ export function prepareKnowledgeToolCall(
               cells: prevCells,
               summary: `已撤销《${targetTitle.slice(0, 20)}》的 ${updatedColumns.length} 项对比矩阵写入`,
             },
+          };
+        },
+      };
+    }
+
+    case 'read_skill_file': {
+      const skillId = asString(args.skillId, 100);
+      const relPath = asString(args.path, 300);
+      const startLine = asInt(args.startLine, 1, 1, 100000);
+      const endLine = args.endLine !== undefined ? asInt(args.endLine, startLine + 299, startLine, 100000) : undefined;
+      return {
+        name: toolName,
+        label: '查阅技能参考文档',
+        permission: 'read',
+        argsSummary: `${skillId || 'skill'} / ${relPath || '未指定'}`,
+        async execute() {
+          if (!ctx.skills) return { output: '技能资源读取服务未就绪。', summary: '服务不可用' };
+          if (!skillId || !relPath) return { output: '请提供有效的 skillId 与 path 参数。', summary: '参数缺失' };
+          const res = ctx.skills.readResourceFile(skillId, relPath, startLine, endLine);
+          return {
+            output: truncateOutput(`【技能 ${skillId} · ${res.relPath} | 第 ${res.startLine}-${res.endLine} 行 / 共 ${res.totalLines} 行】\n${res.content}`),
+            summary: `已读 ${res.relPath}（L${res.startLine}-${res.endLine}）`,
           };
         },
       };

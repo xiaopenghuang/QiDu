@@ -54,7 +54,17 @@ import {
 } from './tools';
 import { extractPdfLayoutsRange, extractPdfPagesRange, locatePdfQuoteRects } from './pdf-pages';
 import { buildAgentSystemPrompt } from './prompts';
-import { resolveBuiltInSkill } from './skills-loader';
+import {
+  discoverFolderSkills,
+  ensureUserSkillsDirectory,
+  folderSkillToCustomSkill,
+  formatSkillInstructionsWithResources,
+  loadBuiltInSkills,
+  readSkillResourceFile,
+  resolveBuiltInSkill,
+  type DiscoveredFolderSkill,
+  type SkillDiscoveryRoot,
+} from './skills-loader';
 import {
   buildConnectionTestRequest,
   buildStreamingRequest,
@@ -260,7 +270,7 @@ function validateScope(raw: unknown): AgentScope {
 function validateSkillId(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const clean = raw.trim();
-  return /^[a-zA-Z0-9-]{1,100}$/.test(clean) ? clean : undefined;
+  return /^[a-zA-Z0-9_-]{1,100}$/.test(clean) ? clean : undefined;
 }
 
 function normalizeMemoryCategory(raw: unknown): AgentMemoryCategory {
@@ -452,6 +462,22 @@ export class ResearchAgentService {
     this.db.prepare('DELETE FROM agent_memories WHERE id = ?').run(memoryId);
   }
 
+  getUserSkillsDir(): string {
+    return ensureUserSkillsDirectory(this.dataDir);
+  }
+
+  private discoverUserAndWorkspaceSkills(): DiscoveredFolderSkill[] {
+    const roots: SkillDiscoveryRoot[] = [
+      { dir: join(this.dataDir, 'skills'), tag: '用户技能目录' },
+    ];
+    const workspaceDir = (this.readSetting('workspaceDir') ?? '').trim();
+    if (workspaceDir) {
+      roots.push({ dir: join(workspaceDir, 'skills'), tag: '工作区 skills' });
+      roots.push({ dir: join(workspaceDir, '.qidu', 'skills'), tag: '工作区 .qidu/skills' });
+    }
+    return discoverFolderSkills(roots);
+  }
+
   listCustomSkills(): AgentCustomSkill[] {
     const rows = this.db.prepare(`
       SELECT id, label, description, short_prompt, instructions, enabled, created_at, updated_at
@@ -459,7 +485,7 @@ export class ResearchAgentService {
       ORDER BY updated_at DESC
       LIMIT 40
     `).all();
-    return rows.map(row => ({
+    const dbSkills: AgentCustomSkill[] = rows.map(row => ({
       id: String(row.id),
       label: String(row.label),
       description: String(row.description),
@@ -468,7 +494,16 @@ export class ResearchAgentService {
       enabled: Number(row.enabled) === 1,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
+      source: 'db',
     }));
+
+    const builtInIds = new Set<string>(AGENT_SKILLS.map(s => s.id));
+    const dbIds = new Set(dbSkills.map(s => s.id));
+    const folderSkills = this.discoverUserAndWorkspaceSkills()
+      .filter(s => !builtInIds.has(s.id) && !dbIds.has(s.id))
+      .map(folderSkillToCustomSkill);
+
+    return [...folderSkills, ...dbSkills];
   }
 
   saveCustomSkill(raw: AgentCustomSkillInput): AgentCustomSkill {
@@ -1812,11 +1847,38 @@ export class ResearchAgentService {
 
   private resolveSkillInstructions(skillId: string | undefined): { label: string; instructions: string } | null {
     if (!skillId) return null;
+    // 1. User / workspace drop-in SKILL.md folder takes highest precedence (allows overriding built-ins too!)
+    const folderSkill = this.discoverUserAndWorkspaceSkills().find(s => s.id === skillId);
+    if (folderSkill) {
+      return {
+        label: folderSkill.label,
+        instructions: formatSkillInstructionsWithResources(folderSkill),
+      };
+    }
+    // 2. Built-in skills/<id>/SKILL.md
     const builtIn = resolveBuiltInSkill(skillId);
     if (builtIn) return builtIn;
+    // 3. SQLite UI-created custom skill
     const custom = this.listCustomSkills().find(s => s.id === skillId && s.enabled);
     if (custom) return { label: custom.label, instructions: custom.instructions };
     return null;
+  }
+
+  private readSkillResource(
+    skillId: string,
+    relPath: string,
+    startLine?: number,
+    endLine?: number,
+  ): { relPath: string; startLine: number; endLine: number; totalLines: number; content: string } {
+    const folderSkill = this.discoverUserAndWorkspaceSkills().find(s => s.id === skillId);
+    if (folderSkill) {
+      return readSkillResourceFile(folderSkill.dirPath, relPath, startLine, endLine);
+    }
+    const builtIn = loadBuiltInSkills().get(skillId);
+    if (builtIn?.dirPath) {
+      return readSkillResourceFile(builtIn.dirPath, relPath, startLine, endLine);
+    }
+    throw new Error(`未找到技能「${skillId}」对应的本地文件夹`);
   }
 
   private buildSystemPrompt(
@@ -2024,6 +2086,9 @@ export class ResearchAgentService {
               listMatrices: () => this.listAllMatrices(),
               getMatrix: key => this.getMatrix(key),
               saveCell: (input, src) => this.saveMatrixCell(input, src),
+            },
+            skills: {
+              readResourceFile: (sid, relPath, startLine, endLine) => this.readSkillResource(sid, relPath, startLine, endLine),
             },
             onlineSearch: this.deps.onlineSearch,
             docTranslator: this.deps.docTranslation

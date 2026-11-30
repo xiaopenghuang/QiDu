@@ -64,6 +64,12 @@ export interface AgentCustomSkill {
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
+  /** 'db' = created inside Qidu settings; 'folder' = hot-loaded SKILL.md folder from disk. */
+  source?: 'db' | 'folder';
+  /** Human-readable origin for folder-loaded skills (e.g. "用户技能目录 / paper-writing"). */
+  location?: string;
+  /** Relative paths of companion files inside the skill folder (references/, scripts/, resources/). */
+  resourceFiles?: string[];
 }
 
 export interface AgentCustomSkillInput {

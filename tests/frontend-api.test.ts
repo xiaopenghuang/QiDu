@@ -248,6 +248,7 @@ class FakeBridge implements QiduAPI {
   agentListCustomSkills(): Promise<import('../src/shared/contracts').AgentCustomSkill[]> { return this.result('agentListCustomSkills', [], agentCustomSkills); }
   agentSaveCustomSkill(input: import('../src/shared/contracts').AgentCustomSkillInput): Promise<import('../src/shared/contracts').AgentCustomSkill> { return this.result('agentSaveCustomSkill', [input], agentCustomSkill); }
   agentDeleteCustomSkill(skillId: string): Promise<void> { return this.result('agentDeleteCustomSkill', [skillId], undefined); }
+  agentOpenSkillsDir(): Promise<string> { return this.result('agentOpenSkillsDir', [], 'D:/QiduData/skills'); }
   agentGetMatrix(scopeKey: string): Promise<import('../src/shared/contracts').AgentMatrixData> { return this.result('agentGetMatrix', [scopeKey], agentMatrixData); }
   agentSaveMatrixColumns(scopeKey: string, columns: import('../src/shared/contracts').AgentMatrixColumn[]): Promise<import('../src/shared/contracts').AgentMatrixData> { return this.result('agentSaveMatrixColumns', [scopeKey, columns], agentMatrixData); }
   agentSaveMatrixCell(input: import('../src/shared/contracts').AgentMatrixCellInput): Promise<import('../src/shared/contracts').AgentMatrixCell> { return this.result('agentSaveMatrixCell', [input], agentMatrixCell); }
@@ -369,6 +370,7 @@ const cases = {
   agentListCustomSkills: { args: [], value: agentCustomSkills, invoke: api => api.agentListCustomSkills() },
   agentSaveCustomSkill: { args: [agentCustomSkillInput], value: agentCustomSkill, invoke: api => api.agentSaveCustomSkill(agentCustomSkillInput) },
   agentDeleteCustomSkill: { args: ['skill-1'], value: undefined, invoke: api => api.agentDeleteCustomSkill('skill-1') },
+  agentOpenSkillsDir: { args: [], value: 'D:/QiduData/skills', invoke: api => api.agentOpenSkillsDir() },
   agentGetMatrix: { args: ['library'], value: agentMatrixData, invoke: api => api.agentGetMatrix('library') },
   agentSaveMatrixColumns: { args: ['library', agentMatrixColumns], value: agentMatrixData, invoke: api => api.agentSaveMatrixColumns('library', agentMatrixColumns) },
   agentSaveMatrixCell: { args: [agentMatrixCellInput], value: agentMatrixCell, invoke: api => api.agentSaveMatrixCell(agentMatrixCellInput) },

@@ -276,6 +276,12 @@ function registerIPC() {
   handle('agentListCustomSkills', () => researchAgent.listCustomSkills());
   handle('agentSaveCustomSkill', input => researchAgent.saveCustomSkill(object(input) as unknown as AgentCustomSkillInput));
   handle('agentDeleteCustomSkill', skillId => researchAgent.deleteCustomSkill(id(skillId)));
+  handle('agentOpenSkillsDir', async () => {
+    const dir = researchAgent.getUserSkillsDir();
+    const openError = await shell.openPath(dir);
+    if (openError) throw new Error('无法打开技能文件夹：' + openError);
+    return dir;
+  });
   handle('agentGetMatrix', scopeKey => researchAgent.getMatrix(text(scopeKey, 120)));
   handle('agentSaveMatrixColumns', (scopeKey, columns) => {
     if (!Array.isArray(columns)) throw new Error('矩阵列配置格式无效');

@@ -31,6 +31,13 @@
   - **阶段 2（后端 `src/main/` 领域目录归档）**：将原先平铺在 `src/main/` 根目录的 38 个后端文件按职责归档至 `academic/`、`browser/`、`library/`、`metadata/`、`translation/` 五大领域目录（与 `agent/` 并列，`index.ts` 保持简洁主入口），并完成全库 66 个文件 139 处导入路径重构。
   - **阶段 3（前端巨型组件与样式表拆分）**：将 5350 行的 `agent.css` 保持级联顺序拆分为 `src/renderer/features/agent/styles/` 下 5 个分域样式文件；从 `AgentSettingsDialog.tsx` 与 `AgentChatView.tsx` 拆出 [AgentMemorySettingsPanel.tsx](<../src/renderer/features/agent/components/AgentMemorySettingsPanel.tsx>)、[AgentSkillsSettingsPanel.tsx](<../src/renderer/features/agent/components/AgentSkillsSettingsPanel.tsx>)、[AgentArtifactShelf.tsx](<../src/renderer/features/agent/components/AgentArtifactShelf.tsx>)。
 
+## 2026-11-30 · GitHub 外部 `SKILL.md` 技能包热加载与资源渐进式读取
+
+- 补齐外部技能生态最后一公里，实现从 GitHub 下载/克隆标准 Agent Skill 文件夹即放即用（[skills-loader.ts](<../src/main/agent/skills-loader.ts>)、[harness.ts](<../src/main/agent/harness.ts>)、[knowledge-tools.ts](<../src/main/agent/tools/knowledge-tools.ts>)、[AgentSkillsSettingsPanel.tsx](<../src/renderer/features/agent/components/AgentSkillsSettingsPanel.tsx>)）：
+  - **标准 GitHub `SKILL.md` 兼容与目录热发现**：兼容 `name`/`description` 及多行 YAML frontmatter，自动扫描 `<数据目录>/skills/` 与当前实验工作区的 `skills/`、`.qidu/skills/`（支持单技能目录及整仓库 `git clone` 嵌套 `<repo>/skills/<name>/SKILL.md`），无需重启即可通过 `agentListCustomSkills()` 同步至 `/` 技能菜单。
+  - **附带 `references/`、`scripts/` 渐进式按需读取**：扫描技能文件夹内附带参考文档与脚本清单并在触发技能时注入目录索引；新增第 25 项只读工具 `read_skill_file`（严格路径沙箱防穿越），让栖研按需查阅技能自带参考文档与模板。
+  - **一键入口**：新增 `agentOpenSkillsDir` IPC，在「栖研设置 → 技能」提供「打开技能文件夹」与「刷新扫描」按钮，并自动生成 `README.txt` 放置说明。
+
 ## 2026-11-25 · 科研 Agent 本地执行内核：非 C 盘工作区、4 档权限模式、6 项文件/命令原语与产物内联预览
 
 - 面向「复现论文算法并看图、复现并编译 LaTeX 排版 PDF、减少系统盘占用」的深度科研诉求，为原生科研 Agent 补齐类似 Claude Code / Codex 的本地受控执行内核与非系统盘存储管理（[src/shared/agent.ts](<../src/shared/agent.ts>)、[src/shared/contracts.ts](<../src/shared/contracts.ts>)、[src/main/agent/workspace.ts](<../src/main/agent/workspace.ts>)、[src/main/agent/tools.ts](<../src/main/agent/tools.ts>)、[src/main/agent/harness.ts](<../src/main/agent/harness.ts>)、[src/main/storage-config.ts](<../src/main/storage-config.ts>)、[src/main/index.ts](<../src/main/index.ts>)、[src/preload/index.ts](<../src/preload/index.ts>)、[src/renderer/services/desktop-api.ts](<../src/renderer/services/desktop-api.ts>)、[ResearchAgentScene.tsx](<../src/renderer/features/agent/ResearchAgentScene.tsx>)、[AgentChatView.tsx](<../src/renderer/features/agent/AgentChatView.tsx>)、[AgentSettingsDialog.tsx](<../src/renderer/features/agent/AgentSettingsDialog.tsx>)、[agent.css](<../src/renderer/features/agent/agent.css>)）：

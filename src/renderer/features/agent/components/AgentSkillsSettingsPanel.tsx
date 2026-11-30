@@ -1,5 +1,6 @@
 import { AGENT_CUSTOM_SKILL_TEMPLATES, AGENT_SKILLS } from '../../../../shared/agent';
 import type { AgentCustomSkill } from '../../../../shared/contracts';
+import { HelpTip } from '../../../components/HelpTip';
 
 export interface AgentSkillsSettingsPanelProps {
   customSkills: readonly AgentCustomSkill[];
@@ -22,6 +23,8 @@ export interface AgentSkillsSettingsPanelProps {
   onEditSkill(skill: AgentCustomSkill): void;
   onToggleSkillEnabled(skill: AgentCustomSkill): void;
   onDeleteSkill(skill: AgentCustomSkill): void;
+  onOpenSkillsDir(): void;
+  onRefreshSkills(): void;
 }
 
 export function AgentSkillsSettingsPanel({
@@ -45,13 +48,22 @@ export function AgentSkillsSettingsPanel({
   onEditSkill,
   onToggleSkillEnabled,
   onDeleteSkill,
+  onOpenSkillsDir,
+  onRefreshSkills,
 }: AgentSkillsSettingsPanelProps) {
+  const folderSkillCount = customSkills.filter(s => s.source === 'folder').length;
   return (
     <div className="agent-settings-panel" role="tabpanel" aria-label="自定义科研技能库">
       <section className="agent-settings-card">
         <div className="agent-settings-label-row">
-          <span className="agent-settings-label">内置科研技能（{AGENT_SKILLS.length} 个 · 按需注入）</span>
-          <span className="agent-protocol-hint">键入 / 唤出，仅在调用时注入指令，节省上下文</span>
+          <span className="agent-settings-label">
+            内置科研技能（{AGENT_SKILLS.length}）· 外部目录热加载（{folderSkillCount}）
+            <HelpTip text="支持直接从 GitHub 下载或 git clone 含 SKILL.md（可附带 references/、scripts/、resources/）的技能包，放入用户技能文件夹或实验工作区的 skills/ 目录，点「刷新扫描」即可在 / 菜单直接使用，栖研还可按需查阅其附带参考文档。" />
+          </span>
+          <div className="agent-entity-actions">
+            <button type="button" disabled={busy} onClick={onOpenSkillsDir}>打开技能文件夹</button>
+            <button type="button" disabled={busy} onClick={onRefreshSkills}>刷新扫描</button>
+          </div>
         </div>
         <div className="agent-builtin-skills-strip">
           {AGENT_SKILLS.map(skill => (
@@ -168,31 +180,54 @@ export function AgentSkillsSettingsPanel({
           </p>
         ) : (
           <div className="agent-entity-list">
-            {customSkills.map(skill => (
-              <article key={skill.id} className={'agent-entity-item' + (!skill.enabled ? ' is-disabled' : '')}>
-                <div className="agent-entity-head">
-                  <div className="agent-entity-title-wrap">
-                    <strong>/{skill.label}</strong>
-                    <span className={'agent-entity-tag' + (skill.enabled ? ' is-core' : '')}>
-                      {skill.enabled ? '已启用' : '已停用'}
-                    </span>
+            {customSkills.map(skill => {
+              const isFolder = skill.source === 'folder';
+              const resCount = skill.resourceFiles?.length ?? 0;
+              return (
+                <article key={skill.id} className={'agent-entity-item' + (!skill.enabled ? ' is-disabled' : '')}>
+                  <div className="agent-entity-head">
+                    <div className="agent-entity-title-wrap">
+                      <strong>/{skill.label}</strong>
+                      {isFolder ? (
+                        <>
+                          <span className="agent-entity-tag is-core">目录热加载</span>
+                          {resCount > 0 && (
+                            <span className="agent-entity-tag" title={skill.resourceFiles?.join('\n')}>
+                              +{resCount} 附带资源
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className={'agent-entity-tag' + (skill.enabled ? ' is-core' : '')}>
+                          {skill.enabled ? '已启用' : '已停用'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="agent-entity-actions">
+                      {isFolder ? (
+                        <button type="button" disabled={busy} onClick={onOpenSkillsDir}>打开目录</button>
+                      ) : (
+                        <>
+                          <button type="button" disabled={busy} onClick={() => onToggleSkillEnabled(skill)}>
+                            {skill.enabled ? '停用' : '启用'}
+                          </button>
+                          <button type="button" disabled={busy} onClick={() => onEditSkill(skill)}>
+                            编辑
+                          </button>
+                          <button type="button" className="is-danger" disabled={busy} onClick={() => onDeleteSkill(skill)}>
+                            删除
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <div className="agent-entity-actions">
-                    <button type="button" disabled={busy} onClick={() => onToggleSkillEnabled(skill)}>
-                      {skill.enabled ? '停用' : '启用'}
-                    </button>
-                    <button type="button" disabled={busy} onClick={() => onEditSkill(skill)}>
-                      编辑
-                    </button>
-                    <button type="button" className="is-danger" disabled={busy} onClick={() => onDeleteSkill(skill)}>
-                      删除
-                    </button>
-                  </div>
-                </div>
-                <p className="agent-entity-desc">{skill.description}</p>
-                <p className="agent-entity-content">{skill.instructions}</p>
-              </article>
-            ))}
+                  <p className="agent-entity-desc">
+                    {skill.description}{skill.location ? ` · ${skill.location}` : ''}
+                  </p>
+                  <p className="agent-entity-content">{skill.instructions}</p>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

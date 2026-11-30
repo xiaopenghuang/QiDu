@@ -75,10 +75,20 @@ export interface AgentDocTranslatorPort {
   signal?: AbortSignal;
 }
 
+export interface AgentSkillsPort {
+  readResourceFile(
+    skillId: string,
+    relPath: string,
+    startLine?: number,
+    endLine?: number,
+  ): { relPath: string; startLine: number; endLine: number; totalLines: number; content: string };
+}
+
 export interface AgentToolContext {
   library: AgentLibraryPort;
   memory?: AgentMemoryPort;
   matrix?: AgentMatrixPort;
+  skills?: AgentSkillsPort;
   onlineSearch?: AgentOnlineSearchPort;
   docTranslator?: AgentDocTranslatorPort;
   workspace?: WorkspaceRuntimeOptions;

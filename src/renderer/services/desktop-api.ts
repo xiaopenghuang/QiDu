@@ -68,6 +68,7 @@ export function createDesktopAPI(bridge: QiduAPI): QiduAPI {
     agentListCustomSkills: () => bridge.agentListCustomSkills(),
     agentSaveCustomSkill: input => bridge.agentSaveCustomSkill(input),
     agentDeleteCustomSkill: skillId => bridge.agentDeleteCustomSkill(skillId),
+    agentOpenSkillsDir: () => bridge.agentOpenSkillsDir(),
     agentGetMatrix: scopeKey => bridge.agentGetMatrix(scopeKey),
     agentSaveMatrixColumns: (scopeKey, columns) => bridge.agentSaveMatrixColumns(scopeKey, columns),
     agentSaveMatrixCell: input => bridge.agentSaveMatrixCell(input),
